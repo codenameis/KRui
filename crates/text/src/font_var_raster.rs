@@ -1,12 +1,12 @@
 use crate::font_metrics::{CachedFaceMeta, FvarAxisInfo};
-use cosmic_text::SwashImage;
 use cosmic_text::rustybuzz::Variation as RbVariation;
 use cosmic_text::ttf_parser::{GlyphId as TtfGlyphId, Tag as TtfTag};
+use cosmic_text::{CacheKeyFlags, SwashImage};
 use krui_style::FontVariationList;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
-use swash::zeno::Vector;
+use swash::zeno::{Angle, Transform, Vector};
 use swash::{Setting, tag_from_bytes};
 
 /// Decoded bitmap payload from a `cosmic-text` / `swash` rasterized glyph image.
@@ -198,12 +198,17 @@ pub(crate) fn rasterize_variable_glyph(
         .variations(settings)
         .build();
     let offset = Vector::new(ck.x_bin.as_float(), ck.y_bin.as_float());
+    let transform = ck
+        .flags
+        .contains(CacheKeyFlags::FAKE_ITALIC)
+        .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)));
     Render::new(&[
         Source::ColorOutline(0),
         Source::ColorBitmap(StrikeWith::BestFit),
         Source::Outline,
     ])
     .offset(offset)
+    .transform(transform)
     .render(&mut scaler, ck.glyph_id)
 }
 
@@ -229,4 +234,62 @@ pub(crate) fn varied_glyph_advance_px(
     varied.set_variations(&rb_vars);
     let adv = varied.glyph_hor_advance(TtfGlyphId(glyph_id))?;
     Some((adv as f32 / upem) * font_size)
+}
+
+#[cfg(all(test, feature = "system-fonts"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rasterize_variable_glyph_applies_fake_italic_skew() {
+        let mut ctx = crate::font_stacks::FontContext::new();
+        let face_ids: Vec<_> = ctx.font_system.db().faces().map(|f| f.id).collect();
+        let (font_id, glyph_id) = face_ids
+            .into_iter()
+            .find_map(|id| {
+                let font = ctx.font_system.get_font(id)?;
+                let gid = font.rustybuzz().glyph_index('A')?;
+                Some((id, gid.0))
+            })
+            .expect("system font containing ASCII 'A' required");
+        let font = ctx.font_system.get_font(font_id).expect("loaded font");
+        let (upright_ck, _, _) =
+            cosmic_text::CacheKey::new(font_id, glyph_id, 24.0, (0.0, 0.0), CacheKeyFlags::empty());
+        let (italic_ck, _, _) = cosmic_text::CacheKey::new(
+            font_id,
+            glyph_id,
+            24.0,
+            (0.0, 0.0),
+            CacheKeyFlags::FAKE_ITALIC,
+        );
+        let upright =
+            rasterize_variable_glyph(&mut ctx.scale_ctx, &font, upright_ck, &[]).expect("upright");
+        let italic =
+            rasterize_variable_glyph(&mut ctx.scale_ctx, &font, italic_ck, &[]).expect("italic");
+        let lean_dx = |img: &SwashImage| -> f32 {
+            let (w, h) = (img.placement.width as usize, img.placement.height as usize);
+            let mid_y = h / 2;
+            let (mut top_wx, mut top_w, mut bot_wx, mut bot_w) =
+                (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+            for y in 0..h {
+                for x in 0..w {
+                    let a = img.data[y * w + x] as f64;
+                    let px = img.placement.left as f64 + x as f64;
+                    if y < mid_y {
+                        top_wx += px * a;
+                        top_w += a;
+                    } else {
+                        bot_wx += px * a;
+                        bot_w += a;
+                    }
+                }
+            }
+            ((top_wx / top_w.max(1.0)) - (bot_wx / bot_w.max(1.0))) as f32
+        };
+        let (up_lean, it_lean) = (lean_dx(&upright), lean_dx(&italic));
+        assert!(
+            it_lean > up_lean + 0.5,
+            "FAKE_ITALIC must lean forward ('/'): upright lean={up_lean:.3}, italic lean={it_lean:.3}"
+        );
+    }
 }

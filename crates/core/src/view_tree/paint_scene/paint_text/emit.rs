@@ -102,9 +102,10 @@ pub(super) fn ensure_node_shaped_text_layout(
         (false, 0_u64)
     };
     let eff_text = effective_node_text_style(role, style.text);
-    let zero_w_key =
-        compute_node_shaped_key(&eff_text, current_scale_pct, 0) ^ rich_hash.rotate_left(17);
-    let shaped_key = compute_node_shaped_key(&eff_text, current_scale_pct, width_key)
+    let font_epoch = inner.text_engine.font_face_epoch();
+    let zero_w_key = compute_node_shaped_key(&eff_text, current_scale_pct, 0, font_epoch)
+        ^ rich_hash.rotate_left(17);
+    let shaped_key = compute_node_shaped_key(&eff_text, current_scale_pct, width_key, font_epoch)
         ^ rich_hash.rotate_left(17);
     let ltr_unclipped = eff_text.text_align == TextAlign::Left
         && eff_text.direction != TextDirection::Rtl
@@ -126,22 +127,30 @@ pub(super) fn ensure_node_shaped_text_layout(
             .then(|| inner.dom.sparse().rich_spans.get(&node_id).cloned())
             .flatten();
         let scale = inner.style.scale_factor();
-        let shaped = match rich_owned.as_deref() {
+        let (shaped, shaped_epoch) = match rich_owned.as_deref() {
             Some(spans) => inner
                 .text_engine
-                .shape_styled_rich_text_shared(spans, &eff_text, max_w, scale),
+                .shape_styled_rich_text_shared_with_epoch(spans, &eff_text, max_w, scale),
             None => {
                 let disp = display_opt.as_deref().unwrap_or("");
                 inner
                     .text_engine
-                    .shape_styled_text_shared(disp, &eff_text, max_w, scale)
+                    .shape_styled_text_shared_with_epoch(disp, &eff_text, max_w, scale)
             }
         };
         let fits_single = ltr_unclipped
             && shaped.lines.len() <= 1
             && !shaped.has_rtl
             && max_w.is_none_or(|mw| shaped.measured_width + 0.5 <= mw);
-        let stored_key = if fits_single { zero_w_key } else { shaped_key };
+        let stored_key = if shaped_epoch != font_epoch {
+            let stored_w_key = if fits_single { 0 } else { width_key };
+            compute_node_shaped_key(&eff_text, current_scale_pct, stored_w_key, shaped_epoch)
+                ^ rich_hash.rotate_left(17)
+        } else if fits_single {
+            zero_w_key
+        } else {
+            shaped_key
+        };
         inner
             .dom
             .set_cached_text_layout(node_id, shaped, stored_key);

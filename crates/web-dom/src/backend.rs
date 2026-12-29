@@ -274,3 +274,133 @@ pub trait DomBackend {
         None
     }
 }
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct MappedBlitRect {
+    pub(crate) src: [f64; 4],
+    pub(crate) dst: [f64; 4],
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn clamp_src_and_dst(
+    src_rect: [f32; 4],
+    w: u32,
+    h: u32,
+    dst: krui_style::LayoutRect,
+) -> Option<MappedBlitRect> {
+    let [sx, sy, sw, sh] = src_rect;
+    if !(sx.is_finite() && sy.is_finite() && sw.is_finite() && sh.is_finite())
+        || sw <= 0.0
+        || sh <= 0.0
+    {
+        return None;
+    }
+    let (wf, hf) = (w as f32, h as f32);
+    let sx0 = sx.max(0.0).min(wf);
+    let sy0 = sy.max(0.0).min(hf);
+    let sx1 = (sx + sw).max(0.0).min(wf);
+    let sy1 = (sy + sh).max(0.0).min(hf);
+    let cw = sx1 - sx0;
+    let ch = sy1 - sy0;
+    if cw <= 0.0 || ch <= 0.0 {
+        return None;
+    }
+    let (sw64, sh64) = (f64::from(sw), f64::from(sh));
+    let dx = f64::from(dst.x) + (f64::from(sx0 - sx) / sw64) * f64::from(dst.width);
+    let dy = f64::from(dst.y) + (f64::from(sy0 - sy) / sh64) * f64::from(dst.height);
+    let dw = (f64::from(cw) / sw64) * f64::from(dst.width);
+    let dh = (f64::from(ch) / sh64) * f64::from(dst.height);
+    Some(MappedBlitRect {
+        src: [f64::from(sx0), f64::from(sy0), f64::from(cw), f64::from(ch)],
+        dst: [dx, dy, dw, dh],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_src_and_dst;
+    use krui_style::LayoutRect;
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> LayoutRect {
+        LayoutRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn clamp_src_and_dst_scales_destination_proportionally_and_rejects_invalid() {
+        let left = clamp_src_and_dst(
+            [-20.0, 0.0, 60.0, 100.0],
+            100,
+            100,
+            rect(0.0, 0.0, 60.0, 100.0),
+        )
+        .expect("left clip");
+        assert_eq!(left.src, [0.0, 0.0, 40.0, 100.0]);
+        assert_eq!(left.dst, [20.0, 0.0, 40.0, 100.0]);
+
+        let rb = clamp_src_and_dst(
+            [70.0, 80.0, 50.0, 40.0],
+            100,
+            100,
+            rect(10.0, 20.0, 100.0, 80.0),
+        )
+        .expect("right-bottom clip");
+        assert_eq!(rb.src, [70.0, 80.0, 30.0, 20.0]);
+        assert_eq!(rb.dst, [10.0, 20.0, 60.0, 40.0]);
+
+        let inside = clamp_src_and_dst(
+            [10.0, 20.0, 30.0, 40.0],
+            100,
+            100,
+            rect(5.0, 6.0, 30.0, 40.0),
+        )
+        .expect("in-bounds identity");
+        assert_eq!(inside.src, [10.0, 20.0, 30.0, 40.0]);
+        assert_eq!(inside.dst, [5.0, 6.0, 30.0, 40.0]);
+
+        assert!(
+            clamp_src_and_dst(
+                [100.0, 0.0, 20.0, 20.0],
+                100,
+                100,
+                rect(0.0, 0.0, 20.0, 20.0)
+            )
+            .is_none()
+        );
+        assert!(
+            clamp_src_and_dst([0.0, 0.0, 0.0, 20.0], 100, 100, rect(0.0, 0.0, 20.0, 20.0))
+                .is_none()
+        );
+        assert!(
+            clamp_src_and_dst(
+                [0.0, 0.0, -10.0, 20.0],
+                100,
+                100,
+                rect(0.0, 0.0, 20.0, 20.0)
+            )
+            .is_none()
+        );
+        assert!(
+            clamp_src_and_dst(
+                [f32::NAN, 0.0, 20.0, 20.0],
+                100,
+                100,
+                rect(0.0, 0.0, 20.0, 20.0)
+            )
+            .is_none()
+        );
+        assert!(
+            clamp_src_and_dst(
+                [0.0, f32::INFINITY, 20.0, 20.0],
+                100,
+                100,
+                rect(0.0, 0.0, 20.0, 20.0)
+            )
+            .is_none()
+        );
+    }
+}

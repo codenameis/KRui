@@ -4,7 +4,6 @@
 mod app_handler;
 pub(crate) mod host;
 mod redraw_ops;
-use redraw_ops::{present_scene_and_check_upgrade, refresh_window_title, sync_a11y_tree_if_ready};
 
 pub use crate::frame_pacing::{
     AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, IdlePacingInput, KruiWinitEvent,
@@ -12,23 +11,16 @@ pub use crate::frame_pacing::{
     compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,
     monitor_refresh_interval, touch_phase_from_winit,
 };
-use crate::frame_pacing::{
-    absorb_deferred_redraw, merge_deadline_control_flow, merge_resize_control_flow,
-};
-use crate::softbuffer_presenter::DesktopWindowPresenter;
-pub(crate) use crate::tray_host::ActiveTrayHost;
-pub(crate) use host::{RepaintMode, StandardWindowHost, apply_window_command_to_host};
+use crate::frame_pacing::{merge_deadline_control_flow, merge_resize_control_flow};
+pub(crate) use host::{StandardWindowHost, apply_window_command_to_host};
 use krui_host_api::{
     ClipboardRequest, HostInputEvent, HostedApp, InputOutcome, NextFrame, PlatformOutput,
     PollOutcome,
 };
-use krui_scene::GpuResourceLimits;
 use krui_style::FramePacingMode;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::event::KeyEvent;
 use winit::event_loop::ActiveEventLoop;
-use winit::window::Window;
 
 impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     pub(crate) fn apply_hook_effect(&mut self, effect: Option<Option<String>>) {
@@ -39,12 +31,11 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
 
     pub(crate) fn absorb_platform_output(&mut self, platform: PlatformOutput) -> bool {
         let (a11y_dirty, title) = self.session.drain_platform_side_effects(platform);
-        let prev_a11y = self.a11y_dirty;
-        self.a11y_dirty |= a11y_dirty;
+        let newly_a11y = self.ime_focus.record_a11y_dirty(a11y_dirty);
         if let Some(t) = title {
             self.apply_platform_window_title(t);
         }
-        a11y_dirty && !prev_a11y
+        newly_a11y
     }
 
     pub(crate) fn absorb_next_frame(
@@ -53,7 +44,6 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         now_ts: krui_ui_types::Timestamp,
         now: Instant,
     ) -> bool {
-        self.last_next_frame = next;
         let deferred_delay = match next {
             NextFrame::WakeAt(ts) => {
                 Some(Duration::from_micros(ts.saturating_duration_since(now_ts)))
@@ -61,7 +51,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             NextFrame::Idle | NextFrame::Immediate => None,
             _ => None,
         };
-        absorb_deferred_redraw(&mut self.deferred_redraw_at, deferred_delay, now)
+        self.pacing.absorb_deferred_delay(deferred_delay, now)
     }
 
     pub(crate) fn poll_and_absorb(&mut self, now: Instant) -> PollOutcome {
@@ -87,20 +77,14 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
 
     fn handle_key_pressed(&mut self, event: KeyEvent) {
         self.flush_pending_pointer_input();
-        self.last_caret_activity = Instant::now();
+        self.ime_focus.last_caret_activity = Instant::now();
         let key_info = key_info_from_winit(&event);
-        if let Some(hook_effect) = self
-            .hooks
-            .on_key_down(&mut self.session, &key_info, self.mods)
-        {
+        let mods = self.pointer.mods;
+        if let Some(hook_effect) = self.hooks.on_key_down(&mut self.session, &key_info, mods) {
             self.apply_hook_effect(Some(hook_effect));
             return;
         }
-        drop(self.dispatch_app_input(crate::input_translate::key(
-            key_info,
-            self.mods,
-            event.repeat,
-        )));
+        drop(self.dispatch_app_input(crate::input_translate::key(key_info, mods, event.repeat)));
         self.drain_async_tasks_after_input();
         self.sync_window_cursor_and_pointer_lock();
         self.request_redraw_only();
@@ -112,39 +96,29 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         }
         self.flush_pending_pointer_input();
         let now = Instant::now();
-        if let Some((rw, rh)) = self
-            .resize_coalescer
-            .take_if_due(now, self.cached_monitor_interval)
-        {
+        if let Some((rw, rh)) = self.pacing.take_due_resize(now) {
             self.apply_resize(rw, rh);
         }
-        let dt = now
-            .duration_since(self.last_frame)
-            .as_secs_f32()
-            .clamp(1.0 / 2000.0, 0.05);
-        self.last_frame = now;
+        let dt = self.pacing.step_frame_dt(now);
         let frame_start = Instant::now();
+        let force_full = self.pacing.take_force_full_repaint();
         let _ = self.hooks.on_turn_flush(&mut self.session);
         self.hooks.on_frame(&mut self.session, dt);
         self.hooks.on_before_present(&mut self.session, dt);
-        if std::mem::replace(&mut self.repaint_mode, RepaintMode::Normal) == RepaintMode::ForceFull
-        {
+        if force_full {
             self.session.app_mut().invalidate_damage();
         }
         #[cfg(feature = "gpu")]
         {
             let gpu_upgraded = self.session.renderer.poll_gpu_upgrade();
             if gpu_upgraded {
-                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
+                self.pacing.reset_wgpu_upgrade_state();
             }
             if gpu_upgraded
-                || (self.wgpu_upgrade_state
-                    != crate::window_loop::host::WgpuUpgradeState::SurfaceFailed
-                    && self.session.renderer.backend_kind() == krui_scene::ActiveBackendKind::Wgpu
+                || (self.pacing.can_attempt_wgpu_upgrade()
                     && self
-                        .presenter
-                        .as_ref()
-                        .is_some_and(DesktopWindowPresenter::is_softbuffer))
+                        .platform
+                        .needs_wgpu_upgrade(self.session.renderer.backend_kind()))
             {
                 self.upgrade_presenter_to_wgpu();
             }
@@ -156,7 +130,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         let now_ts = self.now_ts();
         let now = Instant::now();
         let (need_upgrade, next_frame, platform) =
-            present_scene_and_check_upgrade(&mut self.session, &mut self.presenter, now_ts);
+            self.platform.present_frame(&mut self.session, now_ts);
         let _ = self.absorb_platform_output(platform);
         let _ = self.absorb_next_frame(next_frame, now_ts, now);
         #[cfg(feature = "gpu")]
@@ -165,86 +139,43 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         }
         #[cfg(not(feature = "gpu"))]
         let _ = need_upgrade;
-        self.last_present_activity = Some(now);
+        self.pacing.mark_present_activity(now);
         self.sync_window_cursor_and_pointer_lock();
         self.sync_ime_only();
-        sync_a11y_tree_if_ready(
+        let pending_resize = self.pacing.has_pending_resize();
+        self.platform.sync_a11y_if_ready(
             &mut self.session,
-            &mut self.a11y_adapter,
-            &mut self.a11y_dirty,
-            self.resize_coalescer.has_pending(),
+            &mut self.ime_focus.a11y_dirty,
+            pending_resize,
         );
-        self.update_window_title_after_frame(frame_start.elapsed().as_micros());
-    }
-
-    fn update_window_title_after_frame(&mut self, frame_us: u128) {
-        refresh_window_title(
+        self.platform.refresh_title(
             &mut self.hooks,
             &self.session,
-            self.window
-                .as_ref()
-                .map(|w| (w, &mut self.last_window_title)),
-            self.last_resize_event,
-            (frame_us, 0),
+            self.pacing.last_resize_event(),
+            frame_start.elapsed().as_micros(),
         );
-    }
-}
-
-impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
-    fn ensure_presenter_for_window(&mut self, arc_win: &Arc<Window>) {
-        if self.presenter.is_none() {
-            let phys = arc_win.inner_size();
-            self.presenter = DesktopWindowPresenter::try_create_with_pacing(
-                arc_win.clone(),
-                &self.session.renderer,
-                phys.width.max(1),
-                phys.height.max(1),
-                GpuResourceLimits::default(),
-                self.options.pacing_mode,
-            );
-        }
     }
 
     #[cfg(feature = "gpu")]
     fn upgrade_presenter_to_wgpu(&mut self) {
-        let Some(arc_win) = self.window.clone() else {
-            return;
-        };
-        let phys = arc_win.inner_size();
-        match krui_renderer::WindowSurfacePresenter::try_new_with_config(
-            arc_win.clone(),
-            self.session.renderer.gpu_context(),
-            krui_renderer::SurfacePresenterConfig {
-                width: phys.width.max(1),
-                height: phys.height.max(1),
-                limits: GpuResourceLimits::default(),
-                pacing: self.options.pacing_mode,
-                runtime_config: self.session.renderer.runtime_config(),
-            },
-        ) {
-            Some(wgpu_presenter) => {
-                self.presenter = Some(DesktopWindowPresenter::Wgpu(Box::new(wgpu_presenter)));
-                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
+        match self
+            .platform
+            .try_upgrade_presenter_to_wgpu(&self.session, self.options().pacing_mode)
+        {
+            Some(true) => {
+                self.pacing.reset_wgpu_upgrade_state();
                 self.session.last_frame_damage.full_repaint = true;
-                self.repaint_mode = RepaintMode::ForceFull;
-                arc_win.request_redraw();
+                self.pacing.request_force_full_repaint();
             }
-            _ => {
-                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::SurfaceFailed;
-                if self.presenter.is_none() {
-                    self.ensure_presenter_for_window(&arc_win);
-                }
+            Some(false) => {
+                self.pacing.mark_wgpu_upgrade_failed();
             }
+            None => {}
         }
     }
 
     pub(crate) fn is_occluded_or_zero_sized(&self) -> bool {
-        self.visibility.is_hidden()
-            || self.window.as_ref().is_some_and(|w| {
-                w.is_minimized() == Some(true)
-                    || w.inner_size().width == 0
-                    || w.inner_size().height == 0
-            })
+        self.ime_focus.visibility.is_hidden() || self.platform.is_minimized_or_zero_sized()
     }
 
     fn update_idle_pacing(
@@ -256,30 +187,24 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     ) {
         let poll = self.poll_and_absorb(now);
         let is_input_focused = self.update_caret_blink(now);
-        let idle_since_input = now.duration_since(self.last_caret_activity);
+        let idle_since_input = now.duration_since(self.ime_focus.last_caret_activity);
         let occluded = self.is_occluded_or_zero_sized();
         let has_anim = !occluded
             && (matches!(poll.next_frame, NextFrame::Immediate)
                 || self.hooks.has_active_animations(&self.session));
-        let pacing = self.options.pacing_mode;
-        let vsync_paced = self
-            .presenter
-            .as_ref()
-            .is_some_and(DesktopWindowPresenter::is_vsync_paced);
+        let pacing = self.options().pacing_mode;
+        let vsync_paced = self.platform.is_vsync_paced();
+        let last_frame = self.pacing.last_frame();
         let anim_due = has_anim
             && (vsync_paced
                 || pacing == FramePacingMode::Uncapped
-                || now.duration_since(self.last_frame) >= interval);
-        if !tick_requested
-            && !occluded
-            && (poll.needs_frame || anim_due)
-            && let Some(win) = &self.window
-        {
-            win.request_redraw();
+                || now.duration_since(last_frame) >= interval);
+        if !tick_requested && !occluded && (poll.needs_frame || anim_due) {
+            self.platform.request_redraw();
         }
         let should_blink = !occluded
             && is_input_focused
-            && self.visibility.is_focused()
+            && self.ime_focus.visibility.is_focused()
             && idle_since_input < CARET_BLINK_IDLE_TIMEOUT;
         let base_flow = crate::session::clamp_display_native_deadline(
             compute_paced_idle_control_flow(IdlePacingInput {
@@ -300,14 +225,16 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             }),
             pacing,
             has_anim,
-            self.last_frame,
+            last_frame,
             interval,
             now,
         );
-        let flow = merge_resize_control_flow(base_flow, &self.resize_coalescer, interval);
+        let flow = merge_resize_control_flow(base_flow, self.pacing.resize_coalescer(), interval);
         let flow = merge_deadline_control_flow(
             flow,
-            (!occluded).then_some(self.deferred_redraw_at).flatten(),
+            (!occluded)
+                .then_some(self.pacing.deferred_redraw_at())
+                .flatten(),
         );
         event_loop.set_control_flow(flow);
     }

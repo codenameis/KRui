@@ -104,7 +104,7 @@ fn glyph_bounds_phys(
     scale: f32,
     vp: (u32, u32),
 ) -> Option<[u32; 4]> {
-    let r = glyph_batch_bounds(ox, oy, glyphs)?;
+    let r = glyph_batch_bounds(ox, oy, glyphs, scale)?;
     transformed_rect_phys(r, 2.0, tx, scale, vp)
 }
 

@@ -26,6 +26,7 @@ mod tiny_skia_shapes;
 pub(crate) use png_export::save_premultiplied_rgba_png;
 pub use renderer_state::TinySkiaRenderer;
 pub use rgb565_dither::convert_rgba8_to_rgb565_le_dithered;
+pub use tiny_skia_damage::DamagedRenderReport;
 
 #[cfg(test)]
 use crate::RendererBackend;

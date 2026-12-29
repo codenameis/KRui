@@ -178,6 +178,12 @@ impl TextEngine {
         }
     }
 
+    /// Returns the monotonic font-face epoch incremented when shared or isolated fonts load.
+    #[must_use]
+    pub fn font_face_epoch(&self) -> u64 {
+        self.current_epoch()
+    }
+
     /// Lock-free epoch lookup via `AtomicU64` on shared engines.
     pub(crate) fn current_epoch(&self) -> u64 {
         match &self.backend {
@@ -299,6 +305,19 @@ impl TextEngine {
         max_width: Option<f32>,
         scale_factor: f32,
     ) -> Arc<ShapedTextLayout> {
+        self.shape_styled_text_shared_with_epoch(raw_text, style, max_width, scale_factor)
+            .0
+    }
+
+    /// Shapes and rasterizes `raw_text`, returning the cached layout together with the
+    /// authoritative font-face epoch captured while holding the font context lock.
+    pub fn shape_styled_text_shared_with_epoch(
+        &mut self,
+        raw_text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        scale_factor: f32,
+    ) -> (Arc<ShapedTextLayout>, u64) {
         let max_width = crate::cache::sanitize_max_width(max_width);
         let scale = crate::cache::sanitize_scale(scale_factor);
         let clean_text =
@@ -317,7 +336,7 @@ impl TextEngine {
             .get_and_touch_by_hash(hash, |k| fields.matches_key(&clean_text, k))
         {
             self.perf.l2_hits += 1;
-            return cached;
+            return (cached, epoch);
         }
         let owned_text = clean_text.into_owned();
         let (layout, post_epoch) = self.resolve_styled_layout(
@@ -335,7 +354,7 @@ impl TextEngine {
         fields.font_face_epoch = post_epoch;
         self.layout_cache
             .insert(fields.into_owned(owned_text), Arc::clone(&result));
-        result
+        (result, post_epoch)
     }
 
     /// Read-only variant of [`Self::shape_styled_text_shared`] that peeks L2 cache without

@@ -85,6 +85,10 @@ pub(super) fn maybe_apply_line_ellipsis(
     }
 }
 
+fn snap_to_phys_step(val: f32, scale: f32) -> f32 {
+    (val * scale).round() / scale
+}
+
 /// Truncates `glyphs[line_glyph_start..]` to fit `"…"` within `avail_w` and appends `"…"`.
 fn truncate_line_and_append_ellipsis(
     ctx: &mut FontContext,
@@ -93,6 +97,7 @@ fn truncate_line_and_append_ellipsis(
     req: EllipsisTruncateSpec<'_>,
     glyphs: &mut Vec<RasterizedGlyph>,
 ) -> f32 {
+    let scale = req.shape.scale;
     let (ellip_w, mut ellip_glyphs) = shape_ellipsis_glyphs(ctx, spans, cfg, req.shape);
     let budget = (req.avail_w - ellip_w).max(0.0);
     let origin = if req.line_origin_x.is_finite() {
@@ -100,16 +105,17 @@ fn truncate_line_and_append_ellipsis(
     } else {
         0.0
     };
-    if origin != 0.0 {
+    let origin_snapped = snap_to_phys_step(origin, scale);
+    if origin_snapped != 0.0 {
         for g in &mut glyphs[req.line_glyph_start..] {
-            g.x -= origin;
+            g.x -= origin_snapped;
         }
     }
     let adv_spans = compute_adv_spans(
         &glyphs[req.line_glyph_start..],
         origin,
         req.glyph_advances,
-        req.shape.scale,
+        scale,
     );
     let is_rtl = req.is_rtl;
     let new_w = if is_rtl {
@@ -117,6 +123,7 @@ fn truncate_line_and_append_ellipsis(
             &adv_spans,
             budget,
             ellip_w,
+            scale,
             req.line_glyph_start,
             (&mut ellip_glyphs, glyphs),
         )
@@ -125,6 +132,7 @@ fn truncate_line_and_append_ellipsis(
             &adv_spans,
             budget,
             ellip_w,
+            scale,
             req.line_glyph_start,
             (&mut ellip_glyphs, glyphs),
         )
@@ -135,9 +143,10 @@ fn truncate_line_and_append_ellipsis(
         TextAlign::Center => ((req.avail_w - new_w) * 0.5).max(0.0),
         TextAlign::Right => (req.avail_w - new_w).max(0.0),
     };
-    if align_dx != 0.0 {
+    let align_snapped = snap_to_phys_step(align_dx, scale);
+    if align_snapped != 0.0 {
         for g in &mut glyphs[req.line_glyph_start..] {
-            g.x += align_dx;
+            g.x += align_snapped;
         }
     }
     new_w
@@ -165,6 +174,7 @@ fn truncate_rtl_slice(
     adv_spans: &[(f32, f32)],
     budget: f32,
     ellip_w: f32,
+    scale: f32,
     start: usize,
     (ellip_glyphs, glyphs): (&mut Vec<RasterizedGlyph>, &mut Vec<RasterizedGlyph>),
 ) -> f32 {
@@ -183,11 +193,12 @@ fn truncate_rtl_slice(
     } else {
         ellip_w
     };
+    let shift_snapped = snap_to_phys_step(shift, scale);
     glyphs.truncate(start);
     glyphs.append(ellip_glyphs);
     let mut end_x = ellip_w;
     for (mut g, r) in kept {
-        g.x += shift;
+        g.x += shift_snapped;
         end_x = end_x.max(r + shift);
         glyphs.push(g);
     }
@@ -198,6 +209,7 @@ fn truncate_ltr_slice(
     adv_spans: &[(f32, f32)],
     budget: f32,
     ellip_w: f32,
+    scale: f32,
     start: usize,
     (ellip_glyphs, glyphs): (&mut Vec<RasterizedGlyph>, &mut Vec<RasterizedGlyph>),
 ) -> f32 {
@@ -211,9 +223,10 @@ fn truncate_ltr_slice(
             break;
         }
     }
+    let prefix_snapped = snap_to_phys_step(prefix_end_x, scale);
     glyphs.truncate(start + keep_count);
     for mut eg in ellip_glyphs.drain(..) {
-        eg.x += prefix_end_x;
+        eg.x += prefix_snapped;
         glyphs.push(eg);
     }
     (prefix_end_x + ellip_w).max(0.0)

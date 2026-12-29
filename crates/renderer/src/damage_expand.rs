@@ -47,10 +47,12 @@ pub(crate) fn glyph_batch_bounds(
     origin_x: f32,
     origin_y: f32,
     glyphs: &[krui_scene::PositionedGlyph],
+    scale: f32,
 ) -> Option<LayoutRect> {
     if glyphs.is_empty() {
         return None;
     }
+    let inv_scale = 1.0 / crate::radii::sanitize_scale(scale);
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (
         f32::INFINITY,
         f32::INFINITY,
@@ -64,8 +66,8 @@ pub(crate) fn glyph_batch_bounds(
         }
         min_x = min_x.min(gx);
         min_y = min_y.min(gy);
-        max_x = max_x.max(gx + g.width as f32);
-        max_y = max_y.max(gy + g.height as f32);
+        max_x = max_x.max(gx + g.width as f32 * inv_scale);
+        max_y = max_y.max(gy + g.height as f32 * inv_scale);
     }
     if !(min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite()) {
         return None;
@@ -385,5 +387,27 @@ mod tests {
         expand_damage_rects(&prims, &mut rects, 1.0, (400, 200));
         assert!(rects[0].x <= 20, "cascade stopped early: {:?}", rects[0]);
         assert!(rects[0].x + rects[0].width >= 340);
+    }
+
+    #[test]
+    fn glyph_batch_bounds_converts_physical_bitmap_dims_to_logical_at_hidpi() {
+        let g = krui_scene::PositionedGlyph {
+            cache_key: 7,
+            x: 10.0,
+            y: 20.0,
+            width: 40,
+            height: 30,
+            is_notdef: false,
+            is_color: false,
+            span_index: 0,
+            char_start: 0,
+            char_end: 1,
+            glyph_color: None,
+        };
+        let r = glyph_batch_bounds(0.0, 0.0, &[g], 2.0).expect("glyph bounds");
+        assert!((r.x - 10.0).abs() < 1e-4);
+        assert!((r.y - 20.0).abs() < 1e-4);
+        assert!((r.width - 20.0).abs() < 1e-4);
+        assert!((r.height - 15.0).abs() < 1e-4);
     }
 }

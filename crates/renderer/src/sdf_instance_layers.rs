@@ -20,6 +20,7 @@ pub(crate) struct GlyphQuadSpec<'a> {
     pub(crate) transform: Affine2,
     pub(crate) opacity: f32,
     pub(crate) default_color: Color,
+    pub(crate) skip_glyph_gamma: bool,
 }
 
 pub(crate) struct ImageQuadSpec {
@@ -56,6 +57,7 @@ impl SdfQuadInstance {
             transform,
             opacity,
             default_color,
+            skip_glyph_gamma,
         } = spec;
         let fg = g.glyph_color.unwrap_or(default_color);
         if g.width == 0
@@ -101,7 +103,7 @@ impl SdfQuadInstance {
             uv_rect: slot.uv,
             shadow_params: [0.0; 4],
             extra_params: [opacity.clamp(0.0, 1.0), clip_r_phys, 0.0, 0.0],
-            flags: [kind, slot.layer, 0, 0],
+            flags: [kind, slot.layer, 0, u32::from(skip_glyph_gamma)],
             corner_radii: [0.0; 4],
             clip_radii,
         })
@@ -374,8 +376,10 @@ fn compute_glyph_center(
     let gh_logical = (g.height as f32) / sf.glyph_raster_scale;
     let (hw, hh) = (0.5 * gw_logical * s, 0.5 * gh_logical * s);
     let center_phys = if transform.is_pure_translation() {
-        let gx_phys = ((origin.0 + transform.tx + g.x) * s).round();
-        let gy_phys = ((origin.1 + transform.ty + g.y) * s).round();
+        let ox_phys = ((origin.0 + transform.tx) * s).round();
+        let oy_phys = ((origin.1 + transform.ty) * s).round();
+        let gx_phys = ox_phys + (g.x * s).round();
+        let gy_phys = oy_phys + (g.y * s).round();
         (gx_phys + hw, gy_phys + hh)
     } else {
         let (scx, scy) = transform.transform_point(

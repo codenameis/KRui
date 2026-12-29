@@ -122,6 +122,17 @@ pub(super) fn rasterize_glyphs_skia(
     }
 }
 
+#[inline]
+fn adjust_mask_glyph_coverage(cov: f32, fg: Color) -> f32 {
+    if cov <= 0.0 || cov >= 1.0 {
+        return cov;
+    }
+    let luma = ((0.2126 * fg.r as f32 + 0.7152 * fg.g as f32 + 0.0722 * fg.b as f32) / 255.0)
+        .clamp(0.0, 1.0);
+    let gamma_exp = 1.25 + (0.60 - 1.25) * luma;
+    cov.powf(gamma_exp)
+}
+
 fn sample_glyph_pixel(
     (alpha_mask, color_rgba, glyph_color): (&[u8], Option<&[u8]>, Option<Color>),
     pixel_idx: usize,
@@ -147,7 +158,8 @@ fn sample_glyph_pixel(
             return None;
         }
         let fg = glyph_color.unwrap_or(default_fg);
-        let alpha = (cov as f32 / 255.0) * (fg.a as f32 / 255.0) * opacity;
+        let adj_cov = adjust_mask_glyph_coverage(cov as f32 / 255.0, fg);
+        let alpha = adj_cov * (fg.a as f32 / 255.0) * opacity;
         Some((fg, alpha))
     }
 }
@@ -183,17 +195,22 @@ fn blit_translated_glyphs(
         x1: clip_x1,
         y1: clip_y1,
     } = clip_box;
+    let ox = params.origin_x + params.transform.tx;
+    let oy = params.origin_y + params.transform.ty;
+    if !ox.is_finite() || !oy.is_finite() {
+        return;
+    }
+    let ox_phys = (ox * params.scale).round() as i32;
+    let oy_phys = (oy * params.scale).round() as i32;
     for (glyph_idx, g) in run.glyphs.iter().enumerate() {
         if g.width == 0 || g.height == 0 {
             continue;
         }
-        let fx = params.origin_x + params.transform.tx + g.x;
-        let fy = params.origin_y + params.transform.ty + g.y;
-        if !fx.is_finite() || !fy.is_finite() {
+        if !g.x.is_finite() || !g.y.is_finite() {
             continue;
         }
-        let gx = (fx * params.scale).round() as i32;
-        let gy = (fy * params.scale).round() as i32;
+        let gx = ox_phys + (g.x * params.scale).round() as i32;
+        let gy = oy_phys + (g.y * params.scale).round() as i32;
         let row_start = clip_y0.saturating_sub(gy).clamp(0, g.height as i32);
         let row_end = clip_y1.saturating_sub(gy).clamp(0, g.height as i32);
         let col_start = clip_x0.saturating_sub(gx).clamp(0, g.width as i32);

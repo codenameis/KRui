@@ -429,6 +429,7 @@ impl WgpuFrameResources {
             color,
             ..
         } = *draw;
+        let skip_glyph_gamma = env.out_format.has_srgb_suffix();
         match LeanQuadInstance::try_from_glyph(
             g,
             slot,
@@ -441,6 +442,7 @@ impl WgpuFrameResources {
                 opacity,
                 default_color: color,
                 sf: env.sf,
+                skip_glyph_gamma,
             },
         ) {
             LeanEncodeResult::Lean(li) => {
@@ -465,6 +467,7 @@ impl WgpuFrameResources {
                         transform,
                         opacity,
                         default_color: color,
+                        skip_glyph_gamma,
                     },
                     env.sf,
                 ) {

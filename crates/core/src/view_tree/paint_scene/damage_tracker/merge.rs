@@ -9,7 +9,14 @@ pub(super) fn glyph_run_world_rect(
     origin_y: f32,
     transform: Affine2,
     glyphs: &[krui_scene::PositionedGlyph],
+    scale: f32,
 ) -> Option<(LayoutRect, Affine2, f32)> {
+    let safe_scale = if scale.is_finite() {
+        scale.clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
+    let inv_scale = 1.0 / safe_scale;
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (
         f32::INFINITY,
         f32::INFINITY,
@@ -21,8 +28,8 @@ pub(super) fn glyph_run_world_rect(
         let gy = origin_y + g.y;
         min_x = min_x.min(gx);
         min_y = min_y.min(gy);
-        max_x = max_x.max(gx + g.width as f32);
-        max_y = max_y.max(gy + g.height as f32);
+        max_x = max_x.max(gx + g.width as f32 * inv_scale);
+        max_y = max_y.max(gy + g.height as f32 * inv_scale);
     }
     min_x.is_finite().then_some((
         LayoutRect {

@@ -302,3 +302,71 @@ fn dead_node_media_errors_and_canvas_mode_switch_disposes_watcher() {
         assert_eq!(draws2.get(), 1);
     });
 }
+
+#[test]
+fn node_text_cache_invalidates_when_font_face_epoch_bumps() {
+    let mut tree = ViewTree::new();
+    let root = elem(&mut tree, None, "div");
+    let label = elem(&mut tree, Some(root), "span");
+    tree.set_static_text(label, "KRui Epoch Check");
+    // Capture two back-to-back builds under a stable global font epoch to prove cache reuse
+    // without flaking when parallel tests trigger deferred shared font loading.
+    let probe = krui_text::TextEngine::new();
+    let extract_glyphs = |scene: &krui_scene::PaintScene| {
+        scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                DrawPrimitive::TextGlyphs { glyphs, .. } => Some(Arc::clone(glyphs)),
+                _ => None,
+            })
+            .expect("text glyphs")
+    };
+    let mut stable_pair = None;
+    for _ in 0..5 {
+        let ep_before = probe.font_face_epoch();
+        let (s1, _) = tree.build_paint_scene(320, 120);
+        let g1 = extract_glyphs(&s1);
+        let (s2, _) = tree.build_paint_scene(320, 120);
+        let g2 = extract_glyphs(&s2);
+        let ep_after = probe.font_face_epoch();
+        if ep_before == ep_after {
+            assert!(Arc::ptr_eq(&g1, &g2));
+            stable_pair = Some((g1, ep_after));
+            break;
+        }
+    }
+    let (g1, ep_before_load) = stable_pair.expect("stable shared font epoch across 5 attempts");
+
+    // Bump SHARED_FONT_FACE_EPOCH externally (bypassing ViewTree::load_font_bytes' explicit
+    // subtree cache clear) so only compute_node_shaped_key's epoch hash can invalidate g1.
+    let mut candidates = Vec::new();
+    if let Ok(win_dir) = std::env::var("WINDIR").or_else(|_| std::env::var("SystemRoot")) {
+        candidates.push(
+            std::path::PathBuf::from(win_dir)
+                .join("Fonts")
+                .join("segoeui.ttf"),
+        );
+    }
+    candidates.extend([
+        std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        std::path::PathBuf::from("/usr/share/fonts/TTF/DejaVuSans.ttf"),
+        std::path::PathBuf::from("/System/Library/Fonts/Helvetica.ttc"),
+    ]);
+    let candidate = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .expect("readable system font required for epoch bump test");
+    let bytes = std::fs::read(&candidate).expect("readable system font for epoch bump test");
+    let loaded = krui_text::load_shared_font_bytes(Arc::from(bytes));
+    assert!(
+        loaded > 0 && probe.font_face_epoch() > ep_before_load,
+        "expected load_shared_font_bytes to add face and bump shared epoch"
+    );
+    let (s3, _) = tree.build_paint_scene(320, 120);
+    let g3 = extract_glyphs(&s3);
+    assert!(
+        !Arc::ptr_eq(&g1, &g3),
+        "epoch bump must invalidate node text layout cache"
+    );
+}

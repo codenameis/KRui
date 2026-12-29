@@ -469,6 +469,10 @@ impl EngineHudExt for CoreApp {
         self.scene_pool.capacities()
     }
 
+    fn reserve_scene_capacity(&mut self, capacity: usize) {
+        self.scene_pool.reserve_primitives(capacity);
+    }
+
     fn relayout_passes(&self) -> u64 {
         self.tree.relayout_passes()
     }

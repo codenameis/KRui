@@ -1,6 +1,7 @@
 //! Canvas 2D primitive drawing, path replay, gradient fill, text, and RGBA blit helpers.
 
 use super::paint_style::{build_js_canvas_gradient, cap_str, color_css, join_str};
+use crate::backend::clamp_src_and_dst;
 use krui_style::{Affine2, Color, LayoutRect};
 use krui_ui_types::{
     CanvasFillRule, CanvasGradient, CanvasLineCap, CanvasLineJoin, CanvasTextAlign, PathSegment,
@@ -161,14 +162,46 @@ thread_local! {
     static SCRATCH_RGBA_CANVAS: RefCell<Option<web_sys::HtmlCanvasElement>> = const { RefCell::new(None) };
 }
 
+pub(super) struct DecodedRgbaDraw<'a> {
+    pub(super) rgba: &'a [u8],
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) src_rect: Option<[f32; 4]>,
+    pub(super) dst: LayoutRect,
+    pub(super) alpha: f32,
+}
+
 pub(super) fn draw_decoded_rgba(
     ctx: &web_sys::CanvasRenderingContext2d,
-    rgba: &[u8],
-    w: u32,
-    h: u32,
-    dst: LayoutRect,
-    alpha: f32,
+    draw: DecodedRgbaDraw<'_>,
 ) {
+    let DecodedRgbaDraw {
+        rgba,
+        width: w,
+        height: h,
+        src_rect,
+        dst,
+        alpha,
+    } = draw;
+    if !dst.x.is_finite()
+        || !dst.y.is_finite()
+        || !dst.width.is_finite()
+        || !dst.height.is_finite()
+        || dst.width <= 0.0
+        || dst.height <= 0.0
+        || !alpha.is_finite()
+    {
+        return;
+    }
+    let mapped_blit = match src_rect {
+        Some(rect) => {
+            let Some(mapped) = clamp_src_and_dst(rect, w, h, dst) else {
+                return;
+            };
+            Some(mapped)
+        }
+        None => None,
+    };
     let Some(expected_len) = (w as usize)
         .checked_mul(h as usize)
         .and_then(|px| px.checked_mul(4))
@@ -213,13 +246,22 @@ pub(super) fn draw_decoded_rgba(
                 &wasm_bindgen::JsValue::from_str("imageSmoothingQuality"),
                 &wasm_bindgen::JsValue::from_str("high"),
             ));
-            drop(ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
-                tmp,
-                dst.x as f64,
-                dst.y as f64,
-                dst.width as f64,
-                dst.height as f64,
-            ));
+            if let Some(m) = mapped_blit {
+                drop(
+                    ctx.draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                        tmp, m.src[0], m.src[1], m.src[2], m.src[3], m.dst[0], m.dst[1], m.dst[2],
+                        m.dst[3],
+                    ),
+                );
+            } else {
+                drop(ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
+                    tmp,
+                    dst.x as f64,
+                    dst.y as f64,
+                    dst.width as f64,
+                    dst.height as f64,
+                ));
+            }
             ctx.restore();
         }
     });

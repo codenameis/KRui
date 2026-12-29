@@ -466,3 +466,167 @@ fn tiny_skia_blits_color_emoji_rgba_and_span_glyph_color() {
     let span_px = (5 * 64 + 15) * 4;
     assert_eq!(&fb[span_px..span_px + 4], &[250, 90, 40, 255]);
 }
+
+#[test]
+fn non_srgb_mask_glyph_applies_luminance_gamma_correction_and_preserves_endpoints() {
+    let mask_glyph = |key: u64, x: f32| krui_scene::PositionedGlyph {
+        cache_key: key,
+        x,
+        y: 0.0,
+        width: 3,
+        height: 1,
+        is_notdef: false,
+        is_color: false,
+        span_index: 0,
+        char_start: 0,
+        char_end: 1,
+        glyph_color: None,
+    };
+    let ramp = krui_scene::DecodedGlyphBitmap {
+        alpha_mask: std::sync::Arc::from([0_u8, 128, 255]),
+        color_rgba: None,
+        is_color: false,
+    };
+
+    let mut light_scene = PaintScene::new(16, 8, Color::BLACK);
+    light_scene.primitives.push(DrawPrimitive::TextGlyphs {
+        origin_x: 2.0,
+        origin_y: 2.0,
+        clip: None,
+        clip_radius: 0.0,
+        clip_radii: [0.0; 4],
+        transform: Affine2::IDENTITY,
+        opacity: 1.0,
+        color: Color::WHITE,
+        glyphs: std::sync::Arc::from([mask_glyph(910, 0.0)]),
+        glyph_source: Some(std::sync::Arc::new(krui_scene::InlineGlyphSource::single(
+            910,
+            ramp.clone(),
+        ))),
+    });
+    let mut cpu_light = TinySkiaRenderer::new(16, 8, GpuResourceLimits::default());
+    cpu_light.render_scene(&light_scene);
+    let fb_light = cpu_light.framebuffer_rgba().expect("cpu light fb");
+    let px_l = |x: usize| fb_light[(2 * 16 + x) * 4];
+    assert_eq!(px_l(2), 0);
+    assert!(
+        px_l(3) > 155,
+        "expected gamma-boosted white-on-black 50% coverage > 155, got {}",
+        px_l(3)
+    );
+    assert_eq!(px_l(4), 255);
+
+    let mut dark_scene = PaintScene::new(16, 8, Color::WHITE);
+    dark_scene.primitives.push(DrawPrimitive::TextGlyphs {
+        origin_x: 2.0,
+        origin_y: 2.0,
+        clip: None,
+        clip_radius: 0.0,
+        clip_radii: [0.0; 4],
+        transform: Affine2::IDENTITY,
+        opacity: 1.0,
+        color: Color::BLACK,
+        glyphs: std::sync::Arc::from([mask_glyph(911, 0.0)]),
+        glyph_source: Some(std::sync::Arc::new(krui_scene::InlineGlyphSource::single(
+            911, ramp,
+        ))),
+    });
+    let mut cpu_dark = TinySkiaRenderer::new(16, 8, GpuResourceLimits::default());
+    cpu_dark.render_scene(&dark_scene);
+    let fb_dark = cpu_dark.framebuffer_rgba().expect("cpu dark fb");
+    let px_d = |x: usize| fb_dark[(2 * 16 + x) * 4];
+    assert_eq!(px_d(2), 255);
+    assert!(
+        px_d(3) > 135,
+        "expected gamma-lightened black-on-white 50% coverage > 135, got {}",
+        px_d(3)
+    );
+    assert_eq!(px_d(4), 0);
+
+    let mut gpu =
+        WgpuRenderer::try_new(16, 8, GpuResourceLimits::default()).expect("wgpu adapter required");
+    let _ = gpu.render_scene(&light_scene);
+    let gfb = gpu.framebuffer_rgba().expect("gpu light fb");
+    let gpx = |x: usize| gfb[(2 * 16 + x) * 4];
+    assert_eq!(gpx(2), 0);
+    assert!(
+        gpx(3) > 155,
+        "expected GPU gamma-boosted white-on-black 50% coverage > 155, got {}",
+        gpx(3)
+    );
+    assert_eq!(gpx(4), 255);
+
+    let _ = gpu.render_scene(&dark_scene);
+    let gfb_d = gpu.framebuffer_rgba().expect("gpu dark fb");
+    let gpx_d = |x: usize| gfb_d[(2 * 16 + x) * 4];
+    assert_eq!(gpx_d(2), 255);
+    assert!(
+        gpx_d(3) > 135,
+        "expected GPU gamma-lightened black-on-white 50% coverage > 135, got {}",
+        gpx_d(3)
+    );
+    assert_eq!(gpx_d(4), 0);
+}
+
+#[test]
+fn single_snap_glyph_spacing_stays_constant_across_fractional_origins() {
+    let spacing_px = 8_i32;
+    for scale in [1.25_f32, 1.5_f32] {
+        let g1 = krui_scene::PositionedGlyph {
+            cache_key: 920,
+            x: 0.0,
+            y: 0.0,
+            width: 1,
+            height: 1,
+            is_notdef: false,
+            is_color: false,
+            span_index: 0,
+            char_start: 0,
+            char_end: 1,
+            glyph_color: None,
+        };
+        let g2 = krui_scene::PositionedGlyph {
+            cache_key: 921,
+            x: spacing_px as f32 / scale,
+            y: 0.0,
+            ..g1
+        };
+        for origin_x in [10.0_f32, 10.25, 10.333, 10.4, 10.5] {
+            let mut scene = PaintScene::new(48, 16, Color::BLACK);
+            scene.scale_factor = scale;
+            scene.primitives.push(DrawPrimitive::TextGlyphs {
+                origin_x,
+                origin_y: 4.0,
+                clip: None,
+                clip_radius: 0.0,
+                clip_radii: [0.0; 4],
+                transform: Affine2::IDENTITY,
+                opacity: 1.0,
+                color: Color::WHITE,
+                glyphs: std::sync::Arc::from([g1, g2]),
+                glyph_source: Some(std::sync::Arc::new(
+                    krui_scene::InlineGlyphSource::from_entries([
+                        (920, solid_glyph_bitmap(1)),
+                        (921, solid_glyph_bitmap(1)),
+                    ]),
+                )),
+            });
+            let mut cpu = TinySkiaRenderer::new(48, 16, GpuResourceLimits::default());
+            cpu.render_scene(&scene);
+            let pw = cpu.physical_width() as usize;
+            let fb = cpu.framebuffer_rgba().expect("fb");
+            let py = (4.0 * scale).round() as usize;
+            let lit_xs: Vec<usize> = (0..pw).filter(|&x| fb[(py * pw + x) * 4] > 200).collect();
+            assert_eq!(
+                lit_xs.len(),
+                2,
+                "scale={scale} origin={origin_x}: expected 2 lit glyph pixels, got {lit_xs:?}"
+            );
+            assert_eq!(
+                (lit_xs[1] - lit_xs[0]) as i32,
+                spacing_px,
+                "scale={scale} origin={origin_x}: expected constant {spacing_px}px spacing, got {lit_xs:?}"
+            );
+        }
+    }
+}

@@ -36,6 +36,26 @@ struct DeferredGlyphPlacement {
     baseline_y: f32,
     scale: f32,
     glyph_key: u64,
+    physical_x: i32,
+    physical_y: i32,
+    use_subpixel_x: bool,
+}
+
+fn compute_glyph_logical_origin(
+    adj_x: f32,
+    baseline_y: f32,
+    scale: f32,
+    physical_xy: (i32, i32),
+    placement: swash::zeno::Placement,
+    use_subpixel_x: bool,
+) -> (f32, f32) {
+    let gx_phys = if use_subpixel_x {
+        (physical_xy.0 + placement.left) as f32
+    } else {
+        (adj_x * scale).round() + (physical_xy.0 + placement.left) as f32
+    };
+    let gy_phys = (baseline_y * scale).round() + (physical_xy.1 - placement.top) as f32;
+    (gx_phys / scale, gy_phys / scale)
 }
 
 pub(crate) fn rasterize_single_cosmic_glyph(
@@ -46,9 +66,11 @@ pub(crate) fn rasterize_single_cosmic_glyph(
     style: CosmicGlyphStyle,
     deferred: bool,
 ) -> Option<RasterizedGlyph> {
-    let mut zero_glyph = layout_glyph.clone();
-    (zero_glyph.x, zero_glyph.y) = (0.0, 0.0);
-    let physical = zero_glyph.physical((0.0, 0.0), style.scale);
+    let use_subpixel_x = style.scale.is_finite() && style.scale < 2.0;
+    let mut positioned_glyph = layout_glyph.clone();
+    positioned_glyph.x = if use_subpixel_x { range.adj_x } else { 0.0 };
+    positioned_glyph.y = 0.0;
+    let physical = positioned_glyph.physical((0.0, 0.0), style.scale);
     let face_meta = ctx.ensure_face_meta(physical.cache_key.font_id);
     let active_vars = resolve_active_fvar_settings(
         &face_meta,
@@ -87,6 +109,9 @@ pub(crate) fn rasterize_single_cosmic_glyph(
             baseline_y: style.baseline_y,
             scale: style.scale,
             glyph_key,
+            physical_x: physical.x,
+            physical_y: physical.y,
+            use_subpixel_x,
         };
         return build_deferred_cosmic_glyph(ctx, physical.cache_key, &active_vars, place, meta);
     }
@@ -95,10 +120,17 @@ pub(crate) fn rasterize_single_cosmic_glyph(
     if w == 0 || h == 0 {
         return None;
     }
-    let gx_phys = (range.adj_x * style.scale).round() + placement.left as f32;
+    let (gx, gy) = compute_glyph_logical_origin(
+        range.adj_x,
+        style.baseline_y,
+        style.scale,
+        (physical.x, physical.y),
+        placement,
+        use_subpixel_x,
+    );
     Some(RasterizedGlyph {
-        x: gx_phys / style.scale,
-        y: style.baseline_y - (placement.top as f32) / style.scale,
+        x: gx,
+        y: gy,
         width: w,
         height: h,
         cache_key: glyph_key,
@@ -126,7 +158,14 @@ fn build_deferred_cosmic_glyph(
     if w == 0 || h == 0 {
         return None;
     }
-    let gx_phys = (place.adj_x * place.scale).round() + metrics.placement.left as f32;
+    let (gx, gy) = compute_glyph_logical_origin(
+        place.adj_x,
+        place.baseline_y,
+        place.scale,
+        (place.physical_x, place.physical_y),
+        metrics.placement,
+        place.use_subpixel_x,
+    );
     let packed_vars = (!active_vars.is_empty()).then(|| {
         Arc::from(
             active_vars
@@ -136,8 +175,8 @@ fn build_deferred_cosmic_glyph(
         )
     });
     Some(RasterizedGlyph {
-        x: gx_phys / place.scale,
-        y: place.baseline_y - (metrics.placement.top as f32) / place.scale,
+        x: gx,
+        y: gy,
         width: w,
         height: h,
         cache_key: place.glyph_key,

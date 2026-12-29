@@ -133,3 +133,25 @@ fn ime_caret_and_input_text_ink_stay_vertically_centered() {
         LayoutRect { ..rect }
     );
 }
+
+#[test]
+fn unstyled_ua_defaults_to_sans_serif_fluent_stack_not_serif() {
+    let mut tree = ViewTree::new();
+    tree.set_unstyled(true);
+    let root = elem(&mut tree, None, "main", &[]);
+    let btn = tree.create_element_node(Some(root), "button", None, None, ElementRoleFlags::BUTTON);
+    tree.set_static_text(btn, "+ 새 컨트롤 받아오기");
+    let out = tree.create_element_node(Some(root), "output", None, None, ElementRoleFlags::NONE);
+    tree.set_static_text(out, "[컨트롤 #1] 클릭");
+    drop(tree.build_paint_scene(480, 240));
+
+    for node in [root, btn, out] {
+        let style = tree.node_computed_style(node).expect("computed style");
+        assert_eq!(
+            style.text.font_family,
+            krui_style::FontFamilyStack::FluentUI,
+            "unstyled node must default to sans-serif FluentUI stack, got {:?}",
+            style.text.font_family
+        );
+    }
+}

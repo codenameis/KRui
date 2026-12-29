@@ -126,6 +126,19 @@ impl TextEngine {
         max_width: Option<f32>,
         scale_factor: f32,
     ) -> Arc<ShapedTextLayout> {
+        self.shape_styled_rich_text_shared_with_epoch(spans, style, max_width, scale_factor)
+            .0
+    }
+
+    /// Shapes and rasterizes a multi-span inline paragraph, returning the layout together with
+    /// the authoritative font-face epoch captured while holding the font context lock.
+    pub fn shape_styled_rich_text_shared_with_epoch(
+        &mut self,
+        spans: &[StyledTextSpan],
+        style: &TextStyle,
+        max_width: Option<f32>,
+        scale_factor: f32,
+    ) -> (Arc<ShapedTextLayout>, u64) {
         let max_width = crate::cache::sanitize_max_width(max_width);
         let scale = crate::cache::sanitize_scale(scale_factor);
         let (clean_spans, span_keys, full_text) = prepare_styled_spans(spans, style);
@@ -138,7 +151,7 @@ impl TextEngine {
         let mut cache_key =
             build_rich_cache_key(span_keys, style, max_width, eff_align, scale, epoch);
         if let Some(cached) = self.layout_cache.get_and_touch(&cache_key) {
-            return cached;
+            return (cached, epoch);
         }
         let cfg = LineLayoutConfig::from_style(style, max_width, eff_align);
         let mut fallback_spans = clean_spans;
@@ -159,7 +172,7 @@ impl TextEngine {
         let result = Arc::new(layout);
         cache_key.font_face_epoch = post_epoch;
         self.layout_cache.insert(cache_key, Arc::clone(&result));
-        result
+        (result, post_epoch)
     }
 
     /// Shapes and rasterizes a multi-span inline paragraph preserving [`TextStyle`] line box and BiDi rules.

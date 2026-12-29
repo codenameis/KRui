@@ -154,7 +154,7 @@ fn primitive_overlaps_rect(
             glyphs,
             ..
         } => {
-            let Some(r) = glyph_batch_bounds(*origin_x, *origin_y, glyphs) else {
+            let Some(r) = glyph_batch_bounds(*origin_x, *origin_y, glyphs, scale) else {
                 return false;
             };
             transform_bounds_px(r, *transform, 3.0, scale, vp)

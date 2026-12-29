@@ -114,7 +114,9 @@ pub use tessellate::{
     tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh,
     tessellate_scene_with_atlas,
 };
-pub use tiny_skia_backend::{TinySkiaRenderer, convert_rgba8_to_rgb565_le_dithered};
+pub use tiny_skia_backend::{
+    DamagedRenderReport, TinySkiaRenderer, convert_rgba8_to_rgb565_le_dithered,
+};
 #[cfg(feature = "gpu")]
 pub use wgpu_backend::WgpuRenderer;
 

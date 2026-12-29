@@ -24,13 +24,20 @@ fn align_shift_for_line(cfg: LineLayoutConfig, line_w: f32) -> f32 {
     }
 }
 
+fn snap_to_phys_step(val: f32, scale: f32) -> f32 {
+    (val * scale).round() / scale
+}
+
 fn remap_slice_glyphs(
     glyphs_in: &[RasterizedGlyph],
     slice: VisualSlice,
     baseline_dy: f32,
+    scale: f32,
     out: &mut Vec<RasterizedGlyph>,
 ) -> usize {
     let start_len = out.len();
+    let dx = snap_to_phys_step(slice.base_x, scale);
+    let dy = snap_to_phys_step(baseline_dy, scale);
     for g in glyphs_in {
         let gs = g.char_start as usize;
         let ge = g.char_end as usize;
@@ -39,8 +46,8 @@ fn remap_slice_glyphs(
             && (ge > gs || gs < slice.trimmed_end_char)
         {
             let mut ng = g.clone();
-            ng.x -= slice.base_x;
-            ng.y += baseline_dy;
+            ng.x -= dx;
+            ng.y += dy;
             out.push(ng);
         }
     }
@@ -83,10 +90,12 @@ fn apply_cached_ellipsis(
         }
     }
     glyphs.truncate(place.line_glyph_start + keep_count);
+    let ellip_dx = snap_to_phys_step(prefix_end_x, place.scale);
+    let ellip_dy = snap_to_phys_step(place.baseline_y, place.scale);
     for g in ellip_glyphs.iter() {
         let mut ng = g.clone();
-        ng.x += prefix_end_x;
-        ng.y += place.baseline_y;
+        ng.x += ellip_dx;
+        ng.y += ellip_dy;
         ng.char_start = place.end_char;
         ng.char_end = place.end_char;
         glyphs.push(ng);
@@ -189,6 +198,7 @@ pub(super) fn emit_single_wrapped_slice(
         &un.glyphs[gs..ge],
         sl,
         baseline_y - hl.baseline_y,
+        ctx.scale,
         &mut st.out_glyphs,
     );
     let final_w = finalize_wrapped_slice_width(
@@ -207,8 +217,9 @@ pub(super) fn emit_single_wrapped_slice(
         &mut st.out_glyphs,
     );
     let align_dx = align_shift_for_line(ctx.cfg, final_w);
+    let glyph_align_dx = snap_to_phys_step(align_dx, ctx.scale);
     for g in &mut st.out_glyphs[g_start..] {
-        g.x += align_dx;
+        g.x += glyph_align_dx;
     }
     // [Domain Why]: CSS paint-time ellipsis preserves intrinsic layout width parity with zero-glyph `measure_styled_text`.
     st.max_line_w = st.max_line_w.max(sl.line_width);

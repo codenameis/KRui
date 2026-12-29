@@ -145,7 +145,8 @@ fn extract_ime_node_shape_state(
         .active_transition_paint(nid, node.style.paint)
         .border_width;
     let (max_w, w_key) = compute_shaped_width_key(node.role, &node.style, eff_rect.width);
-    let s_key = compute_node_shaped_key(&node.style.text, scale_pct, w_key);
+    let font_epoch = inner.text_engine.font_face_epoch();
+    let s_key = compute_node_shaped_key(&node.style.text, scale_pct, w_key, font_epoch);
     let c = compose_node_display_and_ime_ranges(inner, nid);
     let need =
         node.text_dirty() || node.cached_text_layout.is_none() || node.last_shaped_key != s_key;

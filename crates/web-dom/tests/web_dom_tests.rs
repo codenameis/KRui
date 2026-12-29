@@ -300,3 +300,16 @@ fn wave5a_selective_styles_bool_attr_reparent_and_canvas_watcher_replace() {
         "replaced canvas watcher must fire once"
     );
 }
+
+#[test]
+fn unstyled_ua_stylesheet_applies_font_family_token_on_root() {
+    let css = krui_web::ua_css::build_ua_stylesheet(true);
+    let root_start = css.find(":root {").expect(":root rule in unstyled UA CSS");
+    let root_end = css[root_start..]
+        .find('}')
+        .map(|off| root_start + off)
+        .expect("closing brace for :root rule");
+    let root_block = &css[root_start..root_end];
+    assert!(root_block.contains("--krui-font-family: sans-serif;"));
+    assert!(root_block.contains("font-family: var(--krui-font-family);"));
+}

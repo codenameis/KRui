@@ -13,6 +13,15 @@ use krui_style::{Affine2, Color, DamageRect};
 
 const FULL_REDRAW_AREA_PCT: u64 = 65;
 
+/// Output of [`TinySkiaRenderer::render_scene_damaged_with_shifts_report`], exposing exact
+/// physical rects actually rasterized (including shadow/AA expansion) or full-redraw fallback.
+#[derive(Clone, Debug)]
+pub struct DamagedRenderReport {
+    pub stats: FrameRenderStats,
+    pub did_full_redraw: bool,
+    pub rendered_rects: Vec<DamageRect>,
+}
+
 impl TinySkiaRenderer {
     /// Rasterizes only the pixels covered by `dirty_rects`, preserving pixels outside `dirty_rects`
     /// untouched when dimensions already match. Falls back to `render_scene` on initial frame,
@@ -32,24 +41,45 @@ impl TinySkiaRenderer {
         dirty_rects: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
     ) -> FrameRenderStats {
+        self.render_scene_damaged_with_shifts_report(scene, dirty_rects, scroll_shifts)
+            .stats
+    }
+
+    /// Shifts preserved scroll regions and rasterizes `dirty_rects`, reporting whether a full
+    /// redraw occurred and the exact physical rects rendered (after sibling/shadow expansion).
+    pub fn render_scene_damaged_with_shifts_report(
+        &mut self,
+        scene: &PaintScene,
+        dirty_rects: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> DamagedRenderReport {
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let phys_w = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
         let phys_h = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
+        let full_report = |stats| DamagedRenderReport {
+            stats,
+            did_full_redraw: true,
+            rendered_rects: vec![DamageRect::new(0, 0, phys_w, phys_h)],
+        };
         let dims_match = self
             .pixmap
             .as_ref()
             .is_some_and(|pm| pm.width() == phys_w && pm.height() == phys_h);
         if !self.has_rendered || !dims_match || self.last_clear != Some(scene.clear_color) {
-            return self.render_scene(scene);
+            return full_report(self.render_scene(scene));
         }
         if dirty_rects.is_empty() && scroll_shifts.is_empty() {
-            return FrameRenderStats {
-                backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
-                draw_primitives_submitted: 0,
-                draw_primitives_clamped: 0,
-                vertices_generated: 0,
-                indices_generated: 0,
+            return DamagedRenderReport {
+                stats: FrameRenderStats {
+                    backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
+                    draw_primitives_submitted: 0,
+                    draw_primitives_clamped: 0,
+                    vertices_generated: 0,
+                    indices_generated: 0,
+                },
+                did_full_redraw: false,
+                rendered_rects: Vec::new(),
             };
         }
         let max_cmds = scene
@@ -58,7 +88,7 @@ impl TinySkiaRenderer {
             .min(self.limits.max_draw_commands_per_frame);
         let skipped = scene.primitives.len().saturating_sub(max_cmds);
         if scene_requires_full_redraw(&scene.primitives[..max_cmds]) {
-            return self.render_scene(scene);
+            return full_report(self.render_scene(scene));
         }
         let expanded_rects = crate::damage_expand::prepare_expanded_damage_rects(
             &scene.primitives[..max_cmds],
@@ -67,21 +97,21 @@ impl TinySkiaRenderer {
             (phys_w, phys_h),
         );
         if expanded_rects.is_empty() && !scroll_shifts.is_empty() {
-            return self.render_scene(scene);
+            return full_report(self.render_scene(scene));
         }
         if crate::damage_expand::damage_coverage_exceeds_pct(
             &expanded_rects,
             (phys_w, phys_h),
             FULL_REDRAW_AREA_PCT,
         ) {
-            return self.render_scene(scene);
+            return full_report(self.render_scene(scene));
         }
         let shifted = self
             .pixmap
             .as_mut()
             .is_some_and(|pm| apply_scroll_shifts_skia(pm, phys_w, phys_h, scroll_shifts));
         if !shifted {
-            return self.render_scene(scene);
+            return full_report(self.render_scene(scene));
         }
         let mut budget = DamagedBudget::new(skipped, max_cmds);
         for &raw in &expanded_rects {
@@ -98,12 +128,16 @@ impl TinySkiaRenderer {
             );
         }
         self.layer_pool.truncate(4);
-        FrameRenderStats {
-            backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
-            draw_primitives_submitted: budget.submitted,
-            draw_primitives_clamped: budget.clamped,
-            vertices_generated: budget.verts,
-            indices_generated: budget.idx,
+        DamagedRenderReport {
+            stats: FrameRenderStats {
+                backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
+                draw_primitives_submitted: budget.submitted,
+                draw_primitives_clamped: budget.clamped,
+                vertices_generated: budget.verts,
+                indices_generated: budget.idx,
+            },
+            did_full_redraw: false,
+            rendered_rects: expanded_rects,
         }
     }
 
@@ -317,7 +351,7 @@ fn primitive_overlaps_damage(prim: &DrawPrimitive, dmg: DamageRect, scale: f32) 
             glyphs,
             ..
         } => {
-            let Some(rect) = glyph_batch_bounds(*origin_x, *origin_y, glyphs) else {
+            let Some(rect) = glyph_batch_bounds(*origin_x, *origin_y, glyphs, scale) else {
                 return false;
             };
             (rect, *transform, 0.0)

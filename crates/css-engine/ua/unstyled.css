@@ -35,6 +35,7 @@
     --krui-radius-lg: 0px;
     --krui-border-width: 1px;
     --krui-font-family: sans-serif;
+    font-family: var(--krui-font-family);
     --krui-backdrop-blur: 0px;
     --krui-shadow: none;
     --krui-btn-radius: 0px;

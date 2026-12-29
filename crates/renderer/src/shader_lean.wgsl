@@ -62,6 +62,7 @@ fn unpack_u16_pair(v: u32) -> vec2<f32> {
 fn vs_lean(in: LeanInstanceInput) -> LeanVaryings {
     let kind = in.border_opacity_flags.y & 0xFFu;
     let layer = (in.border_opacity_flags.y >> 8u) & 0xFFFFu;
+    let skip_gamma = (in.border_opacity_flags.y >> 24u) & 1u;
     let pad = select(2.5, 3.5, kind == KIND_STYLED_BOX);
     let bmin = clamp(floor(in.box_rect.xy - vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
     let bmax = clamp(ceil(in.box_rect.zw + vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
@@ -94,7 +95,7 @@ fn vs_lean(in: LeanInstanceInput) -> LeanVaryings {
     out.uv_bounds = vec4<f32>(uv0, uv1);
     out.corner_radii = vec4<f32>(r01, r23);
     out.bw_opacity = vec2<f32>(bw, opacity);
-    out.kind_layer = vec2<u32>(kind, layer);
+    out.kind_layer = vec2<u32>(kind, layer | (skip_gamma << 16u));
     return out;
 }
 
@@ -149,7 +150,16 @@ fn pm_srgb_to_linear(pm: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(lin * pm.a, pm.a);
 }
 
-fn eval_lean_fragment(in: LeanVaryings) -> vec4<f32> {
+fn adjust_mask_glyph_cov(cov: f32, fg_rgb: vec3<f32>) -> f32 {
+    if cov <= 0.0 || cov >= 1.0 {
+        return cov;
+    }
+    let luma = clamp(dot(fg_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    let gamma_exp = mix(1.25, 0.60, luma);
+    return pow(cov, gamma_exp);
+}
+
+fn eval_lean_fragment(in: LeanVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
     let screen_pos = in.pos_and_local.xy;
     let local_p = in.pos_and_local.zw;
     let aa = 0.5;
@@ -212,9 +222,11 @@ fn eval_lean_fragment(in: LeanVaryings) -> vec4<f32> {
             let uv_min = min(in.uv_bounds.xy + half_tex, uv_mid);
             let uv_max = max(in.uv_bounds.zw - half_tex, uv_mid);
             let guv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, t_uv), uv_min, uv_max);
-            let layer = i32(in.kind_layer.y);
+            let layer = i32(in.kind_layer.y & 0xFFFFu);
+            let do_gamma = apply_glyph_gamma && ((in.kind_layer.y >> 16u) == 0u);
             if kind == KIND_MASK_GLYPH {
-                let cov = textureSampleLevel(t_mask_atlas, s_linear, guv, layer, 0.0).r;
+                let raw_cov = textureSampleLevel(t_mask_atlas, s_linear, guv, layer, 0.0).r;
+                let cov = select(raw_cov, adjust_mask_glyph_cov(raw_cov, in.color_a.rgb), do_gamma);
                 pm = to_premul(in.color_a) * (cov * edge_cov);
             } else {
                 pm = textureSampleLevel(t_color_atlas, s_linear, guv, layer, 0.0) * edge_cov;
@@ -226,10 +238,10 @@ fn eval_lean_fragment(in: LeanVaryings) -> vec4<f32> {
 
 @fragment
 fn fs_lean(in: LeanVaryings) -> @location(0) vec4<f32> {
-    return eval_lean_fragment(in);
+    return eval_lean_fragment(in, true);
 }
 
 @fragment
 fn fs_lean_srgb(in: LeanVaryings) -> @location(0) vec4<f32> {
-    return pm_srgb_to_linear(eval_lean_fragment(in));
+    return pm_srgb_to_linear(eval_lean_fragment(in, false));
 }

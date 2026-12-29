@@ -109,6 +109,7 @@ impl<A: EngineHudExt> EngineUiHost<A> {
             }),
             ..HostEnvPatch::default()
         });
+        app.reserve_scene_capacity(config.initial_primitive_capacity);
         Self {
             app,
             renderer: None,
@@ -433,5 +434,17 @@ mod tests {
         };
         let zero_host = EngineUiHost::new(CoreApp::from_tree(ViewTree::new()), zero_cfg);
         assert_eq!((zero_host.config.width, zero_host.config.height), (1, 1));
+    }
+
+    #[test]
+    fn engine_host_honors_initial_primitive_capacity_before_first_frame() {
+        let cfg = EngineHostConfig {
+            initial_primitive_capacity: 1024,
+            ..EngineHostConfig::default()
+        };
+        let host = EngineUiHost::new(CoreApp::from_tree(ViewTree::new()), cfg);
+        let [cap0, cap1] = host.scene_pool_capacities();
+        assert!(cap0 >= 1024, "expected buf0 cap >= 1024, got {cap0}");
+        assert!(cap1 >= 1024, "expected buf1 cap >= 1024, got {cap1}");
     }
 }

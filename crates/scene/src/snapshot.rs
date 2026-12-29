@@ -56,6 +56,15 @@ impl PaintScenePool {
         &self.scenes[self.back_idx ^ 1]
     }
 
+    /// Ensures both ping-pong scene buffers have at least `capacity` primitive slots reserved.
+    pub fn reserve_primitives(&mut self, capacity: usize) {
+        for scene in &mut self.scenes {
+            if scene.primitives.capacity() < capacity {
+                scene.primitives.reserve(capacity - scene.primitives.len());
+            }
+        }
+    }
+
     /// Returns backing primitive `Vec` capacities `[buf0, buf1]` for zero-realloc diagnostics/tests.
     #[must_use]
     pub fn capacities(&self) -> [usize; 2] {

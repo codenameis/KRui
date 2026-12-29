@@ -66,7 +66,11 @@ impl DamageTracker {
             };
         };
 
-        let scale = scene.scale_factor.clamp(1.0, 4.0);
+        let scale = if scene.scale_factor.is_finite() {
+            scene.scale_factor.clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
         let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
         let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
         let cur_snaps = collect_primitive_snaps(scene, scale, phys_w, phys_h);
@@ -133,7 +137,11 @@ impl DamageTracker {
         self.prev_clear = scene.clear_color;
         self.force_full = false;
         if matches!(self.mode, DamageTrackingMode::BoundingRects { .. }) {
-            let scale = scene.scale_factor.clamp(1.0, 4.0);
+            let scale = if scene.scale_factor.is_finite() {
+                scene.scale_factor.clamp(1.0, 4.0)
+            } else {
+                1.0
+            };
             let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
             let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
             self.prev_snaps = collect_primitive_snaps(scene, scale, phys_w, phys_h);
@@ -151,7 +159,7 @@ pub(crate) fn bounds_of_primitives_px(
 ) -> DamageRect {
     let mut acc = DamageRect::default();
     for prim in prims {
-        if let Some((rect, tx, extra_pad)) = primitive_world_rect(prim) {
+        if let Some((rect, tx, extra_pad)) = primitive_world_rect(prim, scale) {
             let b = transform_and_clamp(rect, tx, extra_pad, scale, phys_w, phys_h);
             if !b.is_empty() {
                 acc = if acc.is_empty() { b } else { acc.union(b) };
@@ -167,7 +175,7 @@ pub(crate) fn primitive_bounds_px(
     phys_w: u32,
     phys_h: u32,
 ) -> Option<DamageRect> {
-    let (rect, tx, extra_pad) = primitive_world_rect(prim)?;
+    let (rect, tx, extra_pad) = primitive_world_rect(prim, scale)?;
     Some(transform_and_clamp(
         rect, tx, extra_pad, scale, phys_w, phys_h,
     ))
@@ -255,7 +263,7 @@ fn collect_primitive_snaps(
     out
 }
 
-fn primitive_world_rect(prim: &DrawPrimitive) -> Option<(LayoutRect, Affine2, f32)> {
+fn primitive_world_rect(prim: &DrawPrimitive, scale: f32) -> Option<(LayoutRect, Affine2, f32)> {
     match prim {
         DrawPrimitive::StyledBox {
             rect,
@@ -281,7 +289,7 @@ fn primitive_world_rect(prim: &DrawPrimitive) -> Option<(LayoutRect, Affine2, f3
             transform,
             glyphs,
             ..
-        } => glyph_run_world_rect(*origin_x, *origin_y, *transform, glyphs),
+        } => glyph_run_world_rect(*origin_x, *origin_y, *transform, glyphs, scale),
         DrawPrimitive::CanvasBatch {
             viewport,
             transform,
@@ -493,5 +501,38 @@ mod tests {
         let mut capped = vec![a, b, c];
         merge_damage_rects(&mut capped, 2, 10);
         assert_eq!(capped, vec![a.union(b).union(c)]);
+    }
+
+    #[test]
+    fn hidpi_text_damage_divides_glyph_physical_size_by_scale() {
+        let g = krui_scene::PositionedGlyph {
+            cache_key: 1,
+            x: 10.0,
+            y: 20.0,
+            width: 40,
+            height: 30,
+            is_notdef: false,
+            is_color: false,
+            span_index: 0,
+            char_start: 0,
+            char_end: 1,
+            glyph_color: None,
+        };
+        let prim = DrawPrimitive::TextGlyphs {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            color: Color::WHITE,
+            glyphs: std::sync::Arc::from([g]),
+            glyph_source: None,
+        };
+        let bounds = primitive_bounds_px(&prim, 2.0, 400, 400).expect("bounds");
+        // Logical glyph is 20x15; at 2x physical size is 40x30 plus 2x(2.0*2.0)=8px AA pad => 48x38.
+        assert_eq!(bounds.width, 48);
+        assert_eq!(bounds.height, 38);
     }
 }

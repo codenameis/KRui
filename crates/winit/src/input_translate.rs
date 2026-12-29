@@ -63,10 +63,6 @@ pub(crate) const fn pointer_drag(input: PointerMoveInput) -> HostInputEvent {
     }
 }
 
-pub(crate) const fn pointer_up_none() -> HostInputEvent {
-    HostInputEvent::PointerUp { x: None, y: None }
-}
-
 pub(crate) const fn pointer_button(input: PointerButtonInput) -> HostInputEvent {
     HostInputEvent::PointerButton {
         x: input.x,

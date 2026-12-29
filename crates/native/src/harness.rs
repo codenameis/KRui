@@ -106,6 +106,11 @@ impl<'a, V: ComponentInstance<Ctx>, Ctx> TestHarness<'a, V, Ctx> {
         drop(self.tree.build_paint_scene(width, height));
     }
 
+    /// Runs CSS restyle, layout, and returns the assembled [`krui_scene::PaintScene`].
+    pub fn build_paint_scene(&mut self, width: u32, height: u32) -> krui_scene::PaintScene {
+        self.tree.build_paint_scene(width, height).0
+    }
+
     /// Dispatches a click directly on `node_id` (with bubbling + `.stop`) and flushes the resulting turn.
     pub fn click_node(&mut self, node_id: BridgeNodeId) -> bool {
         let dispatched = self.tree.dispatch_click_node(node_id);

@@ -339,4 +339,187 @@ mod tests {
             0.5, false
         )]));
     }
+
+    fn readback_srgb_rgba8(
+        ctx: &crate::gpu_context::GpuContext,
+        tex: &wgpu::Texture,
+        w: u32,
+        h: u32,
+    ) -> Vec<u8> {
+        let row_bytes = (w * 4).div_ceil(256) * 256;
+        let buf = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sRGB PushLayer Readback"),
+            size: u64::from(row_bytes) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_bytes),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        ctx.queue().submit(std::iter::once(enc.finish()));
+        let slice = buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        ctx.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("device poll failed");
+        let mapped = slice.get_mapped_range().expect("map readback");
+        let mut out = vec![0_u8; (w * h * 4) as usize];
+        for row in 0..h as usize {
+            let s = row * row_bytes as usize;
+            let d = row * (w as usize * 4);
+            out[d..d + w as usize * 4].copy_from_slice(&mapped[s..s + w as usize * 4]);
+        }
+        drop(mapped);
+        buf.unmap();
+        out
+    }
+
+    #[test]
+    fn srgb_offscreen_push_layer_text_matches_direct_srgb_without_double_gamma() {
+        use super::CompositeTarget;
+        use crate::gpu_context::GpuContext;
+        use crate::wgpu_frame_resources::WgpuFrameResources;
+        use krui_scene::{
+            DecodedGlyphBitmap, GpuResourceLimits, InlineGlyphSource, PaintScene, PositionedGlyph,
+        };
+        use std::sync::Arc;
+
+        let ctx = GpuContext::try_new().expect("wgpu adapter required");
+        let (w, h) = (16_u32, 8_u32);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let make_srgb_target = |label: &str| {
+            let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (tex, view)
+        };
+
+        let glyph = PositionedGlyph {
+            cache_key: 991,
+            x: 0.0,
+            y: 0.0,
+            width: 3,
+            height: 1,
+            is_notdef: false,
+            is_color: false,
+            span_index: 0,
+            char_start: 0,
+            char_end: 1,
+            glyph_color: None,
+        };
+        let ramp = DecodedGlyphBitmap {
+            alpha_mask: Arc::from([0_u8, 128, 255]),
+            color_rgba: None,
+            is_color: false,
+        };
+        let text_prim = DrawPrimitive::TextGlyphs {
+            origin_x: 2.0,
+            origin_y: 2.0,
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            color: Color::WHITE,
+            glyphs: Arc::from([glyph]),
+            glyph_source: Some(Arc::new(InlineGlyphSource::single(991, ramp))),
+        };
+        let mut direct_scene = PaintScene::new(w, h, Color::BLACK);
+        direct_scene.primitives.push(text_prim.clone());
+        let mut layer_scene = PaintScene::new(w, h, Color::BLACK);
+        layer_scene.primitives.push(DrawPrimitive::PushLayer {
+            bounds: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: w as f32,
+                height: h as f32,
+            },
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            local_clip: None,
+            clip_path: None,
+            perspective: None,
+            opacity: 1.0,
+            filter: Default::default(),
+        });
+        layer_scene.primitives.push(text_prim);
+        layer_scene.primitives.push(DrawPrimitive::PopLayer);
+
+        let (direct_tex, direct_view) = make_srgb_target("Direct sRGB Text");
+        let (layer_tex, layer_view) = make_srgb_target("Offscreen PushLayer sRGB Text");
+        let mut res = WgpuFrameResources::new(ctx.device(), &ctx.frame_bgl);
+        let _ = res.composite_scene(
+            &ctx,
+            &direct_scene,
+            CompositeTarget {
+                out_view: &direct_view,
+                out_format: format,
+                out_is_sampleable: false,
+                vp_size: (w, h),
+                surface_scale: 1.0,
+                limits: GpuResourceLimits::default(),
+            },
+        );
+        let _ = res.composite_scene(
+            &ctx,
+            &layer_scene,
+            CompositeTarget {
+                out_view: &layer_view,
+                out_format: format,
+                out_is_sampleable: false,
+                vp_size: (w, h),
+                surface_scale: 1.0,
+                limits: GpuResourceLimits::default(),
+            },
+        );
+
+        let direct_px = readback_srgb_rgba8(&ctx, &direct_tex, w, h);
+        let layer_px = readback_srgb_rgba8(&ctx, &layer_tex, w, h);
+        let idx = |x: usize| (2 * w as usize + x) * 4;
+        assert_eq!(direct_px[idx(2)], 0);
+        assert_eq!(layer_px[idx(2)], 0);
+        assert_eq!(direct_px[idx(4)], 255);
+        assert_eq!(layer_px[idx(4)], 255);
+        assert!(
+            direct_px[idx(3)].abs_diff(layer_px[idx(3)]) <= 3,
+            "sRGB offscreen PushLayer glyph must not double-apply gamma: direct={}, layer={}",
+            direct_px[idx(3)],
+            layer_px[idx(3)]
+        );
+    }
 }

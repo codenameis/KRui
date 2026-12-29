@@ -139,7 +139,13 @@ impl<A: HostedApp> KioskAppHost<A> {
         let frame = self.app.frame(Timestamp::from_micros(self.elapsed_us));
         let layout_us = layout_t0.elapsed().as_micros() as u64;
         let dirty_rects = &frame.damage.rects;
-        if !frame.damage.full_repaint && dirty_rects.is_empty() && self.first_frame_done {
+        let force_full = frame.damage.full_repaint || !self.first_frame_done;
+        let shifts = if force_full {
+            &[][..]
+        } else {
+            frame.damage.scroll_shift.as_slice()
+        };
+        if !force_full && dirty_rects.is_empty() && shifts.is_empty() {
             return KioskFrameReport {
                 flush_seq: 0,
                 did_relayout: frame.did_relayout,
@@ -149,24 +155,40 @@ impl<A: HostedApp> KioskAppHost<A> {
             };
         }
 
-        let full_fallback;
-        let effective_dirty: &[DamageRect] =
-            if frame.damage.full_repaint || (dirty_rects.is_empty() && !self.first_frame_done) {
-                full_fallback = [DamageRect::new(0, 0, self.config.width, self.config.height)];
-                &full_fallback
-            } else {
-                dirty_rects
-            };
-        let plan = plan_dirtyfb_commits(
-            effective_dirty,
-            self.config.width,
-            self.config.height,
-            self.config.split_ratio_x10,
-        );
+        let full_rect = [DamageRect::new(0, 0, self.config.width, self.config.height)];
+        let effective_dirty: &[DamageRect] = if force_full { &full_rect } else { dirty_rects };
         let render_t0 = Instant::now();
-        let stats = self
-            .renderer
-            .render_scene_damaged(frame.scene, &plan.commits);
+        let report = self.renderer.render_scene_damaged_with_shifts_report(
+            frame.scene,
+            effective_dirty,
+            shifts,
+        );
+        let plan = if report.did_full_redraw {
+            plan_dirtyfb_commits(
+                &full_rect,
+                self.config.width,
+                self.config.height,
+                self.config.split_ratio_x10,
+            )
+        } else if shifts.is_empty() {
+            plan_dirtyfb_commits(
+                &report.rendered_rects,
+                self.config.width,
+                self.config.height,
+                self.config.split_ratio_x10,
+            )
+        } else {
+            let mut commit_inputs = Vec::with_capacity(report.rendered_rects.len() + shifts.len());
+            commit_inputs.extend_from_slice(&report.rendered_rects);
+            commit_inputs.extend(shifts.iter().map(|s| s.clip_rect_px));
+            plan_dirtyfb_commits(
+                &commit_inputs,
+                self.config.width,
+                self.config.height,
+                self.config.split_ratio_x10,
+            )
+        };
+        let stats = report.stats;
         let render_us = render_t0.elapsed().as_micros() as u64;
 
         let flush_seq = if let Some(rgba8) = self.renderer.framebuffer_rgba() {
@@ -389,5 +411,313 @@ mod tests {
         );
         host.input.flush_hangul_to_app(&mut host.app);
         assert_eq!(text_val.borrow().as_str(), "");
+    }
+
+    struct ScrollShiftStubApp {
+        frame_idx: usize,
+        scenes: [krui_scene::PaintScene; 2],
+        damages: [krui_scene::FrameDamageOutput; 2],
+    }
+
+    impl HostedApp for ScrollShiftStubApp {
+        fn resize(&mut self, _size: Size, _scale_factor: f32) {}
+        fn configure(&mut self, _patch: HostEnvPatch) {}
+        fn input(&mut self, _event: krui_host_api::HostInputEvent) -> krui_host_api::InputOutcome {
+            krui_host_api::InputOutcome::default()
+        }
+        fn poll(&mut self, _now: Timestamp) -> krui_host_api::PollOutcome {
+            krui_host_api::PollOutcome::default()
+        }
+        fn frame(&mut self, _now: Timestamp) -> krui_host_api::Frame<'_> {
+            let idx = self.frame_idx;
+            self.frame_idx = (self.frame_idx + 1).min(1);
+            krui_host_api::Frame {
+                scene: &self.scenes[idx],
+                damage: &self.damages[idx],
+                did_relayout: false,
+                next_frame: krui_host_api::NextFrame::Idle,
+                platform: krui_host_api::PlatformOutput::default(),
+            }
+        }
+        fn set_waker(&mut self, _waker: std::sync::Arc<dyn krui_ui_types::UiWaker>) {}
+        fn trim_idle_memory(&mut self) {}
+        fn invalidate_damage(&mut self) {}
+        fn semantics(&mut self) -> AccessTree {
+            AccessTree {
+                root_id: 1,
+                focus_id: 1,
+                nodes: Vec::new(),
+            }
+        }
+        fn ime_output(&self) -> krui_host_api::ImeOutput {
+            krui_host_api::ImeOutput::default()
+        }
+    }
+
+    #[test]
+    fn kiosk_host_applies_scroll_shift_and_flushes_entire_clip_rect() {
+        use krui_renderer::RendererBackend;
+        use krui_scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
+        use krui_style::LayoutRect;
+
+        let build = |scroll_y: f32| {
+            let mut s = PaintScene::new(120, 100, Color::rgb(12, 16, 24));
+            let vp = LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 100.0,
+                height: 80.0,
+            };
+            s.primitives.push(DrawPrimitive::PushLayer {
+                bounds: vp,
+                clip: Some(vp),
+                clip_radius: 0.0,
+                clip_radii: [0.0; 4],
+                local_clip: None,
+                clip_path: None,
+                perspective: None,
+                opacity: 1.0,
+                filter: Default::default(),
+            });
+            let colors = [
+                Color::rgb(30, 41, 59),
+                Color::rgb(59, 130, 246),
+                Color::rgb(34, 197, 94),
+                Color::rgb(234, 179, 8),
+                Color::rgb(239, 68, 68),
+            ];
+            for (idx, col) in colors.into_iter().enumerate() {
+                s.primitives.push(DrawPrimitive::StyledBox {
+                    rect: LayoutRect {
+                        x: 12.0,
+                        y: 10.0 + idx as f32 * 30.0 - scroll_y,
+                        width: 96.0,
+                        height: 24.0,
+                    },
+                    clip: Some(vp),
+                    clip_radius: 0.0,
+                    clip_radii: [0.0; 4],
+                    transform: krui_style::Affine2::IDENTITY,
+                    opacity: 1.0,
+                    background_color: col,
+                    background_gradient: None,
+                    radial_gradient: None,
+                    conic_gradient: None,
+                    border_color: Color::TRANSPARENT,
+                    border_width: 0.0,
+                    border_radius: 0.0,
+                    corner_radii: [0.0; 4],
+                    box_shadow: None,
+                    backdrop_blur_px: 0.0,
+                });
+            }
+            s.primitives.push(DrawPrimitive::PopLayer);
+            s
+        };
+
+        let s0 = build(0.0);
+        let s1 = build(20.0);
+        let mut expected_renderer = TinySkiaRenderer::new(120, 100, GpuResourceLimits::default());
+        expected_renderer.render_scene(&s1);
+
+        let clip = DamageRect::new(10, 10, 100, 80);
+        let stub = ScrollShiftStubApp {
+            frame_idx: 0,
+            scenes: [s0, s1],
+            damages: [
+                krui_scene::FrameDamageOutput {
+                    rects: vec![DamageRect::new(0, 0, 120, 100)],
+                    scroll_shift: None,
+                    full_repaint: true,
+                },
+                krui_scene::FrameDamageOutput {
+                    rects: vec![DamageRect::new(10, 70, 100, 20)],
+                    scroll_shift: Some(ScrollShiftHint {
+                        clip_rect_px: clip,
+                        dx_px: 0,
+                        dy_px: -20,
+                    }),
+                    full_repaint: false,
+                },
+            ],
+        };
+        let sink = MockDrmSink::new();
+        let commits = sink.log_handle();
+        let cfg = KioskHostConfig {
+            width: 120,
+            height: 100,
+            ..KioskHostConfig::default()
+        };
+        let mut host = KioskAppHost::new(stub, sink, cfg).expect("kiosk host");
+        let f1 = host.render_and_submit();
+        let _ = host.wait_flushed(f1.flush_seq);
+        let f2 = host.render_and_submit();
+        let _ = host.wait_flushed(f2.flush_seq);
+
+        assert_eq!(
+            host.renderer.framebuffer_rgba(),
+            expected_renderer.framebuffer_rgba(),
+            "scroll-shifted frame must match fresh full render pixel-for-pixel"
+        );
+        let log = commits.lock().expect("commit log");
+        let last = log.last().expect("scroll frame commit");
+        assert!(last.rect.x <= clip.x && last.rect.y <= clip.y);
+        assert!(last.rect.x + last.rect.width >= clip.x + clip.width);
+        assert!(last.rect.y + last.rect.height >= clip.y + clip.height);
+    }
+
+    #[test]
+    fn kiosk_host_flushes_full_frame_on_first_frame_or_fallback_scroll_shift() {
+        use krui_scene::{PaintScene, ScrollShiftHint};
+
+        let s0 = PaintScene::new(120, 100, Color::rgb(12, 16, 24));
+        let s1 = PaintScene::new(120, 100, Color::rgb(12, 16, 24));
+        let partial_clip = DamageRect::new(10, 10, 100, 80);
+        let stub = ScrollShiftStubApp {
+            frame_idx: 0,
+            scenes: [s0, s1],
+            damages: [
+                krui_scene::FrameDamageOutput {
+                    rects: Vec::new(),
+                    scroll_shift: Some(ScrollShiftHint {
+                        clip_rect_px: partial_clip,
+                        dx_px: 0,
+                        dy_px: -20,
+                    }),
+                    full_repaint: false,
+                },
+                krui_scene::FrameDamageOutput {
+                    rects: Vec::new(),
+                    scroll_shift: Some(ScrollShiftHint {
+                        clip_rect_px: partial_clip,
+                        dx_px: 0,
+                        dy_px: -20,
+                    }),
+                    full_repaint: false,
+                },
+            ],
+        };
+        let sink = MockDrmSink::new();
+        let commits = sink.log_handle();
+        let cfg = KioskHostConfig {
+            width: 120,
+            height: 100,
+            ..KioskHostConfig::default()
+        };
+        let mut host = KioskAppHost::new(stub, sink, cfg).expect("kiosk host");
+
+        // Frame 1 with full_repaint=false and a partial scroll_shift must flush the full 120x100 panel.
+        let f1 = host.render_and_submit();
+        let _ = host.wait_flushed(f1.flush_seq);
+        {
+            let log = commits.lock().expect("commit log");
+            let first = log.last().expect("frame 1 commit");
+            assert_eq!(
+                (
+                    first.rect.x,
+                    first.rect.y,
+                    first.rect.width,
+                    first.rect.height
+                ),
+                (0, 0, 120, 100)
+            );
+        }
+
+        // Frame 2 with empty dirty_rects + non-empty scroll_shift triggers full-render fallback and must flush 120x100.
+        let f2 = host.render_and_submit();
+        let _ = host.wait_flushed(f2.flush_seq);
+        let log = commits.lock().expect("commit log");
+        let second = log.last().expect("frame 2 fallback commit");
+        assert_eq!(
+            (
+                second.rect.x,
+                second.rect.y,
+                second.rect.width,
+                second.rect.height
+            ),
+            (0, 0, 120, 100)
+        );
+    }
+
+    #[test]
+    fn kiosk_host_flushes_expanded_sibling_box_shadow_damage() {
+        use krui_scene::{DrawPrimitive, PaintScene};
+        use krui_style::{Affine2, BoxShadow, LayoutRect};
+
+        let build = || {
+            let mut s = PaintScene::new(120, 100, Color::rgb(12, 16, 24));
+            s.primitives.push(DrawPrimitive::StyledBox {
+                rect: LayoutRect {
+                    x: 40.0,
+                    y: 40.0,
+                    width: 20.0,
+                    height: 20.0,
+                },
+                clip: None,
+                clip_radius: 0.0,
+                clip_radii: [0.0; 4],
+                transform: Affine2::IDENTITY,
+                opacity: 1.0,
+                background_color: Color::rgb(60, 130, 246),
+                background_gradient: None,
+                radial_gradient: None,
+                conic_gradient: None,
+                border_color: Color::TRANSPARENT,
+                border_width: 0.0,
+                border_radius: 0.0,
+                corner_radii: [0.0; 4],
+                box_shadow: Some(BoxShadow {
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    blur_radius: 10.0,
+                    spread_radius: 0.0,
+                    color: Color::rgba(0, 0, 0, 180),
+                    inset: false,
+                }),
+                backdrop_blur_px: 0.0,
+            });
+            s
+        };
+        let raw_dirty = DamageRect::new(50, 50, 12, 12);
+        let stub = ScrollShiftStubApp {
+            frame_idx: 0,
+            scenes: [build(), build()],
+            damages: [
+                krui_scene::FrameDamageOutput {
+                    rects: vec![DamageRect::new(0, 0, 120, 100)],
+                    scroll_shift: None,
+                    full_repaint: true,
+                },
+                krui_scene::FrameDamageOutput {
+                    rects: vec![raw_dirty],
+                    scroll_shift: None,
+                    full_repaint: false,
+                },
+            ],
+        };
+        let sink = MockDrmSink::new();
+        let commits = sink.log_handle();
+        let cfg = KioskHostConfig {
+            width: 120,
+            height: 100,
+            ..KioskHostConfig::default()
+        };
+        let mut host = KioskAppHost::new(stub, sink, cfg).expect("kiosk host");
+        let f1 = host.render_and_submit();
+        let _ = host.wait_flushed(f1.flush_seq);
+        let f2 = host.render_and_submit();
+        let _ = host.wait_flushed(f2.flush_seq);
+
+        let log = commits.lock().expect("commit log");
+        let last = log.last().expect("expanded shadow commit");
+        assert!(
+            last.rect.x < raw_dirty.x
+                && last.rect.y < raw_dirty.y
+                && last.rect.x + last.rect.width > raw_dirty.x + raw_dirty.width
+                && last.rect.y + last.rect.height > raw_dirty.y + raw_dirty.height,
+            "expected DRM commit {:?} to expand beyond raw dirty {:?} for sibling box-shadow",
+            last.rect,
+            raw_dirty
+        );
     }
 }

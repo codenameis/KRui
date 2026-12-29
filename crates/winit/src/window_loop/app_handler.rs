@@ -1,15 +1,10 @@
 //! `winit::application::ApplicationHandler` implementation for `StandardWindowHost`.
 
-use super::{
-    ActiveTrayHost, KruiWinitEvent, StandardWindowHost, WindowEventHooks,
-    apply_window_command_to_host,
-};
-use crate::frame_pacing::{active_monitor_interval, map_winit_theme, mods_from_winit};
-use crate::softbuffer_presenter::DesktopWindowPresenter;
+use super::{KruiWinitEvent, StandardWindowHost, WindowEventHooks, apply_window_command_to_host};
+use crate::frame_pacing::{map_winit_theme, mods_from_winit};
 use crate::tray::resolve_close_request_command;
 use krui_a11y::A11yActionRequest;
 use krui_host_api::{HostEnvPatch, HostedApp};
-use krui_scene::GpuResourceLimits;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -22,27 +17,26 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
     for StandardWindowHost<A, H>
 {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.presenter = None;
+        self.platform.drop_presenter();
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(feature = "gpu")]
+        self.pacing.reset_wgpu_upgrade_state();
+        if self
+            .platform
+            .redraw_existing_window(&self.session, self.options().pacing_mode)
         {
-            self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
-        }
-        if let Some(arc_win) = self.window.clone() {
-            self.ensure_presenter_for_window(&arc_win);
-            arc_win.request_redraw();
             return;
         }
         let mut attrs = Window::default_attributes()
-            .with_title(&self.base_title)
+            .with_title(self.platform.base_title())
             .with_visible(false)
             .with_inner_size(LogicalSize::new(self.session.width, self.session.height));
-        if let Some((x, y)) = self.options.initial_position {
+        if let Some((x, y)) = self.options().initial_position {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
         }
-        let attrs = crate::app_icon::apply_window_icon(attrs, self.options.icon.as_ref());
+        let attrs = crate::app_icon::apply_window_icon(attrs, self.options().icon.as_ref());
         let Ok(win) = event_loop.create_window(attrs) else {
             eprintln!("krui-winit: failed to create desktop window");
             event_loop.exit();
@@ -59,27 +53,9 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
             });
         }
 
-        let arc_win = Arc::new(win);
-        let a11y_adapter =
-            accesskit_winit::Adapter::with_event_loop_proxy(&arc_win, self.proxy.clone());
-        if self.tray_host.is_none() {
-            self.tray_host = self.options.tray.as_ref().and_then(ActiveTrayHost::try_new);
-        }
-        if !self.visibility.is_hidden() {
-            arc_win.set_visible(true);
-        }
-        self.presenter = DesktopWindowPresenter::try_create_with_pacing(
-            arc_win.clone(),
-            &self.session.renderer,
-            phys_size.width.max(1),
-            phys_size.height.max(1),
-            GpuResourceLimits::default(),
-            self.options.pacing_mode,
-        );
-        self.a11y_adapter = Some(a11y_adapter);
-        self.cached_monitor_interval = active_monitor_interval(Some(&arc_win));
-        self.window = Some(arc_win);
-        if !self.visibility.is_hidden() {
+        let visible = !self.ime_focus.visibility.is_hidden();
+        let _ = self.attach_window(Arc::new(win), visible);
+        if visible {
             self.sync_and_redraw();
         }
     }
@@ -93,18 +69,12 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
         apply_window_command_to_host(self, event_loop, hook_cmd);
 
         let now = Instant::now();
-        if self
-            .last_present_activity
-            .is_some_and(|t| now.duration_since(t) >= std::time::Duration::from_secs(5))
-        {
-            self.last_present_activity = None;
-            if let Some(presenter) = &mut self.presenter {
-                presenter.trim_idle_resources();
-            }
+        if self.pacing.take_idle_trim_due(now) {
+            self.platform.trim_idle_presenter();
             self.session.app_mut().trim_idle_memory();
         }
-        let interval = self.cached_monitor_interval;
-        if let Some((rw, rh)) = self.resize_coalescer.take_if_due(now, interval) {
+        let interval = self.pacing.monitor_interval();
+        if let Some((rw, rh)) = self.pacing.take_due_resize(now) {
             self.apply_resize(rw, rh);
             self.request_redraw_only();
         }
@@ -127,11 +97,8 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
             }
             KruiWinitEvent::AccessKit(ak_event) => match ak_event.window_event {
                 accesskit_winit::WindowEvent::InitialTreeRequested => {
-                    if let Some(adapter) = &mut self.a11y_adapter {
-                        adapter.update_if_active(|| {
-                            self.session.app_mut().semantics().into_accesskit_update()
-                        });
-                        self.a11y_dirty = false;
+                    if self.platform.publish_initial_a11y_tree(&mut self.session) {
+                        self.ime_focus.a11y_dirty = false;
                     }
                 }
                 accesskit_winit::WindowEvent::ActionRequested(req) => {
@@ -157,14 +124,12 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        if let (Some(win), Some(adapter)) = (&self.window, &mut self.a11y_adapter) {
-            adapter.process_event(win, &event);
-        }
+        self.platform.process_a11y_event(&event);
         match event {
             WindowEvent::CloseRequested => {
                 let cmd = resolve_close_request_command(
-                    self.options.close_behavior,
-                    self.tray_host.is_some(),
+                    self.options().close_behavior,
+                    self.platform.has_tray(),
                 );
                 apply_window_command_to_host(self, event_loop, cmd);
             }
@@ -172,25 +137,27 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
                 self.handle_coalesced_resize(size.width, size.height);
             }
             WindowEvent::Moved(_) => {
-                self.cached_monitor_interval = active_monitor_interval(self.window.as_deref());
+                let interval = self.platform.active_monitor_interval();
+                self.pacing.set_monitor_interval(interval);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.flush_pending_pointer_input();
-                self.ime_cache.invalidate_cursor_area();
-                self.cached_monitor_interval = active_monitor_interval(self.window.as_deref());
-                if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
+                self.ime_focus.invalidate_ime_cursor_area();
+                let interval = self.platform.active_monitor_interval();
+                self.pacing.set_monitor_interval(interval);
+                if let Some(size) = self.platform.inner_size() {
                     self.session
                         .set_physical_size(size.width, size.height, scale_factor);
-                    if let Some(presenter) = &mut self.presenter {
-                        presenter.resize(size.width, size.height);
-                    }
-                    self.resize_coalescer.mark_flushed(Instant::now());
+                    self.platform.resize_presenter(size.width, size.height);
+                    self.pacing.mark_resize_flushed(Instant::now());
                 } else {
                     self.session.set_scale_factor(scale_factor);
                 }
                 self.sync_and_redraw();
             }
-            WindowEvent::ModifiersChanged(mods) => self.mods = mods_from_winit(&mods),
+            WindowEvent::ModifiersChanged(mods) => {
+                self.pointer.mods = mods_from_winit(&mods);
+            }
             WindowEvent::CursorMoved { position, .. } => self.queue_cursor_moved(position),
             WindowEvent::CursorLeft { .. } => self.handle_cursor_left(),
             WindowEvent::MouseWheel { delta, .. } => self.queue_mouse_wheel(delta),
@@ -201,7 +168,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
             WindowEvent::Focused(focused) => self.handle_focus_change(focused),
             WindowEvent::Ime(ime_ev) => {
                 self.flush_pending_pointer_input();
-                self.last_caret_activity = Instant::now();
+                self.ime_focus.last_caret_activity = Instant::now();
                 drop(self.dispatch_app_input(crate::input_translate::ime(ime_ev)));
                 self.drain_async_tasks_after_input();
                 self.request_redraw_only();

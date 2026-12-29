@@ -171,6 +171,7 @@ pub(crate) struct LeanGlyphQuadArgs {
     pub(crate) opacity: f32,
     pub(crate) default_color: Color,
     pub(crate) sf: SurfaceFrameTransform,
+    pub(crate) skip_glyph_gamma: bool,
 }
 
 impl LeanQuadInstance {
@@ -288,6 +289,7 @@ impl LeanQuadInstance {
             opacity,
             default_color,
             sf,
+            skip_glyph_gamma,
         } = args;
         let fg = g.glyph_color.unwrap_or(default_color);
         if g.width == 0
@@ -316,8 +318,10 @@ impl LeanQuadInstance {
         };
         let gw = (g.width as f32) / sf.glyph_raster_scale * s;
         let gh = (g.height as f32) / sf.glyph_raster_scale * s;
-        let x0 = ((origin.0 + transform.tx + g.x) * s).round();
-        let y0 = ((origin.1 + transform.ty + g.y) * s).round();
+        let ox_phys = ((origin.0 + transform.tx) * s).round();
+        let oy_phys = ((origin.1 + transform.ty) * s).round();
+        let x0 = ox_phys + (g.x * s).round();
+        let y0 = oy_phys + (g.y * s).round();
         let box_rect = [x0, y0, x0 + gw, y0 + gh];
         if !quad_visible_in_viewport(box_rect, 2.5, sf.phys_w, sf.phys_h) {
             return LeanEncodeResult::Empty;
@@ -337,7 +341,10 @@ impl LeanQuadInstance {
                 u32::from(u1) | (u32::from(v1) << 16),
             ],
             packed_radii: [0, 0],
-            border_opacity_flags: [op_q << 16, kind | ((slot.layer & 0xFFFF) << 8)],
+            border_opacity_flags: [
+                op_q << 16,
+                kind | ((slot.layer & 0xFFFF) << 8) | (u32::from(skip_glyph_gamma) << 24),
+            ],
         })
     }
 }
@@ -568,6 +575,7 @@ mod tests {
                         opacity: 1.0,
                         default_color: Color::WHITE,
                         sf,
+                        skip_glyph_gamma: false,
                     },
                 ) else {
                     panic!("glyph must encode on lean fast-path");
@@ -586,6 +594,7 @@ mod tests {
                         transform: Affine2::IDENTITY,
                         opacity: 1.0,
                         default_color: Color::WHITE,
+                        skip_glyph_gamma: false,
                     },
                     sf,
                 )

@@ -317,6 +317,7 @@ pub trait EngineHudExt: HostedApp {
     fn schedule_deferred_redraw(&mut self, delay_ms: u64);
     fn current_scene(&self) -> &PaintScene;
     fn scene_pool_capacities(&self) -> [usize; 2];
+    fn reserve_scene_capacity(&mut self, _capacity: usize) {}
     fn relayout_passes(&self) -> u64;
 }
 

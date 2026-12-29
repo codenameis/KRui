@@ -332,7 +332,16 @@ fn apply_color_matrix_if_needed(in: SdfVaryings, pm: vec4<f32>) -> vec4<f32> {
     return pm;
 }
 
-fn eval_sdf_fragment(in: SdfVaryings) -> vec4<f32> {
+fn adjust_mask_glyph_cov(cov: f32, fg_rgb: vec3<f32>) -> f32 {
+    if cov <= 0.0 || cov >= 1.0 {
+        return cov;
+    }
+    let luma = clamp(dot(fg_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    let gamma_exp = mix(1.25, 0.60, luma);
+    return pow(cov, gamma_exp);
+}
+
+fn eval_sdf_fragment(in: SdfVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
     let screen_pos = in.pos_and_local.xy;
     let local_p = in.pos_and_local.zw;
     let aa = 0.5 * in.uv_and_scale.z;
@@ -373,7 +382,9 @@ fn eval_sdf_fragment(in: SdfVaryings) -> vec4<f32> {
             let guv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, t_uv), uv_min, uv_max);
             let layer = i32(in.flags.y);
             if kind == KIND_MASK_GLYPH {
-                let cov = textureSampleLevel(t_mask_atlas, s_linear, guv, layer, 0.0).r;
+                let raw_cov = textureSampleLevel(t_mask_atlas, s_linear, guv, layer, 0.0).r;
+                let do_gamma = apply_glyph_gamma && (in.flags.w == 0u);
+                let cov = select(raw_cov, adjust_mask_glyph_cov(raw_cov, in.color_a.rgb), do_gamma);
                 pm = to_premul(in.color_a) * (cov * edge_cov);
             } else {
                 pm = textureSampleLevel(t_color_atlas, s_linear, guv, layer, 0.0) * edge_cov;
@@ -445,12 +456,12 @@ fn eval_sdf_fragment(in: SdfVaryings) -> vec4<f32> {
 
 @fragment
 fn fs_main(in: SdfVaryings) -> @location(0) vec4<f32> {
-    return eval_sdf_fragment(in);
+    return eval_sdf_fragment(in, true);
 }
 
 @fragment
 fn fs_main_srgb(in: SdfVaryings) -> @location(0) vec4<f32> {
-    return pm_srgb_to_linear(eval_sdf_fragment(in));
+    return pm_srgb_to_linear(eval_sdf_fragment(in, false));
 }
 
 struct CanvasVertexInput {

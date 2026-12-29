@@ -225,3 +225,137 @@ fn non_finite_max_width_does_not_poison_unwrapped_cache() {
     assert_eq!(got_shape.measured_width, expected_shape.measured_width);
     assert_eq!(got_shape.measured_height, expected_shape.measured_height);
 }
+
+#[test]
+fn low_dpi_preserves_subpixel_x_bins_and_matches_deferred_placement() {
+    let text = "iiiiiiiiiillllllllll Hello KRui!";
+    let style = simple_style(14.0, 1.3, 400, FontFamilyStack::FluentUI);
+    for scale in [1.0_f32, 1.25_f32] {
+        let mut eager_eng = TextEngine::new();
+        eager_eng.set_deferred_glyph_bitmaps(false);
+        let eager = eager_eng.shape_styled_text(text, &style, None, scale);
+        let mut deferred_eng = TextEngine::new();
+        deferred_eng.set_deferred_glyph_bitmaps(true);
+        let deferred = deferred_eng.shape_styled_text(text, &style, None, scale);
+
+        assert_eq!(eager.glyphs.len(), deferred.glyphs.len());
+        assert!(
+            deferred.glyphs.iter().any(|g| g.raster_desc.is_some()),
+            "scale {scale}: expected shared deferred engine to emit deferred raster descriptors"
+        );
+        let unique_keys: std::collections::HashSet<u64> = eager
+            .glyphs
+            .iter()
+            .filter(|g| !g.is_notdef)
+            .map(|g| g.cache_key)
+            .collect();
+        // Repeated identical glyphs (`i`, `l`) at fractional horizontal advances must produce
+        // more than one distinct subpixel-bin cache key at < 2.0x scale.
+        assert!(
+            unique_keys.len() > text.chars().collect::<std::collections::HashSet<_>>().len(),
+            "scale {scale}: expected multiple subpixel x_bin keys for repeated glyphs, got {}",
+            unique_keys.len()
+        );
+        for (eg, dg) in eager.glyphs.iter().zip(deferred.glyphs.iter()) {
+            assert_eq!(eg.cache_key, dg.cache_key);
+            assert!((eg.x - dg.x).abs() < 1e-4);
+            assert!((eg.y - dg.y).abs() < 1e-4);
+        }
+    }
+}
+
+#[test]
+fn font_face_epoch_increments_on_custom_font_load() {
+    let mut engine = TextEngine::new_isolated();
+    let before = engine.font_face_epoch();
+    assert_eq!(engine.load_font_bytes(Arc::from(&[][..])), 0);
+    assert_eq!(engine.font_face_epoch(), before);
+
+    let mut candidates = Vec::new();
+    if let Ok(win_dir) = std::env::var("WINDIR").or_else(|_| std::env::var("SystemRoot")) {
+        candidates.push(
+            std::path::PathBuf::from(win_dir)
+                .join("Fonts")
+                .join("segoeui.ttf"),
+        );
+    }
+    candidates.extend([
+        std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        std::path::PathBuf::from("/usr/share/fonts/TTF/DejaVuSans.ttf"),
+        std::path::PathBuf::from("/System/Library/Fonts/Helvetica.ttc"),
+    ]);
+    let font_path = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .expect("readable system font required for epoch increment test");
+    let bytes = std::fs::read(&font_path).expect("readable font bytes");
+    let loaded = engine.load_font_bytes(Arc::from(bytes));
+    assert!(loaded > 0, "expected valid font load to add >= 1 face");
+    assert!(
+        engine.font_face_epoch() > before,
+        "expected font_face_epoch to increment after loading valid font bytes"
+    );
+}
+
+#[test]
+fn shared_shaping_with_epoch_reports_authoritative_font_epoch() {
+    let mut candidates = Vec::new();
+    if let Ok(win_dir) = std::env::var("WINDIR").or_else(|_| std::env::var("SystemRoot")) {
+        candidates.push(
+            std::path::PathBuf::from(win_dir)
+                .join("Fonts")
+                .join("segoeui.ttf"),
+        );
+    }
+    candidates.extend([
+        std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        std::path::PathBuf::from("/usr/share/fonts/TTF/DejaVuSans.ttf"),
+        std::path::PathBuf::from("/System/Library/Fonts/Helvetica.ttc"),
+    ]);
+    let font_path = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .expect("readable system font required for shared epoch shaping test");
+    let bytes = std::fs::read(&font_path).expect("readable font bytes");
+
+    let mut engine = TextEngine::new_isolated();
+    let style = simple_style(14.0, 1.3, 400, FontFamilyStack::FluentUI);
+    let spans = [krui_style::StyledTextSpan {
+        text: "KRui Rich Epoch".to_owned(),
+        font_weight: 400,
+        italic: false,
+        font_family: FontFamilyStack::FluentUI,
+        color: None,
+        variations: style.variations,
+    }];
+
+    let before = engine.font_face_epoch();
+    let (plain_miss, plain_ep1) =
+        engine.shape_styled_text_shared_with_epoch("KRui Epoch", &style, None, 1.0);
+    let (plain_hit, plain_ep2) =
+        engine.shape_styled_text_shared_with_epoch("KRui Epoch", &style, None, 1.0);
+    assert_eq!(plain_ep1, before);
+    assert_eq!(plain_ep2, before);
+    assert!(Arc::ptr_eq(&plain_miss, &plain_hit));
+
+    let (rich_miss, rich_ep1) =
+        engine.shape_styled_rich_text_shared_with_epoch(&spans, &style, None, 1.0);
+    let (rich_hit, rich_ep2) =
+        engine.shape_styled_rich_text_shared_with_epoch(&spans, &style, None, 1.0);
+    assert_eq!(rich_ep1, before);
+    assert_eq!(rich_ep2, before);
+    assert!(Arc::ptr_eq(&rich_miss, &rich_hit));
+
+    let loaded = engine.load_font_bytes(Arc::from(bytes));
+    let after = engine.font_face_epoch();
+    assert!(loaded > 0 && after > before);
+
+    let (plain_after, plain_ep3) =
+        engine.shape_styled_text_shared_with_epoch("KRui Epoch", &style, None, 1.0);
+    let (rich_after, rich_ep3) =
+        engine.shape_styled_rich_text_shared_with_epoch(&spans, &style, None, 1.0);
+    assert_eq!(plain_ep3, after);
+    assert_eq!(rich_ep3, after);
+    assert!(!Arc::ptr_eq(&plain_miss, &plain_after));
+    assert!(!Arc::ptr_eq(&rich_miss, &rich_after));
+}

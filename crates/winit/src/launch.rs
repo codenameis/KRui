@@ -1,19 +1,14 @@
 //! Interactive desktop window entrypoints (`run_app_window*`).
 
 use crate::frame_pacing::{
-    KruiWinitEvent, NoopWindowHooks, ResizeCoalescer, WindowEventHooks, WinitProxyUiWaker,
-    WinitWakeHandle,
+    KruiWinitEvent, NoopWindowHooks, WindowEventHooks, WinitProxyUiWaker, WinitWakeHandle,
 };
-use crate::ime_adapter::WinitImeStateCache;
 use crate::session::EngineSession;
 use crate::tray::WindowOptions;
 use crate::tray_host::install_tray_event_forwarders;
-use crate::window_loop::host::{
-    PointerLockState, RepaintMode, StandardWindowHost, WindowVisibility,
-};
-use krui_host_api::{HostedApp, NextFrame};
-use krui_style::CursorStyle;
-use krui_ui_types::{Mods, Timestamp};
+use crate::window_loop::host::StandardWindowHost;
+use krui_host_api::HostedApp;
+use krui_ui_types::Timestamp;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::event_loop::EventLoop;
@@ -72,50 +67,10 @@ pub fn run_app_window_with_options<A: HostedApp, H: WindowEventHooks<A>>(
         .set_waker(Arc::new(WinitProxyUiWaker::new(proxy.clone())));
     let _ = hooks.on_turn_flush(&mut session);
     let now = Instant::now();
-    let start_hidden = options.start_hidden;
-    let mut host = StandardWindowHost {
-        base_title: title.to_string(),
-        last_window_title: title.to_string(),
-        session,
-        hooks,
-        options,
-        window: None,
-        presenter: None,
-        a11y_adapter: None,
-        tray_host: None,
-        proxy,
-        cursor_pos: (0.0, 0.0),
-        is_left_mouse_down: false,
-        a11y_dirty: false,
-        last_next_frame: NextFrame::Idle,
-        hook_pointer_buttons: 0,
-        visibility: if start_hidden {
-            WindowVisibility::Hidden
-        } else {
-            WindowVisibility::Focused
-        },
-        mods: Mods::default(),
-        current_cursor_style: CursorStyle::Default,
-        pointer_lock: PointerLockState::Inactive,
-        ime_cache: WinitImeStateCache::default(),
-        epoch: now,
-        last_frame: now,
-        last_touch_time: now,
-        last_caret_activity: now,
-        resize_coalescer: ResizeCoalescer::new(now),
-        cached_monitor_interval: std::time::Duration::from_micros(16_667),
-        last_resize_event: None,
-        last_present_activity: Some(now),
-        deferred_redraw_at: None,
-        pending_cursor_pos: None,
-        pending_wheel_delta: None,
-        repaint_mode: RepaintMode::Normal,
-        #[cfg(feature = "gpu")]
-        wgpu_upgrade_state: crate::window_loop::host::WgpuUpgradeState::Idle,
-    };
+    let mut host = StandardWindowHost::new(title, session, hooks, options, proxy, now);
     drop(host.poll_and_absorb(now));
     if let Err(err) = event_loop.run_app(&mut host) {
         eprintln!("krui-winit: window event loop exited with error: {err}");
     }
-    host.tray_host = None;
+    host.platform.shutdown_tray();
 }

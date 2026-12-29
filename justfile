@@ -5,13 +5,19 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 fast:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets -- -D warnings
+    @if command -v archgate >/dev/null 2>&1; then archgate scan . --diff --no-cache --format text; else echo "DEGRADED (tool missing): archgate not installed"; fi
     @if command -v ast-grep >/dev/null 2>&1; then ast-grep scan; else echo "DEGRADED (tool missing): ast-grep not installed"; fi
 
 [windows]
 fast:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets -- -D warnings
+    @if (Get-Command archgate -ErrorAction SilentlyContinue) { archgate scan . --diff --no-cache --format text; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "DEGRADED (tool missing): archgate not installed" }
     @if (Get-Command ast-grep -ErrorAction SilentlyContinue) { ast-grep scan; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "DEGRADED (tool missing): ast-grep not installed" }
+
+# Zero-footprint standalone ArchGate diff scan
+archgate-scan:
+    archgate scan . --diff --no-cache --format text
 
 # Architecture §4 dependency allowlist, change-locality, and WASM footprint gates
 arch-gate:

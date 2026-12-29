@@ -5,9 +5,9 @@ mod draw_ops;
 pub(crate) mod paint_style;
 
 use draw_ops::{
-    apply_affine, clip_with_rule, draw_decoded_rgba, draw_fill_circle, draw_fill_path,
-    draw_fill_rect, draw_stroke_line, draw_stroke_path, draw_stroke_rect, draw_text, fill_gradient,
-    replay_segments,
+    DecodedRgbaDraw, apply_affine, clip_with_rule, draw_decoded_rgba, draw_fill_circle,
+    draw_fill_path, draw_fill_rect, draw_stroke_line, draw_stroke_path, draw_stroke_rect,
+    draw_text, fill_gradient, replay_segments,
 };
 use krui_ui_types::{CanvasCommand as C, ImageSource, Size};
 use std::cell::Cell;
@@ -145,13 +145,23 @@ pub(crate) fn render_canvas_commands(
     let scale_y = f64::from(px_h) / f64::from(logical_h);
     drop(ctx2d.scale(scale_x, scale_y));
     let backing_scale = (scale_x as f32, scale_y as f32);
+    let mut clip_depth = 0_usize;
     for cmd in commands {
-        execute_command(&ctx2d, cmd, backing_scale);
+        execute_command(&ctx2d, cmd, backing_scale, &mut clip_depth);
+    }
+    while clip_depth > 0 {
+        ctx2d.restore();
+        clip_depth -= 1;
     }
     ctx2d.restore();
 }
 
-fn execute_command(ctx: &web_sys::CanvasRenderingContext2d, cmd: &C, backing_scale: (f32, f32)) {
+fn execute_command(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    cmd: &C,
+    backing_scale: (f32, f32),
+    clip_depth: &mut usize,
+) {
     match cmd {
         C::FillRect {
             x,
@@ -202,10 +212,16 @@ fn execute_command(ctx: &web_sys::CanvasRenderingContext2d, cmd: &C, backing_sca
             fill_rule,
         } => {
             ctx.save();
+            *clip_depth += 1;
             replay_segments(ctx, segments);
             clip_with_rule(ctx, *fill_rule);
         }
-        C::PopClip => ctx.restore(),
+        C::PopClip => {
+            if *clip_depth > 0 {
+                ctx.restore();
+                *clip_depth -= 1;
+            }
+        }
         C::FillGradient {
             segments,
             fill_rule,
@@ -230,16 +246,10 @@ fn execute_command(ctx: &web_sys::CanvasRenderingContext2d, cmd: &C, backing_sca
         ),
         C::DrawImage {
             source,
+            src_rect,
             dst_rect,
             alpha,
-            ..
-        } => match source {
-            ImageSource::Decoded(img) => {
-                draw_decoded_rgba(ctx, &img.rgba8, img.width, img.height, *dst_rect, *alpha);
-            }
-            // [Domain Why]: External GPU texture handles are unsupported on 2D DOM canvas slots.
-            ImageSource::External { .. } => {}
-        },
+        } => dispatch_draw_image(ctx, source, *src_rect, *dst_rect, *alpha),
         C::FillRectsBatch { rects } => batch::draw_rects_batch(ctx, rects),
         C::StrokeSegmentsBatch {
             segments,
@@ -267,5 +277,31 @@ fn execute_command(ctx: &web_sys::CanvasRenderingContext2d, cmd: &C, backing_sca
             batch::draw_polyline_batch(ctx, &spec);
         }
         C::DrawMarkersBatch { shape, markers } => batch::draw_markers_batch(ctx, *shape, markers),
+    }
+}
+
+fn dispatch_draw_image(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    source: &ImageSource,
+    src_rect: Option<[f32; 4]>,
+    dst_rect: krui_style::LayoutRect,
+    alpha: f32,
+) {
+    match source {
+        ImageSource::Decoded(img) => {
+            draw_decoded_rgba(
+                ctx,
+                DecodedRgbaDraw {
+                    rgba: &img.rgba8,
+                    width: img.width,
+                    height: img.height,
+                    src_rect,
+                    dst: dst_rect,
+                    alpha,
+                },
+            );
+        }
+        // [Domain Why]: External GPU texture handles are unsupported on 2D DOM canvas slots.
+        ImageSource::External { .. } => {}
     }
 }

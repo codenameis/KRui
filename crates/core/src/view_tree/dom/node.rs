@@ -99,7 +99,12 @@ pub(crate) fn default_compiled_style() -> Rc<CompiledStyle> {
     DEFAULT_COMPILED_STYLE.with(Rc::clone)
 }
 
-pub(crate) fn compute_node_shaped_key(style: &TextStyle, scale_pct: u32, width_key: u32) -> u64 {
+pub(crate) fn compute_node_shaped_key(
+    style: &TextStyle,
+    scale_pct: u32,
+    width_key: u32,
+    font_face_epoch: u64,
+) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     style.font_size.to_bits().hash(&mut h);
     style.font_weight.hash(&mut h);
@@ -140,6 +145,7 @@ pub(crate) fn compute_node_shaped_key(style: &TextStyle, scale_pct: u32, width_k
     }
     scale_pct.hash(&mut h);
     width_key.hash(&mut h);
+    font_face_epoch.hash(&mut h);
     h.finish()
 }
 

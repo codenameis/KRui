@@ -243,3 +243,65 @@ fn click_stop_blocks_ancestor_bubbling() {
     harness.click_node(bubble_btn);
     assert_eq!(harness.node_text(counts).as_deref(), Some("1:2"));
 }
+
+#[test]
+fn showcase_main_page_renders_sans_serif_text_without_notdef_glyphs() {
+    use krui_renderer::{RendererBackend, TinySkiaRenderer};
+    use krui_scene::{DrawPrimitive, GpuResourceLimits};
+    use krui_style::FontFamilyStack;
+
+    let svc = Arc::new(GatedService::new());
+    let app = TestApp {
+        svc: Use::from_arc(svc),
+    };
+    let mut harness = TestHarness::<MainPage, TestApp>::mount(&app).expect("mount harness");
+    let scene = harness.build_paint_scene(800, 600);
+    let req_btn = harness.find_nodes_by_class("request-btn")[0];
+    let btn_style = harness
+        .tree()
+        .node_computed_style(req_btn)
+        .expect("request button computed style");
+    assert_eq!(
+        btn_style.text.font_family,
+        FontFamilyStack::FluentUI,
+        "showcase button must inherit sans-serif FluentUI stack, got {:?}",
+        btn_style.text.font_family
+    );
+    let mut glyph_total = 0_usize;
+    let mut notdef_total = 0_usize;
+    for prim in &scene.primitives {
+        if let DrawPrimitive::TextGlyphs { glyphs, .. } = prim {
+            glyph_total += glyphs.len();
+            notdef_total += glyphs.iter().filter(|g| g.is_notdef).count();
+        }
+    }
+    assert!(glyph_total > 0, "expected showcase button glyphs");
+    assert_eq!(notdef_total, 0, "showcase must render zero .notdef glyphs");
+
+    let mut renderer = TinySkiaRenderer::new(800, 600, GpuResourceLimits::default());
+    let _ = renderer.render_scene(&scene);
+    let fb = renderer.framebuffer_rgba().expect("framebuffer");
+    let btn_rect = harness
+        .tree()
+        .node_layout(req_btn)
+        .expect("request button layout");
+    let (bx, by, bw, bh) = (
+        btn_rect.x.round().max(0.0) as u32,
+        btn_rect.y.round().max(0.0) as u32,
+        btn_rect.width.round().max(1.0) as u32,
+        btn_rect.height.round().max(1.0) as u32,
+    );
+    let mut bright_ink_px = 0_usize;
+    for py in by..(by + bh).min(600) {
+        for px in bx..(bx + bw).min(800) {
+            let idx = ((py * 800 + px) * 4) as usize;
+            if fb[idx] > 200 && fb[idx + 1] > 200 && fb[idx + 2] > 200 {
+                bright_ink_px += 1;
+            }
+        }
+    }
+    assert!(
+        bright_ink_px > 40,
+        "expected visible white text ink inside showcase button, got {bright_ink_px} px"
+    );
+}

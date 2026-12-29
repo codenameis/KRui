@@ -6,13 +6,10 @@ mod pointer_dispatch;
 use pointer_dispatch::button_capture_bit;
 use pointer_dispatch::is_same_logical_pos;
 
-use crate::frame_pacing::apply_window_cursor;
-use crate::ime_adapter::sync_window_ime_cursor_area_cached_with_offset;
 use crate::window_loop::{StandardWindowHost, WindowEventHooks};
 use krui_host_api::HostedApp;
 use std::time::Instant;
 use winit::event::MouseScrollDelta;
-use winit::window::CursorGrabMode;
 
 pub(crate) const WHEEL_LINE_STEP_PX: f32 = 40.0;
 
@@ -34,6 +31,7 @@ pub(crate) fn wheel_delta_to_logical(
     (dx.is_finite() && dy.is_finite()).then_some((dx, dy))
 }
 
+#[cfg(test)]
 #[inline]
 pub(crate) fn accumulate_wheel_delta(pending: Option<(f32, f32)>, next: (f32, f32)) -> (f32, f32) {
     match pending {
@@ -52,22 +50,6 @@ pub(crate) fn should_skip_redundant_cursor_move(
 }
 
 impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
-    fn current_ime_content_origin(&self) -> (f32, f32) {
-        (0.0, 0.0)
-    }
-
-    pub(crate) fn sync_ime_only(&mut self) {
-        let offset = self.current_ime_content_origin();
-        if let Some(win) = &self.window {
-            sync_window_ime_cursor_area_cached_with_offset(
-                win,
-                &self.session.last_platform.ime,
-                &mut self.ime_cache,
-                offset,
-            );
-        }
-    }
-
     pub(crate) fn sync_and_redraw(&mut self) {
         self.sync_ime_only();
         self.request_redraw_only();
@@ -83,142 +65,74 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if self.is_occluded_or_zero_sized() {
             return;
         }
-        if let Some(win) = &self.window {
-            win.request_redraw();
-        }
+        self.platform.request_redraw();
     }
 
     pub(crate) fn apply_resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
             #[cfg(feature = "gpu")]
-            {
-                self.wgpu_upgrade_state = crate::window_loop::host::WgpuUpgradeState::Idle;
-            }
+            self.pacing.reset_wgpu_upgrade_state();
             self.session
                 .set_physical_size(width, height, self.session.scale_factor);
-            if let Some(presenter) = &mut self.presenter {
-                presenter.resize(width, height);
-            }
+            self.platform.resize_presenter(width, height);
         }
     }
 
     pub(crate) fn update_caret_blink(&mut self, now: Instant) -> bool {
-        let is_input_focused = self.session.last_platform.focused_input_present;
-        if !is_input_focused {
+        if !self.session.last_platform.focused_input_present {
             return false;
         }
-        let idle = now.duration_since(self.last_caret_activity);
-        let blink_on = if self.visibility.is_focused() && idle < crate::CARET_BLINK_IDLE_TIMEOUT {
+        let idle = now.duration_since(self.ime_focus.last_caret_activity);
+        let focused = self.ime_focus.visibility.is_focused();
+        let blink_on = if focused && idle < crate::CARET_BLINK_IDLE_TIMEOUT {
             (idle.as_millis() / 500).is_multiple_of(2)
         } else {
-            self.visibility.is_focused()
+            focused
         };
         if self
             .dispatch_app_input(crate::input_translate::set_caret_visible(blink_on))
             .handled
-            && let Some(win) = &self.window
         {
-            win.request_redraw();
+            self.platform.request_redraw();
         }
         true
     }
 
     pub(crate) fn handle_coalesced_resize(&mut self, width: u32, height: u32) {
-        let now = Instant::now();
-        self.resize_coalescer.queue(width, height);
-        self.last_resize_event = Some(now);
-        if self
-            .resize_coalescer
-            .is_due(now, self.cached_monitor_interval)
-        {
+        if self.pacing.queue_resize(width, height, Instant::now()) {
             self.request_redraw_only();
         }
     }
 
     pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {
-        let want_lock =
-            self.visibility.is_focused() && self.session.last_platform.pointer_state.is_locked();
-        if self.pointer_lock == crate::window_loop::host::PointerLockState::PendingUngrab
-            && !want_lock
-            && self.visibility.is_focused()
-            && let Some(win) = &self.window
-            && win.set_cursor_grab(CursorGrabMode::None).is_ok()
-        {
-            self.pointer_lock = crate::window_loop::host::PointerLockState::Inactive;
-        }
-        if want_lock != self.pointer_lock.is_locked()
-            && let Some(win) = &self.window
-        {
-            if want_lock {
-                let grab_ok = win
-                    .set_cursor_grab(CursorGrabMode::Locked)
-                    .or_else(|_| win.set_cursor_grab(CursorGrabMode::Confined))
-                    .is_ok();
-                self.pointer_lock = if grab_ok {
-                    crate::window_loop::host::PointerLockState::Locked
-                } else {
-                    crate::window_loop::host::PointerLockState::Inactive
-                };
-                win.set_cursor_visible(!grab_ok);
-            } else {
-                let ok = win.set_cursor_grab(CursorGrabMode::None).is_ok();
-                self.pointer_lock = if ok {
-                    crate::window_loop::host::PointerLockState::Inactive
-                } else {
-                    crate::window_loop::host::PointerLockState::PendingUngrab
-                };
-                win.set_cursor_visible(true);
-            }
-        }
+        let focused = self.ime_focus.visibility.is_focused();
+        let want_lock = focused && self.session.last_platform.pointer_state.is_locked();
         let next_cursor = self.session.last_platform.cursor;
-        if !self.pointer_lock.is_locked() && next_cursor != self.current_cursor_style {
-            self.current_cursor_style = next_cursor;
-            if let Some(win) = &self.window {
-                apply_window_cursor(win, next_cursor, false);
-            }
-        }
+        self.platform.sync_cursor_and_pointer_lock(
+            &mut self.pointer,
+            crate::window_loop::host::CursorLockSyncSpec {
+                focused,
+                want_lock,
+                next_cursor,
+            },
+        );
     }
 
     pub(crate) fn handle_device_mouse_motion(&mut self, dx: f64, dy: f64) {
-        if !self.visibility.is_focused() || !self.pointer_lock.is_locked() {
+        if !self.ime_focus.visibility.is_focused() || !self.pointer.is_locked() {
             return;
         }
         let (fx, fy) = (dx as f32, dy as f32);
         if !fx.is_finite() || !fy.is_finite() {
             return;
         }
+        let mods = self.pointer.mods;
         let outcome = self.dispatch_app_input(crate::input_translate::relative_pointer_motion(
-            fx, fy, self.mods,
+            fx, fy, mods,
         ));
-        if outcome.needs_frame
-            && let Some(win) = &self.window
-        {
-            win.request_redraw();
+        if outcome.needs_frame {
+            self.platform.request_redraw();
         }
-    }
-
-    pub(crate) fn map_logical_point_to_tree(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        Some((x, y))
-    }
-
-    pub(crate) fn map_cursor_to_tree(&self) -> Option<(f32, f32)> {
-        self.map_logical_point_to_tree(self.cursor_pos.0, self.cursor_pos.1)
-    }
-
-    #[inline]
-    pub(crate) fn hook_has_pointer_capture(&self) -> bool {
-        self.hook_pointer_buttons != 0
-    }
-
-    pub(crate) fn map_cursor_for_capture_state(&self, hook_captured: bool) -> Option<(f32, f32)> {
-        if hook_captured || self.session.last_platform.pointer_state.is_captured() {
-            return Some(self.cursor_pos);
-        }
-        self.map_cursor_to_tree()
-    }
-
-    pub(crate) fn map_cursor_for_capture_or_hover(&self) -> Option<(f32, f32)> {
-        self.map_cursor_for_capture_state(self.hook_has_pointer_capture())
     }
 }
 
