@@ -12,9 +12,14 @@ const STRESS_MEASURED_FRAMES: usize = 200;
 const RESIZE_SWEEP_WIDTHS: usize = 32;
 const STRESS_WIDTH: u32 = 1280;
 const STRESS_HEIGHT: u32 = 800;
-const STRESS_DT: f32 = 1.0 / 120.0;
+const DEFAULT_STRESS_STEP_HZ: u64 = 60;
 const DEFAULT_STRESS_BUDGET_US: u64 = 2_000;
 const RESIZE_STRESS_BUDGET_US: u64 = 4_000;
+
+fn stress_dt() -> f32 {
+    let hz = env_u64("KRUI_BENCH_STEP_HZ", DEFAULT_STRESS_STEP_HZ).max(1);
+    1.0 / (hz as f32)
+}
 
 struct StressResult {
     name: &'static str,
@@ -96,12 +101,12 @@ fn summarize_samples(
 
 fn bench_sparse_2500(warmup: usize, measured: usize, inject_slow_us: u64) -> Option<StressResult> {
     let mut session = new_wgpu_session(STRESS_WIDTH, STRESS_HEIGHT)?;
-    let h = workloads::mount_sparse_2500(&mut session, STRESS_DT);
+    let h = workloads::mount_sparse_2500(&mut session, stress_dt());
     for i in 0..warmup {
         workloads::step_sparse_2500(&mut session, &h, i);
-        let _ = session.step_frame_with_gpu_wait(STRESS_DT);
+        let _ = session.step_frame_with_gpu_wait(stress_dt());
     }
-    let baseline = session.step_frame_with_gpu_wait(STRESS_DT);
+    let baseline = session.step_frame_with_gpu_wait(stress_dt());
     let relayout_before = baseline.total_relayout_passes;
     let warm_culled = session.app().tree().perf_scene_stats().culled_subtrees;
     session.app_mut().tree_mut().reset_perf_scene_stats();
@@ -111,7 +116,7 @@ fn bench_sparse_2500(warmup: usize, measured: usize, inject_slow_us: u64) -> Opt
     let mut max_hover_dmg = 0.0_f32;
     for i in 0..measured {
         workloads::step_sparse_2500(&mut session, &h, warmup + i);
-        let t = session.step_frame_with_gpu_wait(STRESS_DT);
+        let t = session.step_frame_with_gpu_wait(stress_dt());
         relayout_after = t.total_relayout_passes;
         if (warmup + i).is_multiple_of(3) {
             hover_relayouts += u64::from(t.layout_ran);
@@ -140,20 +145,20 @@ fn bench_sparse_2500(warmup: usize, measured: usize, inject_slow_us: u64) -> Opt
 
 fn bench_virtual_list(warmup: usize, measured: usize, inject_slow_us: u64) -> Option<StressResult> {
     let mut session = new_wgpu_session(STRESS_WIDTH, STRESS_HEIGHT)?;
-    let mut h = workloads::mount_virtual_list(&mut session, STRESS_DT);
+    let mut h = workloads::mount_virtual_list(&mut session, stress_dt());
     for _ in 0..warmup {
         workloads::step_virtual_list(&mut session, &mut h, false);
-        let _ = session.step_frame_with_gpu_wait(STRESS_DT);
+        let _ = session.step_frame_with_gpu_wait(stress_dt());
     }
     let relayout_before = session
-        .step_frame_with_gpu_wait(STRESS_DT)
+        .step_frame_with_gpu_wait(stress_dt())
         .total_relayout_passes;
     session.app_mut().tree_mut().reset_perf_scene_stats();
     let mut samples = Vec::with_capacity(measured);
     let mut relayout_after = relayout_before;
     for _ in 0..measured {
         workloads::step_virtual_list(&mut session, &mut h, false);
-        let t = session.step_frame_with_gpu_wait(STRESS_DT);
+        let t = session.step_frame_with_gpu_wait(stress_dt());
         relayout_after = t.total_relayout_passes;
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
@@ -173,14 +178,14 @@ fn bench_virtual_list(warmup: usize, measured: usize, inject_slow_us: u64) -> Op
 
 fn bench_resize_2500(warmup: usize, inject_slow_us: u64) -> Option<StressResult> {
     let mut session = new_wgpu_session(STRESS_WIDTH, STRESS_HEIGHT)?;
-    let _h = workloads::mount_sparse_2500(&mut session, STRESS_DT);
+    let _h = workloads::mount_sparse_2500(&mut session, stress_dt());
     for i in 0..warmup {
         let w = 900 + ((i % 12) as u32) * 32;
         session.resize(w, STRESS_HEIGHT);
-        let _ = session.step_frame_with_gpu_wait(STRESS_DT);
+        let _ = session.step_frame_with_gpu_wait(stress_dt());
     }
     let relayout_before = session
-        .step_frame_with_gpu_wait(STRESS_DT)
+        .step_frame_with_gpu_wait(stress_dt())
         .total_relayout_passes;
     session.app_mut().tree_mut().reset_perf_scene_stats();
     let steps = env_u64("KRUI_BENCH_RESIZE_STEPS", RESIZE_SWEEP_WIDTHS as u64) as usize;
@@ -189,7 +194,7 @@ fn bench_resize_2500(warmup: usize, inject_slow_us: u64) -> Option<StressResult>
     for i in 0..steps.max(1) {
         let w = 880 + (i as u32 % 32) * 12;
         session.resize(w, STRESS_HEIGHT);
-        let t = session.step_frame_with_gpu_wait(STRESS_DT);
+        let t = session.step_frame_with_gpu_wait(stress_dt());
         relayout_after = t.total_relayout_passes;
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }
@@ -209,20 +214,20 @@ fn bench_resize_2500(warmup: usize, inject_slow_us: u64) -> Option<StressResult>
 
 fn bench_excel_grid(warmup: usize, measured: usize, inject_slow_us: u64) -> Option<StressResult> {
     let mut session = new_wgpu_session(STRESS_WIDTH, STRESS_HEIGHT)?;
-    let h = workloads::mount_excel_grid(&mut session, STRESS_DT);
+    let h = workloads::mount_excel_grid(&mut session, stress_dt());
     for i in 0..warmup {
         workloads::step_excel_grid(&h, i);
-        let _ = session.step_frame_with_gpu_wait(STRESS_DT);
+        let _ = session.step_frame_with_gpu_wait(stress_dt());
     }
     let relayout_before = session
-        .step_frame_with_gpu_wait(STRESS_DT)
+        .step_frame_with_gpu_wait(stress_dt())
         .total_relayout_passes;
     session.app_mut().tree_mut().reset_perf_scene_stats();
     let mut samples = Vec::with_capacity(measured);
     let mut relayout_after = relayout_before;
     for i in 0..measured {
         workloads::step_excel_grid(&h, warmup + i);
-        let t = session.step_frame_with_gpu_wait(STRESS_DT);
+        let t = session.step_frame_with_gpu_wait(stress_dt());
         relayout_after = t.total_relayout_passes;
         samples.push(t.total_frame_us.saturating_add(inject_slow_us));
     }

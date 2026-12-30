@@ -1,7 +1,7 @@
 //! Safe-`wgpu` `ShiftScratch` GPU pixel blit for single-axis integer scroll shifts.
 
 use krui_scene::ScrollShiftHint;
-use krui_style::DamageRect;
+use krui_ui_types::DamageRect;
 
 /// Reusable scratch texture (rounded to 64px blocks) for overlap-safe GPU `copy_texture_to_texture` scroll blits.
 #[derive(Default)]

@@ -8,13 +8,14 @@ use event_dispatch::{
 use crate::frame_pacing::ResizeCoalescer;
 use crate::ime_adapter::{WinitImeStateCache, sync_window_ime_cursor_area_cached};
 use crate::multi_window::{
-    A11ySyncState, KruiMultiWindowEvent, ManagedWindow, MultiWindowApp, WindowUiWaker,
+    A11ySyncState, CommitState, KruiMultiWindowEvent, ManagedWindow, MultiWindowApp, WindowUiWaker,
 };
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
 use krui_host_api::{HostEnvPatch, HostedApp};
 use krui_scene::GpuResourceLimits;
-use krui_style::{CursorStyle, FramePacingMode};
+use krui_style::CursorStyle;
+use krui_ui_types::FramePacingMode;
 use krui_ui_types::{Mods, UiWaker};
 use std::sync::Arc;
 use std::time::Instant;
@@ -127,6 +128,7 @@ impl MultiWindowRunner {
             is_left_mouse_down: false,
             is_window_focused: true,
             a11y_state: A11ySyncState::Ready,
+            commit_state: CommitState::Dirty,
             mods: Mods::default(),
             cursor_style: CursorStyle::Default,
             ime_cache: WinitImeStateCache::default(),
@@ -138,6 +140,9 @@ impl MultiWindowRunner {
             resize_coalescer: ResizeCoalescer::new(now),
             deferred_redraw_at: None,
             monitor_interval,
+            refresh_estimator: crate::frame_pacing::RefreshRateEstimator::new(),
+            pending_cursor_pos: None,
+            pending_wheel_delta: None,
         };
         drop(mw.poll_and_absorb(now));
         sync_window_ime_cursor_area_cached(
@@ -176,6 +181,7 @@ impl ApplicationHandler<KruiMultiWindowEvent> for MultiWindowRunner {
                     GpuResourceLimits::default(),
                     mw.pacing_mode,
                 );
+                mw.commit_state = CommitState::Dirty;
                 mw.window.request_redraw();
             }
         }
@@ -207,6 +213,7 @@ impl ApplicationHandler<KruiMultiWindowEvent> for MultiWindowRunner {
         match event {
             KruiMultiWindowEvent::WakeWindow(wid) => {
                 if let Some(mw) = self.app.windows.get_mut(&wid) {
+                    mw.commit_state = CommitState::Dirty;
                     drop(mw.poll_and_absorb(Instant::now()));
                     mw.sync_and_redraw();
                 }

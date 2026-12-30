@@ -4,7 +4,8 @@ use crate::bridge::ViewTreeBridge;
 use krui_a11y::AccessTree;
 use krui_core::CoreApp;
 use krui_host_api::{
-    Frame, HostEnvPatch, HostInputEvent, HostedApp, InputOutcome, NextFrame, PollOutcome,
+    ColdBudget, ColdOutcome, FrameCommit, HostEnvPatch, HostInputEvent, HostedApp, InputOutcome,
+    NextFrame, PollOutcome,
 };
 use krui_scene::PaintScene;
 use krui_style::Color;
@@ -336,7 +337,7 @@ impl<V: ComponentInstance<Ctx>, Ctx, C: Borrow<Ctx>> HostedApp for NativeApp<V, 
         let mut outcome = self.core.poll(now);
         outcome.needs_frame |= did_turn;
         if did_turn {
-            outcome.next_frame = NextFrame::Immediate;
+            outcome.next_frame = NextFrame::Active;
         }
         outcome
     }
@@ -354,9 +355,17 @@ impl<V: ComponentInstance<Ctx>, Ctx, C: Borrow<Ctx>> HostedApp for NativeApp<V, 
         }
     }
 
-    fn frame(&mut self, now: Timestamp) -> Frame<'_> {
+    fn commit(&mut self, now: Timestamp, slot: &mut FrameCommit) {
         let _ = self.flush_turn();
-        self.core.frame(now)
+        self.core.commit(now, slot);
+    }
+
+    fn run_cold(&mut self, budget: ColdBudget) -> ColdOutcome {
+        self.core.run_cold(budget)
+    }
+
+    fn note_presented(&mut self, at: Timestamp) {
+        self.core.note_presented(at);
     }
 
     fn semantics(&mut self) -> AccessTree {

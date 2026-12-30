@@ -64,36 +64,6 @@ pub(crate) fn set_scope_paused(scope_id: ScopeId, paused: bool) {
     };
 }
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-pub(crate) fn scope_paused_flag(
-    scope_id: ScopeId,
-) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-    if scope_id == ScopeId::ROOT {
-        return std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    }
-    let Some(sess) = session_hub::session_for_generation(scope_id.generation) else {
-        return std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    };
-    if let Ok(mut rt) = sess.inner.runtime.try_borrow_mut() {
-        let is_paused = rt.is_scope_paused(scope_id);
-        if let Some(slot) = rt
-            .scopes
-            .get_mut(scope_id.index as usize)
-            .filter(|s| s.alive && s.generation == scope_id.generation)
-        {
-            let flag = slot
-                .paused_flag
-                .get_or_insert_with(|| {
-                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(is_paused))
-                })
-                .clone();
-            flag.store(is_paused, std::sync::atomic::Ordering::Release);
-            return flag;
-        }
-    }
-    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
-}
-
 /// Returns `true` if `scope_id` or any live ancestor `Scope` is currently paused (Keep-Alive inactive route).
 pub fn is_scope_paused(scope_id: ScopeId) -> bool {
     if scope_id == ScopeId::ROOT {

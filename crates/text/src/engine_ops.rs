@@ -102,13 +102,47 @@ impl TextEngine {
         self.measure_cache.set_capacity(cap);
     }
 
-    /// Clears and shrinks all transient shaping, layout, measurement, and ellipsis caches while idle.
+    /// Shrinks transient caches down to a warm active floor (Invariant I13) while keeping
+    /// recent shaping/layout entries ready for instant return after idle periods.
     pub fn trim_idle_caches(&mut self) {
-        self.shaping_cache.clear_and_shrink();
-        self.measure_l1_cache.clear_and_shrink();
-        self.layout_cache.clear_and_shrink();
-        self.measure_cache.clear_and_shrink();
+        self.shaping_cache.trim_to_warm_floor();
+        self.measure_l1_cache.trim_to_warm_floor();
+        self.layout_cache.trim_to_warm_floor();
+        self.measure_cache.trim_to_warm_floor();
         self.ellipsis_cache.clear_and_shrink();
+        let permit = crate::ColdPermit::new_internal();
+        self.with_font_context(|ctx| ctx.maybe_reset_swash_cache_cold(&permit));
+    }
+
+    /// Drains deferred font family names queued during hot `NoLoad` shaping passes.
+    pub fn drain_pending_font_loads(&mut self) -> Vec<String> {
+        self.with_font_context(FontContext::drain_pending_cold_families)
+    }
+
+    /// Loads one deferred font family on the cold lane using `permit`, clearing shaping caches on success.
+    pub fn load_deferred_family(&mut self, permit: &crate::ColdPermit, family: &str) -> bool {
+        let loaded = self.with_font_context(|ctx| ctx.try_load_deferred_family(family, permit));
+        if loaded {
+            self.shaping_cache.clear();
+            self.measure_l1_cache.clear();
+            self.layout_cache.clear();
+            self.measure_cache.clear();
+            self.ellipsis_cache.clear();
+        }
+        loaded
+    }
+
+    /// Prewarms locale fallback font families on the cold lane using `permit`.
+    pub fn prewarm_locale_fonts(&mut self, permit: &crate::ColdPermit, locale: &str) -> usize {
+        let loaded = self.with_font_context(|ctx| ctx.prewarm_locale_families(permit, locale));
+        if loaded > 0 {
+            self.shaping_cache.clear();
+            self.measure_l1_cache.clear();
+            self.layout_cache.clear();
+            self.measure_cache.clear();
+            self.ellipsis_cache.clear();
+        }
+        loaded
     }
 
     /// Toggles geometry-only deferred glyph output (shared-font engines only).
@@ -154,7 +188,9 @@ impl TextEngine {
     /// Registers CSS `@font-face` rules idempotently into the backing font database.
     pub fn register_font_faces(&mut self, rules: &[FontFaceRule]) -> bool {
         let is_shared = matches!(self.backend, FontBackend::Shared);
-        self.with_font_context(|ctx| ctx.register_font_faces_internal(rules, is_shared))
+        self.with_font_context(|ctx| {
+            ctx.register_font_faces_internal(rules, is_shared, crate::FontLoadPolicy::NoLoad)
+        })
     }
 
     pub(crate) fn with_font_context<R>(&mut self, f: impl FnOnce(&mut FontContext) -> R) -> R {
@@ -201,8 +237,12 @@ impl TextEngine {
     pub fn measure_empty_line_height_readonly(&self, style: &TextStyle) -> f32 {
         let safe_fs = crate::cache::sanitize_font_size(style.font_size);
         self.with_font_context_ref(|ctx| {
-            let (_, strut_meta) =
-                ctx.resolve_strut(style.font_family, style.font_weight, style.italic);
+            let (_, strut_meta) = ctx.resolve_strut(
+                style.font_family,
+                style.font_weight,
+                style.italic,
+                crate::FontLoadPolicy::NoLoad,
+            );
             compute_w3c_line_box(
                 &strut_meta,
                 safe_fs,
@@ -442,6 +482,63 @@ mod tests {
             {
                 assert!(engine.load_font_bytes(Arc::from(bytes)) >= 1);
             }
+        }
+    }
+
+    #[cfg(feature = "system-fonts")]
+    #[test]
+    fn strut_fallback_and_symbol_purge_guard_epoch_and_return() {
+        let sys = FontContext::new();
+        let (path, fam) = sys
+            .font_system
+            .db()
+            .faces()
+            .find_map(|f| {
+                let cosmic_text::fontdb::Source::File(p) = &f.source else {
+                    return None;
+                };
+                let (fam, _) = f.families.first()?;
+                let mut probe = cosmic_text::fontdb::Database::new();
+                let mut pend = vec![p.clone()];
+                crate::font_presets::load_matching_deferred_family_files(&mut probe, &mut pend, fam)
+                    .then(|| (p.clone(), fam.clone()))
+            })
+            .expect("file-backed font");
+        let mut fb_db = cosmic_text::fontdb::Database::new();
+        drop(fb_db.load_font_file(&path));
+        let mut ctx = FontContext::from_font_system_with_flag(
+            cosmic_text::FontSystem::new_with_locale_and_db("en-US".to_owned(), fb_db),
+            false,
+            vec![path],
+        );
+        ctx.is_shared = true;
+        let stack =
+            krui_style::FontFamilyStack::intern_custom(&["DeferredMissingPrimary", fam.as_str()]);
+        drop(ctx.resolve_strut(stack, 400, false, crate::FontLoadPolicy::NoLoad));
+        let before = crate::font_stacks::SHARED_FONT_FACE_EPOCH.load(Ordering::Acquire);
+        let permit = crate::ColdPermit::new_internal();
+        assert!(ctx.try_load_deferred_family(&fam, &permit));
+        assert_eq!(ctx.font_face_epoch, 1);
+        assert!(crate::font_stacks::SHARED_FONT_FACE_EPOCH.load(Ordering::Acquire) > before);
+        let sym = sys.font_system.db().faces().find_map(|f| {
+            let cosmic_text::fontdb::Source::File(p) = &f.source else {
+                return None;
+            };
+            let s = p.file_stem()?.to_string_lossy().to_ascii_lowercase();
+            ((s == "segoeuisymbol" || s == "wingding") && !f.families.is_empty())
+                .then(|| (p.clone(), f.families[0].0.clone()))
+        });
+        if let Some((sp, sf)) = sym {
+            let mut sctx = FontContext::from_font_system_with_flag(
+                cosmic_text::FontSystem::new_with_locale_and_db(
+                    "en-US".to_owned(),
+                    cosmic_text::fontdb::Database::new(),
+                ),
+                false,
+                vec![sp],
+            );
+            assert!(!sctx.try_load_deferred_family(&sf, &permit));
+            assert_eq!(sctx.font_face_epoch, 0);
         }
     }
 }

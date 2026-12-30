@@ -6,9 +6,8 @@ pub(crate) mod scope;
 pub(crate) mod session_hub;
 pub(crate) mod state;
 
+#[cfg(test)]
 pub(crate) use self::api::register_scope_cleanup;
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-pub(crate) use self::api::scope_paused_flag;
 pub use self::api::{
     debug_stats, is_scope_paused, reset_reactive_runtime, total_subscriber_executions,
 };

@@ -110,12 +110,18 @@ fn emit_element_into(
     out: &mut GeneratedBlock,
 ) -> syn::Result<()> {
     let el_f = format_ident!("el_{id}");
-    let tag = &el.tag;
+    let is_viewport = el.tag == "viewport";
+    let tag = if is_viewport { "div" } else { el.tag.as_str() };
     let scope_tag = &ctx.spec.kebab_tag;
     let parent_ts = &scope.parent_ts;
     let state_ts = &scope.state_ts;
     let root_attr_stmt = if is_root {
         quote! { __tree.set_attr(#el_f, "data-c-root", #scope_tag); }
+    } else {
+        quote! {}
+    };
+    let viewport_attr_stmt = if is_viewport {
+        quote! { __tree.set_attr(#el_f, "data-krui-viewport", "true"); }
     } else {
         quote! {}
     };
@@ -128,6 +134,7 @@ fn emit_element_into(
         let #el_f = __tree.create_element(#parent_ts, #tag);
         __tree.set_attr(#el_f, "data-c", #scope_tag);
         #root_attr_stmt
+        #viewport_attr_stmt
     });
     for (name, val) in &el.attrs.static_attrs {
         if name == "disabled" {
@@ -148,14 +155,25 @@ fn emit_element_into(
     };
     emit_element_classes(ctx, el, &target, is_root, out);
     emit_element_text(ctx, el, &target, out);
-    emit_element_attrs_and_vars(ctx, el, &target, out);
+    let invalidate_on_input = emit_element_attrs_and_vars(ctx, el, &target, scope.span, out)?;
+    let mut seen_events = ::std::collections::HashSet::new();
     for (eidx, ev) in el.attrs.events.iter().enumerate() {
+        if !seen_events.insert(ev.kebab_name.as_str()) {
+            return Err(syn::Error::new(
+                scope.span,
+                format!(
+                    "duplicate event binding `@{}` on the same element",
+                    ev.kebab_name
+                ),
+            ));
+        }
         let ev_target = HtmlEventTarget {
             id,
             eidx,
             el_f: &el_f,
             state_ts,
             span: scope.span,
+            invalidate_on_input: &invalidate_on_input,
         };
         emit_html_event(ev, &ev_target, out)?;
     }
@@ -275,11 +293,33 @@ fn emit_element_attrs_and_vars(
     ctx: &CodegenCtx<'_>,
     el: &ElementIr,
     t: &ElemTarget<'_>,
+    span: Span,
     out: &mut GeneratedBlock,
-) {
+) -> syn::Result<Vec<syn::Ident>> {
+    let mut invalidate_on_input = Vec::new();
     let (id, el_f, state_ts, loop_vars) = (t.id, t.el_f, t.state_ts, t.loop_vars);
+    let mut canvas_draw_expr = None;
+    let mut canvas_mode_expr = None;
+    let mut viewport_tex_expr = None;
+    let mut viewport_size_expr = None;
     for (aidx, (name, expr)) in el.attrs.bound_attrs.iter().enumerate() {
         if name == "class" {
+            continue;
+        }
+        if el.tag == "canvas" && name == "draw" {
+            canvas_draw_expr = Some(expr);
+            continue;
+        }
+        if el.tag == "canvas" && name == "redraw-mode" {
+            canvas_mode_expr = Some(expr);
+            continue;
+        }
+        if el.tag == "viewport" && name == "texture" {
+            viewport_tex_expr = Some(expr);
+            continue;
+        }
+        if el.tag == "viewport" && name == "viewport-size" {
+            viewport_size_expr = Some(expr);
             continue;
         }
         if name == "disabled" {
@@ -302,6 +342,9 @@ fn emit_element_attrs_and_vars(
             });
         } else {
             let attr_f = format_ident!("attr_{id}_{aidx}");
+            if matches!(name.as_str(), "value" | "checked") {
+                invalidate_on_input.push(attr_f.clone());
+            }
             let val_ts = emit_html_attr_opt(expr, ctx.spec, loop_vars);
             out.fields.push(
                 quote! { #attr_f: ::std::option::Option<::std::option::Option<::std::string::String>> },
@@ -322,6 +365,18 @@ fn emit_element_attrs_and_vars(
             });
         }
     }
+    emit_canvas_and_viewport_bindings(
+        ctx,
+        t,
+        MediaBindExprs {
+            canvas_draw: canvas_draw_expr,
+            canvas_mode: canvas_mode_expr,
+            vp_tex: viewport_tex_expr,
+            vp_size: viewport_size_expr,
+        },
+        span,
+        out,
+    )?;
     for (vidx, (var_name, expr)) in el.attrs.css_vars.iter().enumerate() {
         let var_f = format_ident!("var_{id}_{vidx}");
         let val_ts = emit_attr_or_var_value(expr, ctx.spec, loop_vars);
@@ -339,6 +394,97 @@ fn emit_element_attrs_and_vars(
             }
         });
     }
+    Ok(invalidate_on_input)
+}
+
+struct MediaBindExprs<'a> {
+    canvas_draw: Option<&'a crate::expr_parse::Expr>,
+    canvas_mode: Option<&'a crate::expr_parse::Expr>,
+    vp_tex: Option<&'a crate::expr_parse::Expr>,
+    vp_size: Option<&'a crate::expr_parse::Expr>,
+}
+
+fn emit_canvas_and_viewport_bindings(
+    ctx: &CodegenCtx<'_>,
+    t: &ElemTarget<'_>,
+    exprs: MediaBindExprs<'_>,
+    span: Span,
+    out: &mut GeneratedBlock,
+) -> syn::Result<()> {
+    let MediaBindExprs {
+        canvas_draw,
+        canvas_mode,
+        vp_tex,
+        vp_size,
+    } = exprs;
+    let (id, el_f, state_ts, loop_vars) = (t.id, t.el_f, t.state_ts, t.loop_vars);
+    if canvas_mode.is_some() && canvas_draw.is_none() {
+        return Err(syn::Error::new(
+            span,
+            "`<canvas :redraw-mode=...>` requires a `:draw` binding",
+        ));
+    }
+    if let Some(draw_expr) = canvas_draw {
+        let draw_f = format_ident!("cv_draw_{id}");
+        let mode_f = format_ident!("cv_mode_{id}");
+        let draw_ts = emit_expr(draw_expr, ctx.spec, loop_vars);
+        let mode_ts = match canvas_mode {
+            Some(m) => emit_expr(m, ctx.spec, loop_vars),
+            None => quote! { ::ui::__private::CanvasRedrawMode::Reactive },
+        };
+        out.fields
+            .push(quote! { #draw_f: ::std::option::Option<::ui::__private::CanvasDraw> });
+        out.field_inits
+            .push(quote! { #draw_f: ::std::option::Option::None });
+        out.fields
+            .push(quote! { #mode_f: ::std::option::Option<::ui::__private::CanvasRedrawMode> });
+        out.field_inits
+            .push(quote! { #mode_f: ::std::option::Option::None });
+        out.reconcile.push(quote! {
+            {
+                let __next_draw: ::ui::__private::CanvasDraw = (#draw_ts).clone();
+                let __next_mode: ::ui::__private::CanvasRedrawMode = (#mode_ts).clone();
+                if #state_ts.#draw_f.as_ref() != ::std::option::Option::Some(&__next_draw)
+                    || #state_ts.#mode_f.as_ref() != ::std::option::Option::Some(&__next_mode)
+                {
+                    __tree.bind_canvas(#state_ts.#el_f, __next_mode.clone(), __next_draw.clone());
+                    #state_ts.#draw_f = ::std::option::Option::Some(__next_draw);
+                    #state_ts.#mode_f = ::std::option::Option::Some(__next_mode);
+                }
+            }
+        });
+    }
+    if vp_size.is_some() && vp_tex.is_none() {
+        return Err(syn::Error::new(
+            span,
+            "`<viewport :viewport-size=...>` requires a `:texture` binding",
+        ));
+    }
+    if let Some(tex_expr) = vp_tex {
+        let vp_f = format_ident!("vp_tex_{id}");
+        let tex_ts = emit_expr(tex_expr, ctx.spec, loop_vars);
+        let size_ts = match vp_size {
+            Some(s) => emit_expr(s, ctx.spec, loop_vars),
+            None => quote! { (1_u32, 1_u32) },
+        };
+        out.fields.push(
+            quote! { #vp_f: ::std::option::Option<(::ui::__private::ExternalTextureId, u32, u32)> },
+        );
+        out.field_inits
+            .push(quote! { #vp_f: ::std::option::Option::None });
+        out.reconcile.push(quote! {
+            {
+                let __next_tex: ::ui::__private::ExternalTextureId = #tex_ts;
+                let (__next_w, __next_h): (u32, u32) = #size_ts;
+                let __next_key = (__next_tex, __next_w, __next_h);
+                if #state_ts.#vp_f != ::std::option::Option::Some(__next_key) {
+                    __tree.bind_external_texture(#state_ts.#el_f, __next_tex, __next_w, __next_h);
+                    #state_ts.#vp_f = ::std::option::Option::Some(__next_key);
+                }
+            }
+        });
+    }
+    Ok(())
 }
 
 pub(super) fn emit_node_list(
@@ -353,7 +499,7 @@ pub(super) fn emit_node_list(
                 let id = ctx.alloc_id();
                 emit_element_into(ctx, el, id, false, scope, &mut out)?;
             }
-            TemplateNode::Component(comp) => emit_component_node(ctx, comp, scope, &mut out),
+            TemplateNode::Component(comp) => emit_component_node(ctx, comp, scope, &mut out)?,
             TemplateNode::If {
                 cond,
                 then_children,

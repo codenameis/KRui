@@ -63,6 +63,14 @@ fn rasterize_conic_ramp(
         } else {
             1.0
         };
+        let mut lut = [[0_u8; 4]; 256];
+        for (i, entry) in lut.iter_mut().enumerate() {
+            let pm = sample_premul_rgba(stops, i as f32 / 255.0);
+            entry[0] = (pm[0] * op * 255.0).round().clamp(0.0, 255.0) as u8;
+            entry[1] = (pm[1] * op * 255.0).round().clamp(0.0, 255.0) as u8;
+            entry[2] = (pm[2] * op * 255.0).round().clamp(0.0, 255.0) as u8;
+            entry[3] = (pm[3] * op * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
         let data = ramp_px.data_mut();
         for iy in 0..ph {
             let ly = ((iy as f32 + 0.5) / ph as f32 - 0.5) * rect.height - cg.center_dy;
@@ -74,12 +82,9 @@ fn rasterize_conic_ramp(
                 } else {
                     norm
                 };
-                let pm = sample_premul_rgba(stops, t);
+                let lut_idx = ((t.clamp(0.0, 1.0) * 255.0 + 0.5) as usize).min(255);
                 let off = ((iy * pw + ix) * 4) as usize;
-                data[off] = (pm[0] * op * 255.0).round().clamp(0.0, 255.0) as u8;
-                data[off + 1] = (pm[1] * op * 255.0).round().clamp(0.0, 255.0) as u8;
-                data[off + 2] = (pm[2] * op * 255.0).round().clamp(0.0, 255.0) as u8;
-                data[off + 3] = (pm[3] * op * 255.0).round().clamp(0.0, 255.0) as u8;
+                data[off..off + 4].copy_from_slice(&lut[lut_idx]);
             }
         }
     });

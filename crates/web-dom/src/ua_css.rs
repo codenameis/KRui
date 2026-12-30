@@ -86,6 +86,9 @@ a {
 img, svg, canvas {
     display: block;
 }
+canvas {
+    contain: strict;
+}
 dialog {
     position: static;
     margin: 0;
@@ -115,6 +118,10 @@ const OVERRIDES_CSS: &str = r#"
 :root[data-krui-scheme="system"] {
     color-scheme: light dark;
 }
+"#;
+
+/// Universal pause stylesheet injected lazily only while `set_animations_paused(true)` (`W7`).
+pub const ANIM_PAUSED_CSS: &str = r#"
 :root[data-krui-anim-paused="true"],
 :root[data-krui-anim-paused="true"] *,
 :root[data-krui-anim-paused="true"] *::before,

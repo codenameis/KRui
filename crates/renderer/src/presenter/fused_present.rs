@@ -6,7 +6,7 @@ use crate::wgpu_compositor_exec::{
     AuxBlitSpec, SubmitTarget, encode_aux_blit_to_view, encode_segment_ops_into_encoder,
     prepare_segment_for_encoder, push_swapchain_blit_instance,
 };
-use crate::wgpu_damage::{DamagePlan, plan_damage_render};
+use crate::wgpu_damage::DamagePlan;
 use crate::wgpu_damage_exec::{
     DamagedRenderTarget, encode_damaged_frame_into_encoder, record_damaged_scene_into_segment,
 };
@@ -17,7 +17,8 @@ use crate::wgpu_frame_resources::{
 use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
-use krui_style::{Color, DamageRect};
+use krui_style::Color;
+use krui_ui_types::DamageRect;
 
 pub(super) struct FusedPresentState<'a> {
     pub(super) context: &'a GpuContext,
@@ -79,8 +80,7 @@ pub(super) fn update_and_present_composed_target(
     state: FusedPresentState<'_>,
     frame: &wgpu::SurfaceTexture,
     scene: &PaintScene,
-    dirty: &[DamageRect],
-    scroll_shifts: &[ScrollShiftHint],
+    plan: DamagePlan,
     spec: PresentFrameSpec,
 ) -> FrameRenderStats {
     let FusedPresentState {
@@ -104,14 +104,10 @@ pub(super) fn update_and_present_composed_target(
         config_format,
         can_copy,
     };
-    let plan = plan_damage_render(
-        scene,
-        dirty,
-        scroll_shifts,
-        (vw, vh, limits.max_draw_commands_per_frame),
-        surface_scale,
-        (*composed_valid).then_some(*last_composed_clear).flatten(),
-    );
+    let plan = match plan {
+        DamagePlan::Partial { .. } if scene.clear_color.a < 255 => DamagePlan::FullRepaint,
+        other => other,
+    };
     let (stats, use_sc) = match plan {
         DamagePlan::NoOp => {
             resources.segment.clear();
@@ -163,7 +159,7 @@ pub(super) fn update_and_present_composed_target(
     stats
 }
 
-const fn empty_wgpu_stats() -> FrameRenderStats {
+pub(super) const fn empty_wgpu_stats() -> FrameRenderStats {
     FrameRenderStats {
         backend_kind: ActiveBackendKind::Wgpu,
         draw_primitives_submitted: 0,
@@ -192,6 +188,7 @@ fn present_prepared_composed(
         context,
         crate::wgpu_blur_exec::BlurOutputSpec {
             view: &target.view,
+            view_cache_key: Some(target.cache_key),
             size: (vw, vh),
             use_swapchain_scene: use_sc,
             sampleable: true,
@@ -208,6 +205,7 @@ fn present_prepared_composed(
         &atlas_bg,
         SubmitTarget {
             view: &target.view,
+            view_cache_key: Some(target.cache_key),
             format: target.format,
             vp_size: (vw, vh),
             sampleable: true,
@@ -249,6 +247,7 @@ fn execute_partial_present(
     let dtarget = DamagedRenderTarget {
         texture: &target._tex,
         view: &target.view,
+        view_cache_key: Some(target.cache_key),
         format: target.format,
         vp_size: (vw, vh),
         surface_scale,
@@ -339,6 +338,7 @@ fn record_full_to_composed(
     resources.segment.clear();
     resources.current_frame_submits = 0;
     resources.pending_shifts_flushed = false;
+    resources.begin_frame_resources();
     resources.record_primitives(
         &scene.primitives[..max_cmds],
         &env,
@@ -410,5 +410,4 @@ fn finish_fused_present(
     context.queue().submit(std::iter::once(encoder.finish()));
     resources.current_frame_submits = resources.current_frame_submits.saturating_add(1);
     resources.last_frame_submit_count = resources.current_frame_submits;
-    resources.root_blur_src_bg = None;
 }

@@ -247,7 +247,7 @@ const fn pick_opt<T: Copy>(child: &Option<T>, parent: &Option<T>) -> Option<T> {
 }
 
 /// Combined element style bundle (`LayoutStyle`, `TextStyle`, `PaintStyle`) with interactive
-/// states computed directly by `krui-stylo-bridge`.
+/// states computed directly by `krui-css-engine`.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct CompiledStyle {
     /// Box layout properties.

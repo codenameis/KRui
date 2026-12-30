@@ -1,7 +1,15 @@
 use crate::wgpu_pipeline::create_sampleable_target;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_TARGET_KEY: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_offscreen_target_key() -> u64 {
+    NEXT_TARGET_KEY.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Pooled offscreen color attachment used for `PushLayer`/`PopLayer` group opacity and swapchain blur.
 pub(crate) struct OffscreenLayerTarget {
+    pub cache_key: u64,
     pub size: (u32, u32),
     pub format: wgpu::TextureFormat,
     pub _tex: wgpu::Texture,
@@ -68,6 +76,7 @@ impl LayerTargetPool {
                 wgpu::TextureUsages::empty(),
             );
             self.layers.push(OffscreenLayerTarget {
+                cache_key: next_offscreen_target_key(),
                 size,
                 format,
                 _tex: tex,

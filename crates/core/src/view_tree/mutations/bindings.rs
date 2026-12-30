@@ -441,6 +441,7 @@ impl ViewTree {
         draw_cb: impl Into<CanvasDraw>,
     ) {
         let draw_cb: CanvasDraw = draw_cb.into();
+        let is_reactive = matches!(mode, CanvasRedrawMode::Reactive);
         let prev_watcher = {
             let mut inner = self.inner.borrow_mut();
             let Some(node) = inner.node_mut(node_id) else {
@@ -451,6 +452,7 @@ impl ViewTree {
             cv.canvas_mode = mode;
             cv.canvas_callback = Some(draw_cb);
             cv.canvas_dirty = true;
+            cv.last_token_gen = 0;
             let prev = cv.canvas_watcher.take();
             inner.mark_node_structure_dirty(node_id);
             prev
@@ -458,7 +460,7 @@ impl ViewTree {
         if let Some(prev) = prev_watcher {
             prev.dispose();
         }
-        if mode == CanvasRedrawMode::Reactive {
+        if is_reactive {
             let tree_weak = Rc::downgrade(&self.inner);
             let watcher = Effect::new_deferred(move || {
                 if let Some(rc) = tree_weak.upgrade()
@@ -502,5 +504,26 @@ impl ViewTree {
             node.stylo_node = Some(text_sid);
         }
         crate::view_tree::sync::sync_stylo_children_for_container(&mut inner, parent);
+    }
+
+    /// Acquires pointer capture for `node_id` if alive.
+    pub fn set_node_pointer_capture(&mut self, node_id: NodeId) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_none() {
+            return false;
+        }
+        inner.interaction.set_pointer_capture(Some(node_id));
+        inner.interaction.set_pointer_inside_captured(true);
+        true
+    }
+
+    /// Releases pointer capture if currently held by `node_id`.
+    pub fn release_node_pointer_capture(&mut self, node_id: NodeId) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if inner.interaction.pointer_capture() != Some(node_id) {
+            return false;
+        }
+        inner.interaction.clear_pointer_capture_state();
+        true
     }
 }

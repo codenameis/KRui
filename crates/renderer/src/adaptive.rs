@@ -264,7 +264,7 @@ impl AdaptiveRenderer {
     pub fn render_scene_damaged(
         &mut self,
         scene: &PaintScene,
-        dirty: &[krui_style::DamageRect],
+        dirty: &[krui_ui_types::DamageRect],
         scroll_shifts: &[krui_scene::ScrollShiftHint],
     ) -> FrameRenderStats {
         #[cfg(feature = "gpu")]
@@ -278,6 +278,48 @@ impl AdaptiveRenderer {
         #[cfg(feature = "gpu")]
         self.post_render_hybrid_record(scene, t0.elapsed().as_micros());
         stats
+    }
+
+    /// Evaluates closed-form compositor animations at `now` without mutating `scene` (I2, I12).
+    pub fn compose_scene_with_anims(
+        &mut self,
+        scene: &PaintScene,
+        layers: &krui_scene::LayerPropsTable,
+        anims: &krui_scene::CompositorAnimBatch,
+        now: krui_ui_types::Timestamp,
+    ) -> crate::ComposeOutcome {
+        #[cfg(feature = "gpu")]
+        let t0 = {
+            self.pre_render_hybrid_sync(scene);
+            std::time::Instant::now()
+        };
+        let out = self
+            .backend
+            .compose_scene_with_anims(scene, layers, anims, now);
+        #[cfg(feature = "gpu")]
+        self.post_render_hybrid_record(scene, t0.elapsed().as_micros());
+        out
+    }
+
+    /// Evaluates compositor animations at `input.now`, rendering full viewport while active
+    /// and incremental damaged rects once settled so settled layers never snap back.
+    pub fn compose_scene_with_anims_damaged(
+        &mut self,
+        input: crate::CompositorSceneInput<'_>,
+        dirty: &[krui_ui_types::DamageRect],
+        scroll_shifts: &[krui_scene::ScrollShiftHint],
+    ) -> crate::ComposeOutcome {
+        #[cfg(feature = "gpu")]
+        let t0 = {
+            self.pre_render_hybrid_sync(input.scene);
+            std::time::Instant::now()
+        };
+        let out = self
+            .backend
+            .compose_scene_with_anims_damaged(input, dirty, scroll_shifts);
+        #[cfg(feature = "gpu")]
+        self.post_render_hybrid_record(input.scene, t0.elapsed().as_micros());
+        out
     }
 
     /// Records an externally timed CPU rasterization/present frame so windowed Hybrid presenters
@@ -313,6 +355,18 @@ impl AdaptiveRenderer {
                 h.record_cpu_raster_time(elapsed_us);
             }
         }
+    }
+
+    /// Returns `true` if the active backend left deferred glyphs pending rasterization (I1).
+    #[must_use]
+    pub fn pending_glyphs(&self) -> bool {
+        self.backend.pending_glyphs()
+    }
+
+    /// Returns damage coverage metadata for the most recent render pass (I1).
+    #[must_use]
+    pub fn last_damage_summary(&self) -> crate::LastDamageSummary {
+        self.backend.last_damage_summary()
     }
 
     /// Waits for all submitted GPU work on the active backend to complete.

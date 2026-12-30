@@ -17,17 +17,30 @@
     )
 )]
 
+mod compositor_anims;
+mod config;
 mod glyphs;
+mod payloads;
 mod primitives;
 mod snapshot;
 
-pub use glyphs::{DecodedGlyphBitmap, DeferredGlyphSource, InlineGlyphSource, PositionedGlyph};
-pub use primitives::{
-    ActiveBackendKind, DrawPrimitive, FrameDamageOutput, FrameRenderStats, GpuApiBackend,
-    GpuPowerPreference, PaintScene, RenderBackendPreference, ResolvedClipPath,
-    ResolvedConicGradient, ResolvedRadialGradient, SceneBuildPerfStats, SceneBuildPhaseTimings,
-    ScrollShiftHint,
+pub use compositor_anims::{
+    AnimCurve, AnimTarget, CompositorAnimBatch, CompositorAnimSpec, LayerId, LayerProps,
+    LayerPropsTable, apply_compositor_anims_to_scene, evaluate_anim,
 };
+pub use config::{
+    ActiveBackendKind, FrameDamageOutput, FrameRenderStats, GpuApiBackend, GpuPowerPreference,
+    RenderBackendPreference, SceneBuildPerfStats, SceneBuildPhaseTimings, ScrollShiftHint,
+};
+pub use glyphs::{
+    DEFAULT_GLYPH_RASTER_BUDGET, DecodedGlyphBitmap, DeferredGlyphSource, GlyphResolve,
+    InlineGlyphSource, PositionedGlyph,
+};
+pub use payloads::{
+    BoxEffects, ClipEntry, ImagePayload, LayerExtras, ResolvedClipPath, ResolvedConicGradient,
+    ResolvedRadialGradient,
+};
+pub use primitives::{DrawPrimitive, PaintScene, PrimBoundsKind, PushLayerView, StyledBoxView};
 pub use snapshot::{DynamicSlotBuffer, DynamicSlotOverride, PaintScenePool};
 
 /// Pure renderer runtime configuration injected by entrypoints (zero `std::env` reads in `krui-renderer`).
@@ -207,18 +220,6 @@ impl GpuResourceLimits {
     }
 }
 
-/// Extensible event envelope so custom game-engine or 6DoF VR/AR controller events can
-/// flow alongside standard desktop/web UI events without breaking changes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ExtensibleEvent<CustomPayload = ()> {
-    PointerDown { x: f32, y: f32 },
-    PointerMove { x: f32, y: f32 },
-    PointerUp { x: f32, y: f32 },
-    KeyDown { key: String, shift: bool },
-    TextInput(String),
-    Custom(CustomPayload),
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,9 +255,9 @@ mod tests {
             is_color: false,
         };
         let src = InlineGlyphSource::from_entries([(101, b1.clone()), (202, b2.clone())]);
-        assert_eq!(src.resolve_glyph(0, 101), Some(b1));
-        assert_eq!(src.resolve_glyph(99, 202), Some(b2));
-        assert!(src.resolve_glyph(0, 999).is_none());
+        assert_eq!(src.resolve_glyph(0, 101), GlyphResolve::Ready(b1));
+        assert_eq!(src.resolve_glyph(99, 202), GlyphResolve::Ready(b2));
+        assert_eq!(src.resolve_glyph(0, 999), GlyphResolve::Missing);
     }
 
     #[test]
@@ -274,8 +275,6 @@ mod tests {
             origin_x: 1.0,
             origin_y: 2.0,
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             color: Color::WHITE,

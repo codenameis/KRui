@@ -368,110 +368,6 @@ fn signal_update_mutates_in_place_without_cloning_and_recovers_on_panic() {
     assert_eq!(clones.load(Ordering::SeqCst), after_initial_detach);
 }
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-#[test]
-fn tokio_task_and_stream_deliver_on_session_ui_thread() {
-    struct SignalWake {
-        wakes: AtomicUsize,
-        gate: (std::sync::Mutex<()>, std::sync::Condvar),
-    }
-
-    let sess = ReactiveSession::new();
-    let waker = Arc::new(SignalWake {
-        wakes: AtomicUsize::new(0),
-        gate: (std::sync::Mutex::new(()), std::sync::Condvar::new()),
-    });
-    let waker_cb = Arc::clone(&waker);
-    sess.set_wake_callback(Some(Arc::new(move || {
-        waker_cb.wakes.fetch_add(1, Ordering::SeqCst);
-        waker_cb.gate.1.notify_all();
-    })));
-
-    let (done_sig, stream_sum) = sess.enter(|| {
-        let done = Signal::new(String::new());
-        let sum = Signal::new(0_i32);
-        let done_c = done;
-        let _h1 = spawn_tokio_task(
-            async {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                "ok-from-tokio".to_string()
-            },
-            move |msg| done_c.set(msg),
-        );
-        let sum_c = sum;
-        let _h2 = spawn_tokio_stream(
-            |sink| async move {
-                let _ = sink.send(10);
-                let _ = sink.send(32);
-            },
-            move |item| sum_c.update(|v| *v += item),
-        );
-        (done, sum)
-    });
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        let _ = sess.poll_async_tasks();
-        if sess.enter(|| done_sig.get() == "ok-from-tokio" && stream_sum.get() == 42) {
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
-        if let Ok(guard) = waker.gate.0.lock() {
-            drop(
-                waker
-                    .gate
-                    .1
-                    .wait_timeout(guard, std::time::Duration::from_millis(5)),
-            );
-        }
-    }
-
-    sess.enter(|| {
-        assert_eq!(done_sig.get(), "ok-from-tokio");
-        assert_eq!(stream_sum.get(), 42);
-    });
-    assert!(waker.wakes.load(Ordering::SeqCst) >= 1);
-}
-
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-#[test]
-fn scope_disposal_aborts_in_flight_tokio_task_cleanly() {
-    let sess = ReactiveSession::new();
-    let aborted = Arc::new(AtomicUsize::new(0));
-    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
-    let (aborted_tx, aborted_rx) = std::sync::mpsc::sync_channel(1);
-    let aborted_bg = aborted.clone();
-    let cancel_scope = sess.enter(|| {
-        let scope = Scope::new();
-        scope.run(|| {
-            struct DropMark(Arc<AtomicUsize>, std::sync::mpsc::SyncSender<()>);
-            impl Drop for DropMark {
-                fn drop(&mut self) {
-                    self.0.fetch_add(1, Ordering::SeqCst);
-                    let _sent = self.1.try_send(());
-                }
-            }
-            let _h = spawn_tokio_task(
-                async move {
-                    let _mark = DropMark(aborted_bg, aborted_tx);
-                    let _started = started_tx.send(());
-                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                },
-                |_| {},
-            );
-        });
-        scope
-    });
-    started_rx.recv().expect("task should start running");
-    sess.enter(|| cancel_scope.dispose());
-    aborted_rx
-        .recv_timeout(std::time::Duration::from_secs(2))
-        .expect("task abort drop signal");
-    assert_eq!(aborted.load(Ordering::SeqCst), 1);
-}
-
 #[test]
 fn deferred_effect_coalesces_dirty_notifications_and_disposes_cleanly() {
     use std::cell::Cell;
@@ -537,13 +433,18 @@ impl std::fmt::Display for NoCloneDebugDisplay {
 
 #[test]
 fn signal_read_signal_and_computed_live_and_disposed_display_debug() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum LocalStatus {
+        Ready,
+    }
+
     reset_reactive_runtime();
     let scope = Scope::new();
     let (sig, ro, comp, status_sig) = scope.run(|| {
         let s = Signal::new(NoCloneDebugDisplay(42));
         let r = s.read_only();
         let c = Computed::new(|| 7_i32);
-        let st = Signal::new(AsyncStatus::Ready);
+        let st = Signal::new(LocalStatus::Ready);
         (s, r, c, st)
     });
 

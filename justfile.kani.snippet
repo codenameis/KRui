@@ -1,0 +1,17 @@
+# 아래 레시피를 기존 KRui justfile 끝에 추가하세요.
+# (기존 just targets 등의 레시피를 덮어쓰지 않도록 snippet으로 분리했습니다.)
+
+# Optional formal verification with Kani (bounded model checking for #[kani::proof] harnesses)
+kani *ARGS:
+    cargo kani --workspace --output-format=terse {{ARGS}}
+
+# Run a single Kani proof harness with exact match
+kani-harness NAME:
+    cargo kani --workspace --harness {{NAME}} --exact
+
+# ------------------------------------------------------------------
+# 참고: #[cfg(kani)] 하네스를 처음 추가할 때 루트 Cargo.toml 의
+# [workspace.lints.rust] 에 아래 1줄을 추가해야 -D warnings 통과됩니다:
+#
+# unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+# ------------------------------------------------------------------

@@ -125,49 +125,6 @@ fn effect_initial_run_signal_set_flushes_downstream_effects_immediately() {
     );
 }
 
-#[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
-#[test]
-fn root_scope_tokio_task_aborts_when_session_resets() {
-    use std::sync::atomic::AtomicUsize;
-
-    let sess = ReactiveSession::new();
-    let dropped = Arc::new(AtomicUsize::new(0));
-    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
-    let (dropped_tx, dropped_rx) = std::sync::mpsc::sync_channel(1);
-    let dropped_bg = dropped.clone();
-
-    sess.enter(|| {
-        assert_eq!(current_scope_id(), ScopeId::ROOT);
-        struct DropCounter(Arc<AtomicUsize>, std::sync::mpsc::SyncSender<()>);
-        impl Drop for DropCounter {
-            fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                let _sent = self.1.try_send(());
-            }
-        }
-        let _handle = spawn_tokio_task(
-            async move {
-                let _guard = DropCounter(dropped_bg, dropped_tx);
-                let _started = started_tx.send(());
-                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-            },
-            |_| {},
-        );
-    });
-
-    started_rx.recv().expect("root tokio task started");
-    sess.reset();
-
-    dropped_rx
-        .recv_timeout(std::time::Duration::from_secs(2))
-        .expect("root task drop signal");
-    assert_eq!(
-        dropped.load(Ordering::SeqCst),
-        1,
-        "Tasks spawned in ScopeId::ROOT must be aborted when ReactiveSession::reset() runs"
-    );
-}
-
 #[test]
 fn dynamic_cyclic_computed_returns_cached_value_without_stack_overflow() {
     reset_reactive_runtime();
@@ -321,13 +278,18 @@ fn signal_read_signal_and_computed_try_with_returns_none_after_disposal() {
     #[derive(Debug)]
     struct OpaquePayload(i32);
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum LocalStatus {
+        Ready,
+    }
+
     reset_reactive_runtime();
     let scope = Scope::new();
     let (sig, ro, comp, status_sig) = scope.run(|| {
         let s = Signal::new(OpaquePayload(42));
         let r = s.read_only();
         let c = Computed::new(|| 7_i32);
-        let st = Signal::new(AsyncStatus::Ready);
+        let st = Signal::new(LocalStatus::Ready);
         (s, r, c, st)
     });
 
@@ -398,7 +360,7 @@ fn signal_set_without_effects_drops_values_immediately_and_reports_zero_retained
 }
 
 #[test]
-fn signal_and_service_drop_reading_other_signal_never_panics() {
+fn signal_drop_reading_other_signal_never_panics() {
     struct ReentrantDrop(Signal<i32>, Rc<Cell<i32>>);
     impl Clone for ReentrantDrop {
         fn clone(&self) -> Self {
@@ -430,44 +392,10 @@ fn signal_and_service_drop_reading_other_signal_never_panics() {
             sig.update(|_| {});
             assert_eq!(seen.get(), 42);
         });
-
-        seen.set(0);
-        provide_service(ReentrantDrop(other, Rc::clone(&seen)));
-        provide_service(ReentrantDrop(other, Rc::clone(&seen)));
-        assert_eq!(seen.get(), 42);
     });
     seen.set(0);
     scope.dispose();
     assert_eq!(seen.get(), 42);
-}
-
-#[test]
-fn async_command_cancelled_by_pending_effect_is_never_polled() {
-    use std::future::Future;
-    use std::pin::Pin;
-    use std::sync::atomic::AtomicUsize;
-    use std::task::{Context, Poll};
-
-    struct CountingFuture(Arc<AtomicUsize>);
-    impl Future for CountingFuture {
-        type Output = Result<i32, &'static str>;
-        fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Poll::Ready(Ok(1))
-        }
-    }
-
-    reset_reactive_runtime();
-    let polls = Arc::new(AtomicUsize::new(0));
-    let cmd = AsyncCommand::<i32, &'static str>::cancel_previous();
-    let _watcher = Effect::new(move || {
-        if cmd.is_pending.get() {
-            cmd.cancel();
-        }
-    });
-    let polls_c = Arc::clone(&polls);
-    assert!(cmd.execute(CountingFuture(polls_c)));
-    assert_eq!(polls.load(Ordering::SeqCst), 0);
 }
 
 #[test]

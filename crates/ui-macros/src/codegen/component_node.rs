@@ -14,6 +14,7 @@ pub(super) struct HtmlEventTarget<'a> {
     pub(super) el_f: &'a syn::Ident,
     pub(super) state_ts: &'a TokenStream,
     pub(super) span: Span,
+    pub(super) invalidate_on_input: &'a [syn::Ident],
 }
 
 struct CompClassTarget<'a> {
@@ -56,6 +57,12 @@ pub(super) fn emit_html_event(
         );
     });
     if spec.has_string_payload {
+        let invalidate = if matches!(ev.kebab_name.as_str(), "input" | "change") {
+            let fields = target.invalidate_on_input;
+            quote! { #(#state_ts.#fields = ::std::option::Option::None;)* }
+        } else {
+            quote! {}
+        };
         let call = if ev.passes_value {
             quote! { self.#handler(__val.clone()); }
         } else {
@@ -63,7 +70,7 @@ pub(super) fn emit_html_event(
         };
         out.dispatch.push(quote! {
             if __event.target == #state_ts.#ev_f {
-                if let ::ui::__private::EventKind::#payload_v(__val) = &__event.kind { #call return true; }
+                if let ::ui::__private::EventKind::#payload_v(__val) = &__event.kind { __state.__ui_self_dirty = true; #invalidate #call return true; }
             }
         });
     } else {
@@ -80,6 +87,7 @@ pub(super) fn emit_html_event(
             if __event.target == #state_ts.#ev_f
                 && ::std::matches!(&__event.kind, ::ui::__private::EventKind::#payload_v)
             {
+                __state.__ui_self_dirty = true;
                 self.#handler();
                 return true;
             }
@@ -133,7 +141,19 @@ pub(super) fn emit_component_node(
     comp: &ComponentIr,
     scope: &EmitScope<'_>,
     out: &mut GeneratedBlock,
-) {
+) -> syn::Result<()> {
+    let mut seen_events = ::std::collections::HashSet::new();
+    for ev in &comp.attrs.events {
+        if !seen_events.insert(ev.kebab_name.as_str()) {
+            return Err(syn::Error::new(
+                scope.span,
+                format!(
+                    "duplicate event binding `@{}` on the same element",
+                    ev.kebab_name
+                ),
+            ));
+        }
+    }
     let id = ctx.alloc_id();
     let cf = format_ident!("comp_{id}");
     let cs = format_ident!("comp_state_{id}");
@@ -160,9 +180,10 @@ pub(super) fn emit_component_node(
         })
         .collect();
     let mount_props = prop_calls.iter().map(|c| quote! { let _ = #cf.#c; });
-    let rec_props = prop_calls
+    let rec_props: Vec<TokenStream> = prop_calls
         .iter()
-        .map(|c| quote! { let _ = #state_ts.#cf.#c; });
+        .map(|c| quote! { __prop_changed |= #state_ts.#cf.#c; })
+        .collect();
     let parent_kebab = &ctx.spec.kebab_tag;
     let child_kebab = &comp.kebab_tag;
     out.mount.push(quote! {
@@ -180,17 +201,18 @@ pub(super) fn emit_component_node(
         cs: &cs,
         scope,
     };
-    emit_component_classes(ctx, comp, &cls_target, rec_props, out);
+    emit_component_classes(ctx, comp, &cls_target, &rec_props, out);
     out.dispatch.push(quote! {
-            if #state_ts.#cf.dispatch_event(&mut #state_ts.#cs, __event, __ctx, __runtime) { return true; }
+            if #state_ts.#cf.dispatch_event(&mut #state_ts.#cs, __event, __ctx, __runtime) { __state.__ui_child_dirty = true; return true; }
         });
     out.apply_job.push(quote! {
         if let ::std::option::Option::Some(__jr) = __pending.take() {
             __pending = #state_ts.#cf.apply_completed_job(&mut #state_ts.#cs, __jr);
+            if __pending.is_none() { __state.__ui_child_dirty = true; }
         }
     });
     out.drain_emits.push(quote! {
-        if #state_ts.#cf.drain_child_emits(&mut #state_ts.#cs) { __did = true; }
+        if #state_ts.#cf.drain_child_emits(&mut #state_ts.#cs) { __did = true; __state.__ui_child_dirty = true; }
     });
     out.clear_emits.push(quote! {
         #state_ts.#cf.clear_pending_emits(&mut #state_ts.#cs);
@@ -205,7 +227,7 @@ pub(super) fn emit_component_node(
         };
         out.drain_emits.push(quote! {
             let __emits: ::std::vec::Vec<_> = #state_ts.#cf.#drainer(::ui::__private::__port_token()).collect();
-            for __val in __emits { __did = true; #call }
+            for __val in __emits { __did = true; __state.__ui_self_dirty = true; #call }
         });
     }
     out.drain_emits.push(quote! {
@@ -213,13 +235,42 @@ pub(super) fn emit_component_node(
     });
     out.unmount
         .push(quote! { #state_ts.#cf.unmount(#state_ts.#cs, __tree); });
+    Ok(())
+}
+
+fn emit_child_reconcile_call(
+    state_ts: &TokenStream,
+    cf: &syn::Ident,
+    cs: &syn::Ident,
+    rec_props: &[TokenStream],
+) -> TokenStream {
+    if rec_props.is_empty() {
+        quote! {
+            if #state_ts.#cf.needs_reconcile(&#state_ts.#cs) {
+                #state_ts.#cf.reconcile(&mut #state_ts.#cs, __tree, __ctx, __runtime);
+            }
+        }
+    } else {
+        quote! {
+            {
+                let mut __prop_changed = false;
+                #(#rec_props)*
+                if __prop_changed {
+                    #state_ts.#cf.mark_self_dirty(&mut #state_ts.#cs);
+                }
+                if __prop_changed || #state_ts.#cf.needs_reconcile(&#state_ts.#cs) {
+                    #state_ts.#cf.reconcile(&mut #state_ts.#cs, __tree, __ctx, __runtime);
+                }
+            }
+        }
+    }
 }
 
 fn emit_component_classes(
     ctx: &CodegenCtx<'_>,
     comp: &ComponentIr,
     target: &CompClassTarget<'_>,
-    rec_props: impl Iterator<Item = TokenStream>,
+    rec_props: &[TokenStream],
     out: &mut GeneratedBlock,
 ) {
     let static_cls: Vec<&str> = comp
@@ -238,9 +289,8 @@ fn emit_component_classes(
         .map(|(_, e)| emit_expr(e, ctx.spec, target.scope.loop_vars))
         .collect();
     if static_cls.is_empty() && comp.attrs.class_toggles.is_empty() && dyn_cls_exprs.is_empty() {
-        out.reconcile.push(quote! {
-            #(#rec_props)* #state_ts.#cf.reconcile(&mut #state_ts.#cs, __tree, __ctx, __runtime);
-        });
+        out.reconcile
+            .push(emit_child_reconcile_call(state_ts, cf, cs, rec_props));
         return;
     }
     let toggles: Vec<TokenStream> = comp
@@ -280,7 +330,7 @@ fn push_component_class_sync(
     static_cls: &[&str],
     toggles: &[TokenStream],
     dyn_cls_exprs: &[TokenStream],
-    rec_props: impl Iterator<Item = TokenStream>,
+    rec_props: &[TokenStream],
     out: &mut GeneratedBlock,
 ) {
     let (cf, cs, state_ts) = (target.cf, target.cs, &target.scope.state_ts);
@@ -299,10 +349,10 @@ fn push_component_class_sync(
             __init_cls.iter().map(|s| ::std::string::String::from(*s)).collect()
         };
     });
+    let child_reconcile = emit_child_reconcile_call(state_ts, cf, cs, rec_props);
     // Sync child props BEFORE evaluating parent external classes so child root class merging is single-pass.
     out.reconcile.push(quote! {
-        #(#rec_props)*
-        #state_ts.#cf.reconcile(&mut #state_ts.#cs, __tree, __ctx, __runtime);
+        #child_reconcile
         {
             #dyn_collect
             let __next_cls = ::ui::__private::merge_class_lists(&[#(#static_cls),*], &[#(#toggles),*], &__dyn_cls);

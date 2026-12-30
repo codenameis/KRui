@@ -7,6 +7,7 @@ use krui_scene::GpuResourceLimits;
 use krui_style::Affine2;
 use krui_style::LayoutRect;
 use krui_ui_types::{CanvasCommand, DecodedImage};
+use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 const MAX_CANVAS_CACHE_ENTRIES: usize = 64;
@@ -60,6 +61,7 @@ struct CachedClippedRaster {
 /// Bounded LRU cache of `lyon`-tessellated `<canvas>` command buffers.
 pub struct CanvasMeshCache {
     entries: Vec<CachedCanvasEntry>,
+    entry_buckets: HashMap<CanvasMeshKey, Vec<usize>>,
     clipped_rasters: Vec<CachedClippedRaster>,
     tick: u64,
     hits: u64,
@@ -77,6 +79,7 @@ impl CanvasMeshCache {
     pub fn new() -> Self {
         Self {
             entries: Vec::with_capacity(MAX_CANVAS_CACHE_ENTRIES),
+            entry_buckets: HashMap::with_capacity(MAX_CANVAS_CACHE_ENTRIES),
             clipped_rasters: Vec::with_capacity(MAX_CLIPPED_RASTER_ENTRIES),
             tick: 0,
             hits: 0,
@@ -87,6 +90,7 @@ impl CanvasMeshCache {
     /// Drops all cached tessellated meshes and clipped raster snapshots.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.entry_buckets.clear();
         self.clipped_rasters.clear();
     }
 
@@ -170,14 +174,17 @@ impl CanvasMeshCache {
         self.tick = self.tick.wrapping_add(1);
         let key = build_canvas_key(commands.len(), spec);
         let probe_weak = Arc::downgrade(commands);
-        if let Some(entry) = self.entries.iter_mut().find(|e| {
-            e.key == key
-                && e.commands_weak.strong_count() > 0
-                && Weak::ptr_eq(&e.commands_weak, &probe_weak)
-        }) {
-            entry.last_used_tick = self.tick;
-            self.hits += 1;
-            return entry.mesh.clone();
+        if let Some(bucket) = self.entry_buckets.get(&key) {
+            for &idx in bucket {
+                let entry = &mut self.entries[idx];
+                if entry.commands_weak.strong_count() > 0
+                    && Weak::ptr_eq(&entry.commands_weak, &probe_weak)
+                {
+                    entry.last_used_tick = self.tick;
+                    self.hits += 1;
+                    return entry.mesh.clone();
+                }
+            }
         }
 
         self.misses += 1;
@@ -229,15 +236,41 @@ impl CanvasMeshCache {
                 break;
             };
             let removed = self.entries.swap_remove(victim_idx);
+            self.remove_bucket_idx(removed.key, victim_idx);
+            if victim_idx < self.entries.len() {
+                let moved_key = self.entries[victim_idx].key;
+                let last_idx = self.entries.len();
+                if let Some(bucket) = self.entry_buckets.get_mut(&moved_key) {
+                    for slot in bucket.iter_mut() {
+                        if *slot == last_idx {
+                            *slot = victim_idx;
+                            break;
+                        }
+                    }
+                }
+            }
             total_bytes = total_bytes.saturating_sub(mesh_bytes(&removed.mesh));
         }
         if entry_bytes <= MAX_CANVAS_CACHE_BYTES {
+            let new_idx = self.entries.len();
             self.entries.push(CachedCanvasEntry {
                 key,
                 commands_weak,
                 mesh,
                 last_used_tick: self.tick,
             });
+            self.entry_buckets.entry(key).or_default().push(new_idx);
+        }
+    }
+
+    fn remove_bucket_idx(&mut self, key: CanvasMeshKey, idx: usize) {
+        if let Some(bucket) = self.entry_buckets.get_mut(&key) {
+            if let Some(pos) = bucket.iter().position(|&v| v == idx) {
+                bucket.swap_remove(pos);
+            }
+            if bucket.is_empty() {
+                self.entry_buckets.remove(&key);
+            }
         }
     }
 }

@@ -116,23 +116,17 @@ pub(super) fn push_indicator_rect(
         transform,
         opacity,
     } = layer;
+    let clip_arc = scene.intern_clip(clip.rect, clip.radii);
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect,
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
+        clip: clip_arc,
         transform,
         opacity,
         background_color: color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius,
         corner_radii: [border_radius; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
 }
 
@@ -155,11 +149,10 @@ pub(super) fn emit_combo_chevron(
     ctx.line_to(cx, cy + 2.5);
     ctx.line_to(cx + 3.5, cy - 1.5);
     ctx.stroke_path(1.5, color);
+    let clip_arc = scene.intern_clip(clip.rect, clip.radii);
     scene.primitives.push(DrawPrimitive::CanvasBatch {
         viewport: world_rect,
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
+        clip: clip_arc,
         transform: tf,
         opacity: op * 0.78,
         commands: Arc::from(ctx.into_commands()),

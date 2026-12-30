@@ -204,23 +204,12 @@ fn decode_cached_cosmic_glyph_metrics(
     if let Some(cached) = ctx.glyph_metrics_cache.get_and_touch(&bitmap_key) {
         return Some(cached);
     }
-    let metrics = if !active_vars.is_empty() {
-        let font = ctx.font_system.get_font(cache_key.font_id)?;
-        let img = rasterize_variable_glyph(&mut ctx.scale_ctx, &font, cache_key, active_vars)?;
-        crate::font_stacks::GlyphPlacementMetrics {
-            placement: img.placement,
-            is_color: matches!(img.content, cosmic_text::SwashContent::Color),
-        }
-    } else {
-        ctx.swash_rasterize_ops = ctx.swash_rasterize_ops.wrapping_add(1);
-        let img = ctx
-            .swash_cache
-            .get_image(&mut ctx.font_system, cache_key)
-            .as_ref()?;
-        crate::font_stacks::GlyphPlacementMetrics {
-            placement: img.placement,
-            is_color: matches!(img.content, cosmic_text::SwashContent::Color),
-        }
+    // [Perf Why]: Retain the rasterized bitmap in glyph_bitmap_cache (I14) so deferred render
+    // hits memory instead of invoking Swash a second time for the exact same glyph.
+    let (decoded, placement) = decode_cached_cosmic_glyph(ctx, cache_key, active_vars)?;
+    let metrics = crate::font_stacks::GlyphPlacementMetrics {
+        placement,
+        is_color: decoded.is_color,
     };
     ctx.glyph_metrics_cache.insert(bitmap_key, metrics);
     Some(metrics)
@@ -230,29 +219,50 @@ pub(crate) fn rasterize_deferred_desc(
     ctx: &mut FontContext,
     desc: &DeferredGlyphDesc,
 ) -> Option<DecodedGlyphBitmap> {
-    let decoded = if let Some(vars) = desc.active_vars.as_ref() {
-        let settings: Vec<crate::font_var_raster::ResolvedAxisSetting> = vars
-            .iter()
-            .map(|&(tag, quantized_user_value, quantized_norm_bin)| {
-                crate::font_var_raster::ResolvedAxisSetting {
-                    tag,
-                    quantized_user_value,
-                    quantized_norm_bin,
-                }
-            })
-            .collect();
+    let settings_vec: Vec<crate::font_var_raster::ResolvedAxisSetting> = desc
+        .active_vars
+        .as_ref()
+        .map(|vars| {
+            vars.iter()
+                .map(|&(tag, quantized_user_value, quantized_norm_bin)| {
+                    crate::font_var_raster::ResolvedAxisSetting {
+                        tag,
+                        quantized_user_value,
+                        quantized_norm_bin,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let bitmap_key =
+        crate::font_stacks::GlyphBitmapKey::from_physical(desc.cache_key, &settings_vec);
+    if let Some(cached) = ctx.glyph_bitmap_cache.get_and_touch(&bitmap_key) {
+        return Some(cached.bitmap);
+    }
+    if ctx.glyph_metrics_cache.get_and_touch(&bitmap_key).is_some() {
+        crate::hot_path_counters::record_shaping_double_raster();
+    }
+    crate::hot_path_counters::record_glyph_raster();
+    let (decoded, placement) = if !settings_vec.is_empty() {
         let font = ctx.font_system.get_font(desc.cache_key.font_id)?;
-        let img = rasterize_variable_glyph(&mut ctx.scale_ctx, &font, desc.cache_key, &settings)?;
-        decode_swash_image(&img)
+        let img =
+            rasterize_variable_glyph(&mut ctx.scale_ctx, &font, desc.cache_key, &settings_vec)?;
+        (decode_swash_image(&img), img.placement)
     } else {
         ctx.swash_rasterize_ops = ctx.swash_rasterize_ops.wrapping_add(1);
         let img = ctx
             .swash_cache
             .get_image(&mut ctx.font_system, desc.cache_key)
             .as_ref()?;
-        decode_swash_image(img)
+        (decode_swash_image(img), img.placement)
     };
-    ctx.maybe_reset_swash_cache();
+    ctx.glyph_bitmap_cache.insert(
+        bitmap_key,
+        crate::font_stacks::CachedDecodedGlyph {
+            bitmap: decoded.clone(),
+            placement,
+        },
+    );
     Some(decoded)
 }
 
@@ -265,6 +275,7 @@ fn decode_cached_cosmic_glyph(
     if let Some(cached) = ctx.glyph_bitmap_cache.get_and_touch(&bitmap_key) {
         return Some((cached.bitmap, cached.placement));
     }
+    crate::hot_path_counters::record_glyph_raster();
     let decoded_and_place = if !active_vars.is_empty() {
         let font = ctx.font_system.get_font(cache_key.font_id)?;
         let img = rasterize_variable_glyph(&mut ctx.scale_ctx, &font, cache_key, active_vars)?;

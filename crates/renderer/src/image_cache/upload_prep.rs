@@ -4,6 +4,7 @@ use krui_ui_types::DecodedImage;
 use std::sync::OnceLock;
 
 static SRGB_TO_LINEAR_LUT: OnceLock<[f32; 256]> = OnceLock::new();
+static LINEAR_TO_SRGB_LUT: OnceLock<[f32; 4096]> = OnceLock::new();
 
 fn srgb_lut() -> &'static [f32; 256] {
     SRGB_TO_LINEAR_LUT.get_or_init(|| {
@@ -20,14 +21,25 @@ fn srgb_lut() -> &'static [f32; 256] {
     })
 }
 
+fn linear_to_srgb_lut() -> &'static [f32; 4096] {
+    LINEAR_TO_SRGB_LUT.get_or_init(|| {
+        let mut lut = [0.0_f32; 4096];
+        for (i, slot) in lut.iter_mut().enumerate() {
+            let x = i as f32 / 4095.0;
+            *slot = if x <= 0.0031308 {
+                x * 12.92
+            } else {
+                1.055 * x.powf(1.0 / 2.4) - 0.055
+            };
+        }
+        lut
+    })
+}
+
 #[inline]
 fn linear_to_srgb_u8(lin: f32) -> f32 {
-    let x = lin.clamp(0.0, 1.0);
-    if x <= 0.0031308 {
-        x * 12.92
-    } else {
-        1.055 * x.powf(1.0 / 2.4) - 0.055
-    }
+    let idx = (lin.clamp(0.0, 1.0) * 4095.0).round() as usize;
+    linear_to_srgb_lut()[idx.min(4095)]
 }
 
 fn premultiply_px(px: &[u8; 4]) -> [u8; 4] {
@@ -136,43 +148,6 @@ fn encode_premul_srgb_from_linear(lr: f32, lg: f32, lb: f32, a_avg: f32) -> [u8;
     ]
 }
 
-fn downsample_premul_srgb_2x2(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
-    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-    let lut = srgb_lut();
-    let mut dst = Vec::with_capacity((nw as usize) * (nh as usize) * 4);
-    for dy in 0..nh {
-        let sy0 = (dy * 2).min(h - 1) as usize;
-        let sy1 = (dy * 2 + 1).min(h - 1) as usize;
-        for dx in 0..nw {
-            let sx0 = (dx * 2).min(w - 1) as usize;
-            let sx1 = (dx * 2 + 1).min(w - 1) as usize;
-            let mut sum = [0.0_f32; 4];
-            for sy in [sy0, sy1] {
-                for sx in [sx0, sx1] {
-                    let i = (sy * w as usize + sx) * 4;
-                    let a_u8 = src[i + 3];
-                    if a_u8 > 0 {
-                        let a = a_u8 as f32 / 255.0;
-                        let inv_a = 255.0 / a_u8 as f32;
-                        let ch = |v: u8| lut[((v as f32 * inv_a).round() as usize).min(255)] * a;
-                        sum[0] += ch(src[i]);
-                        sum[1] += ch(src[i + 1]);
-                        sum[2] += ch(src[i + 2]);
-                        sum[3] += a;
-                    }
-                }
-            }
-            dst.extend_from_slice(&encode_premul_srgb_from_linear(
-                sum[0] * 0.25,
-                sum[1] * 0.25,
-                sum[2] * 0.25,
-                sum[3] * 0.25,
-            ));
-        }
-    }
-    (nw, nh, dst)
-}
-
 fn upload_mip_level(
     queue: &wgpu::Queue,
     tex: &wgpu::Texture,
@@ -205,12 +180,13 @@ fn upload_mip_level(
 pub(super) fn upload_premultiplied_rgba8_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    mipmap_blitter: &super::gpu_mipmap::MipmapBlitter,
     img: &DecodedImage,
     max_dim: u32,
 ) -> (wgpu::Texture, usize, u32) {
     let hw_max = device.limits().max_texture_dimension_2d.max(1);
     let cap = max_dim.max(1).min(hw_max);
-    let (mut cur_w, mut cur_h, mut cur_bytes) = prepare_upload_pixels(img, cap);
+    let (mut cur_w, mut cur_h, cur_bytes) = prepare_upload_pixels(img, cap);
     let uploaded_max_dim = cur_w.max(cur_h);
     let mip_level_count = uploaded_max_dim.ilog2() + 1;
     let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -224,19 +200,21 @@ pub(super) fn upload_premultiplied_rgba8_texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
     let mut total_bytes = cur_bytes.len();
     upload_mip_level(queue, &tex, 0, cur_w, cur_h, &cur_bytes);
-    for mip in 1..mip_level_count {
-        let (nw, nh, next_bytes) = downsample_premul_srgb_2x2(&cur_bytes, cur_w, cur_h);
-        total_bytes = total_bytes.saturating_add(next_bytes.len());
-        upload_mip_level(queue, &tex, mip, nw, nh, &next_bytes);
-        cur_w = nw;
-        cur_h = nh;
-        cur_bytes = next_bytes;
+    for _mip in 1..mip_level_count {
+        cur_w = (cur_w / 2).max(1);
+        cur_h = (cur_h / 2).max(1);
+        total_bytes = total_bytes.saturating_add((cur_w as usize) * (cur_h as usize) * 4);
+    }
+    if mip_level_count > 1 {
+        mipmap_blitter.generate_mipmaps(device, queue, &tex, mip_level_count);
     }
     (tex, total_bytes, uploaded_max_dim)
 }

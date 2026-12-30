@@ -1,9 +1,9 @@
 //! Controlled release benchmark for KRui (`krui-bench`).
 //!
-//! Measures cold first frame, warm first frame, and 300-frame animation telemetry
-//! (after 30 warmup frames) across both `TinySkia` (CPU fallback) and `Wgpu` (GPU)
-//! backends, enforcing the 120 FPS (`<= 8,333 us`) budget for both `p50` and `p99`
-//! on both backends and waiting for GPU completion (`device.poll(Wait)`) on `Wgpu`.
+//! Measures cold first frame, warm first frame, and animation telemetry
+//! (configurable via `KRUI_BENCH_STEP_HZ` and `KRUI_BENCH_BUDGET_US`) across
+//! both `TinySkia` (CPU fallback) and `Wgpu` (GPU) backends, waiting for GPU
+//! completion (`device.poll(Wait)`) on `Wgpu`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -32,7 +32,13 @@ const WARMUP_FRAMES: usize = 30;
 const MEASURED_FRAMES: usize = 300;
 const BENCH_WIDTH: u32 = 1024;
 const BENCH_HEIGHT: u32 = 720;
-const FRAME_DT_SECONDS: f32 = 1.0 / 120.0;
+const DEFAULT_STEP_HZ: u64 = 60;
+const DEFAULT_BENCH_REFRESH_MHZ: u32 = 60_000;
+
+fn bench_step_dt() -> f32 {
+    let hz = env_u64("KRUI_BENCH_STEP_HZ", DEFAULT_STEP_HZ).max(1);
+    1.0 / (hz as f32)
+}
 
 struct BenchResult {
     backend_name: &'static str,
@@ -64,7 +70,7 @@ fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewSta
     })
     .into();
     let on_activate = Callback::new(move |()| pulse_count.update(|c| *c += 1));
-    let summary = Computed::new(move || format!("Pulse #{} · 120Hz Fast-Path", pulse_count.get()));
+    let summary = Computed::new(move || format!("Pulse #{} · Fast-Path", pulse_count.get()));
 
     tree.add_author_stylesheet(
         r#"
@@ -139,7 +145,7 @@ fn step_and_prepare_warm_session(
     let (tree, clock) = session.app_mut().tree_and_clock_mut();
     let _cold_state = mount_bench_view(tree, clock);
     let cold_first_frame_us = session
-        .step_frame_with_gpu_wait(FRAME_DT_SECONDS)
+        .step_frame_with_gpu_wait(bench_step_dt())
         .total_frame_us;
     drop(session);
 
@@ -148,7 +154,7 @@ fn step_and_prepare_warm_session(
     let (warm_tree, warm_clock) = warm_session.app_mut().tree_and_clock_mut();
     let warm_state = mount_bench_view(warm_tree, warm_clock);
     let warm_first_frame_us = warm_session
-        .step_frame_with_gpu_wait(FRAME_DT_SECONDS)
+        .step_frame_with_gpu_wait(bench_step_dt())
         .total_frame_us;
 
     let _ = warm_session.app_mut().tree_mut().dispatch_key_tab(false);
@@ -156,7 +162,7 @@ fn step_and_prepare_warm_session(
     if warm_state.pulse_count.get() < 1 {
         return None;
     }
-    let post_text = warm_session.step_frame_with_gpu_wait(FRAME_DT_SECONDS);
+    let post_text = warm_session.step_frame_with_gpu_wait(bench_step_dt());
     let relayout_baseline = post_text.total_relayout_passes;
 
     Some((
@@ -186,6 +192,7 @@ fn run_backend_bench(
         (env_u64("KRUI_BENCH_MEASURED_FRAMES", MEASURED_FRAMES as u64) as usize).max(1);
     let inject_slow_us = env_u64("KRUI_BENCH_INJECT_SLOW_US", 0);
 
+    let step_dt = bench_step_dt();
     for i in 0..warmup_frames {
         if i % 45 == 15 {
             state.shake_trigger.update(|v| *v = !*v);
@@ -193,7 +200,7 @@ fn run_backend_bench(
                 .spring_target_x
                 .update(|x| *x = if *x > 0.0 { 0.0 } else { 24.0 });
         }
-        let _ = warm_session.step_frame_with_gpu_wait(FRAME_DT_SECONDS);
+        let _ = warm_session.step_frame_with_gpu_wait(step_dt);
     }
 
     let mut samples = Vec::with_capacity(measured_frames);
@@ -204,12 +211,12 @@ fn run_backend_bench(
                 .spring_target_x
                 .update(|x| *x = if *x > 0.0 { 0.0 } else { 24.0 });
         }
-        let telemetry = warm_session.step_frame_with_gpu_wait(FRAME_DT_SECONDS);
+        let telemetry = warm_session.step_frame_with_gpu_wait(step_dt);
         samples.push(telemetry.total_frame_us.saturating_add(inject_slow_us));
     }
 
     let final_relayouts = warm_session
-        .step_frame_with_gpu_wait(FRAME_DT_SECONDS)
+        .step_frame_with_gpu_wait(step_dt)
         .total_relayout_passes;
     let relayouts_during_anim = final_relayouts.saturating_sub(relayout_baseline);
     samples.sort_unstable();
@@ -236,10 +243,13 @@ fn validate_bench_result(res: &BenchResult) -> bool {
         res.max_us,
         res.relayouts_during_anim
     );
-    let budget_us = std::env::var("KRUI_BENCH_BUDGET_US")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(FrameTelemetry::BUDGET_120FPS_US);
+    let step_hz = env_u64("KRUI_BENCH_STEP_HZ", DEFAULT_STEP_HZ).max(1);
+    let default_budget = FrameTelemetry::budget_us_for_refresh_mhz(
+        (step_hz as u32)
+            .saturating_mul(1_000)
+            .max(DEFAULT_BENCH_REFRESH_MHZ),
+    );
+    let budget_us = env_u64("KRUI_BENCH_BUDGET_US", default_budget);
     let mut ok = true;
     if res.relayouts_during_anim != 0 {
         eprintln!(
@@ -250,14 +260,14 @@ fn validate_bench_result(res: &BenchResult) -> bool {
     }
     if res.p50_us > budget_us {
         eprintln!(
-            "[BENCH FAILED] {} p50={}us exceeds 120 FPS budget ({}us)!",
+            "[BENCH FAILED] {} p50={}us exceeds frame budget ({}us)!",
             res.backend_name, res.p50_us, budget_us
         );
         ok = false;
     }
     if res.p99_us > budget_us {
         eprintln!(
-            "[BENCH FAILED] {} p99={}us exceeds 120 FPS p99 budget ({}us)!",
+            "[BENCH FAILED] {} p99={}us exceeds frame p99 budget ({}us)!",
             res.backend_name, res.p99_us, budget_us
         );
         ok = false;

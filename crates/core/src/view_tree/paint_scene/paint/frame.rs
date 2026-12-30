@@ -74,6 +74,8 @@ pub(in crate::view_tree::paint_scene) fn prepare_node_paint_frame(
             parent_affine,
             (parent_opacity, inherited_text_color),
         )?;
+    let in_compositor_anim =
+        env.compositor_layer.is_some() || inner.dirty.has_compositor_anim_for(node_id);
     finish_node_paint_frame(
         inner,
         FinishPaintFrameInput {
@@ -95,6 +97,7 @@ pub(in crate::view_tree::paint_scene) fn prepare_node_paint_frame(
                 )
                 .with(NodeTextFlags::IS_FOCUSED, is_focused && !cv_skipped),
             vis_hidden,
+            in_compositor_anim,
             effective_paint,
             effective_transform,
             effective_opacity,
@@ -113,6 +116,7 @@ struct FinishPaintFrameInput {
     scroll_offset: (f32, f32),
     flags: NodeTextFlags,
     vis_hidden: bool,
+    in_compositor_anim: bool,
     effective_paint: krui_style::PaintStyle,
     effective_transform: Affine2,
     effective_opacity: f32,
@@ -133,6 +137,7 @@ fn finish_node_paint_frame(
         scroll_offset,
         flags,
         vis_hidden,
+        in_compositor_anim,
         effective_paint,
         effective_transform,
         effective_opacity,
@@ -145,10 +150,11 @@ fn finish_node_paint_frame(
     } else {
         NodeClipScope::UnclippedWithChildren
     };
+    let vis_clip = if in_compositor_anim { None } else { clip.rect };
     let Some((draw_rect, self_visible)) = resolve_node_visibility(
         clip_scope,
         world_rect,
-        clip.rect,
+        vis_clip,
         effective_transform,
         &effective_paint,
     ) else {

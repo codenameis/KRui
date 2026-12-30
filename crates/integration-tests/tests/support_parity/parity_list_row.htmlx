@@ -1,0 +1,4 @@
+<div class="row">
+  <input class="row-input" type="text" :value="label" @blur="on_row_blur" />
+  <button type="button" class="del-btn" @click="on_delete">x</button>
+</div>

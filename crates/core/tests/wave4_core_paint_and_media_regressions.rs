@@ -6,7 +6,8 @@
 use krui_core::{ElementRoleFlags, ViewTree};
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_signals::{ReactiveSession, Signal};
-use krui_style::{Affine2, Color, DamageTrackingMode};
+use krui_style::{Affine2, Color};
+use krui_ui_types::DamageTrackingMode;
 use krui_ui_types::{CanvasContext2D, CanvasRedrawMode, DecodedImage, ImageId, NodeId};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -107,16 +108,14 @@ fn rotated_canvas_clip_emits_layer_and_image_resolves_pct_radius() {
         img,
         "data:image/svg+xml;utf8,%3Csvg%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%226%22/%3E%3C/svg%3E",
     );
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     tree.set_node_decoded_image(img, dummy_image(100, 60));
 
     let (scene, _) = tree.build_paint_scene(300, 200);
     let has_clip_path_layer = scene.primitives.iter().any(|p| {
         matches!(
             p,
-            DrawPrimitive::PushLayer {
-                clip_path: Some(_),
-                ..
-            }
+            DrawPrimitive::PushLayer { extras: Some(extras), .. } if extras.clip_path.is_some()
         )
     });
     assert!(has_clip_path_layer);
@@ -135,7 +134,7 @@ fn rotated_canvas_clip_emits_layer_and_image_resolves_pct_radius() {
         "raster commit must clear stale SVG template"
     );
     let img_radius = scene.primitives.iter().find_map(|p| match p {
-        DrawPrimitive::Image { border_radius, .. } => Some(*border_radius),
+        DrawPrimitive::Image { payload, .. } => Some(payload.border_radius),
         _ => None,
     });
     assert_eq!(img_radius, Some(30.0));
@@ -223,10 +222,12 @@ fn nested_hoisted_clips_and_pct_overflow_clip_radii() {
     assert!(push_count >= 2);
     let pct_clip_radii = scene.primitives.iter().find_map(|p| match p {
         DrawPrimitive::StyledBox {
-            clip_radii,
+            clip,
             background_color,
             ..
-        } if *background_color == Color::rgb(0, 180, 90) => Some(*clip_radii),
+        } if *background_color == Color::rgb(0, 180, 90) => {
+            Some(clip.as_ref().map_or([0.0; 4], |c| c.radii))
+        }
         _ => None,
     });
     assert_eq!(pct_clip_radii, Some([40.0; 4]));
@@ -240,10 +241,6 @@ fn dead_node_media_errors_and_canvas_mode_switch_disposes_watcher() {
         let dead = elem(&mut tree, Some(root), "img");
         assert!(tree.unmount(dead));
         assert!(tree.set_node_image_bytes(dead, &[1, 2, 3]).is_err());
-        assert!(
-            tree.set_node_image_file(dead, "nonexistent_wave3b.png")
-                .is_err()
-        );
 
         let sig = Signal::new(1_u32);
         let draws = Rc::new(Cell::new(0_u32));

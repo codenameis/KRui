@@ -17,9 +17,16 @@ use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, RendererRuntimeConfig,
     ScrollShiftHint,
 };
-use krui_style::{Color, DamageRect};
+use krui_style::Color;
+use krui_ui_types::DamageRect;
 use krui_ui_types::ExternalTextureId;
 use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ComposeAnimState {
+    Idle,
+    Active,
+}
 
 /// Primary GPU-accelerated renderer powered by `wgpu` (Vulkan/DX12/Metal/GLES/WebGPU).
 pub struct WgpuRenderer {
@@ -37,6 +44,10 @@ pub struct WgpuRenderer {
     readback_staging_buf: Option<(wgpu::Buffer, u64)>,
     readback_staging_allocations: usize,
     readback_timeout: std::time::Duration,
+    readiness: crate::SurfaceReadiness,
+    anim_state: ComposeAnimState,
+    composed_scene: Option<PaintScene>,
+    last_damage_summary: crate::LastDamageSummary,
 }
 
 impl WgpuRenderer {
@@ -105,6 +116,10 @@ impl WgpuRenderer {
             readback_staging_buf: None,
             readback_staging_allocations: 0,
             readback_timeout: DEFAULT_READBACK_TIMEOUT,
+            readiness: crate::SurfaceReadiness::Ready,
+            anim_state: ComposeAnimState::Idle,
+            composed_scene: None,
+            last_damage_summary: crate::LastDamageSummary::default(),
         }
     }
 
@@ -334,6 +349,140 @@ impl WgpuRenderer {
         crate::tiny_skia_backend::save_premultiplied_rgba_png(vw, vh, rgba, path)
     }
 
+    /// Prewarms all shader pipelines, blur pipelines/targets, and initial atlas pages ahead of the hot path (H3, H4, I7).
+    pub fn prewarm(&mut self) {
+        self.context.prewarm(self.target_format);
+        let res = self.resources.get_or_insert_with(|| {
+            WgpuFrameResources::new(self.context.device(), &self.context.frame_bgl)
+        });
+        if !self.context.memory_budget().is_low_memory {
+            let vp = (self.target_size.0.max(1), self.target_size.1.max(1));
+            let _ = res.blur_targets.ensure(
+                self.context.device(),
+                self.context.blur(),
+                &self.context.aux_bgl,
+                vp,
+                16,
+            );
+        }
+        self.last_composed_clear = None;
+        self.readiness = crate::SurfaceReadiness::Ready;
+    }
+
+    /// Returns `true` when device/surface loss requires re-running [`Self::prewarm`] before composing (I7).
+    #[must_use]
+    pub const fn needs_prewarm(&self) -> bool {
+        self.readiness.needs_prewarm()
+    }
+
+    /// Configures the per-frame deferred glyph rasterization budget (I1).
+    pub fn set_glyph_raster_budget(&mut self, budget: u32) {
+        let res = self.resources.get_or_insert_with(|| {
+            WgpuFrameResources::new(self.context.device(), &self.context.frame_bgl)
+        });
+        res.glyph_raster_budget = budget;
+    }
+
+    /// Returns the active per-frame deferred glyph rasterization budget.
+    #[must_use]
+    pub fn glyph_raster_budget(&self) -> u32 {
+        self.resources
+            .as_ref()
+            .map_or(krui_scene::DEFAULT_GLYPH_RASTER_BUDGET, |r| {
+                r.glyph_raster_budget
+            })
+    }
+
+    /// Returns `true` if the most recent compose pass left unrasterized glyphs pending (I1).
+    #[must_use]
+    pub fn pending_glyphs(&self) -> bool {
+        self.resources.as_ref().is_some_and(|r| r.pending_glyphs)
+    }
+
+    /// Evaluates closed-form compositor animations at `now` and renders without mutating `scene` (I2, I12).
+    pub fn compose_scene_with_anims(
+        &mut self,
+        scene: &PaintScene,
+        layers: &krui_scene::LayerPropsTable,
+        anims: &krui_scene::CompositorAnimBatch,
+        now: krui_ui_types::Timestamp,
+    ) -> crate::ComposeOutcome {
+        self.compose_scene_internal(
+            crate::CompositorSceneInput {
+                scene,
+                layers,
+                anims,
+                now,
+            },
+            None,
+        )
+    }
+
+    /// Evaluates compositor animations at `input.now`, rendering full viewport while active
+    /// and incremental damaged rects once settled so settled layers never snap back.
+    pub fn compose_scene_with_anims_damaged(
+        &mut self,
+        input: crate::CompositorSceneInput<'_>,
+        dirty: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> crate::ComposeOutcome {
+        self.compose_scene_internal(input, Some((dirty, scroll_shifts)))
+    }
+
+    fn compose_scene_internal(
+        &mut self,
+        input: crate::CompositorSceneInput<'_>,
+        partial: Option<(&[DamageRect], &[ScrollShiftHint])>,
+    ) -> crate::ComposeOutcome {
+        let had_active = self.anim_state == ComposeAnimState::Active;
+        let (active_anims, stats) =
+            if input.anims.is_empty() || input.scene.prim_layer_ids.is_empty() {
+                let stats = match partial {
+                    Some((dirty, shifts)) if !had_active => {
+                        RendererBackend::render_scene_damaged(self, input.scene, dirty, shifts)
+                    }
+                    _ => RendererBackend::render_scene(self, input.scene),
+                };
+                (false, stats)
+            } else {
+                let mut scratch = self.composed_scene.take().unwrap_or_else(|| {
+                    PaintScene::new(
+                        input.scene.width,
+                        input.scene.height,
+                        input.scene.clear_color,
+                    )
+                });
+                let active = krui_scene::apply_compositor_anims_to_scene(
+                    input.scene,
+                    &mut scratch,
+                    input.layers,
+                    input.anims,
+                    input.now,
+                );
+                let stats = match partial {
+                    Some((dirty, shifts)) if !active && !had_active => {
+                        RendererBackend::render_scene_damaged(self, &scratch, dirty, shifts)
+                    }
+                    _ => RendererBackend::render_scene(self, &scratch),
+                };
+                self.composed_scene = Some(scratch);
+                (active, stats)
+            };
+        self.anim_state = if active_anims {
+            ComposeAnimState::Active
+        } else {
+            ComposeAnimState::Idle
+        };
+        crate::ComposeOutcome {
+            presented_at: input.now,
+            pending_glyphs: self.pending_glyphs(),
+            active_anims,
+            readiness: self.readiness,
+            status: crate::PresentStatus::Presented,
+            stats,
+        }
+    }
+
     /// Returns the number of `queue.submit()` calls executed during the most recent rendered frame.
     #[must_use]
     pub fn last_frame_submit_count(&self) -> u32 {
@@ -363,22 +512,41 @@ impl WgpuRenderer {
                 (vw, vh),
                 exact_size,
             );
+        if self.anim_state == ComposeAnimState::Active
+            || (self.pending_glyphs() && !scroll_shifts.is_empty())
+        {
+            return RendererBackend::render_scene(self, scene);
+        }
+        let merged_dirty = self
+            .resources
+            .as_ref()
+            .and_then(|r| crate::merge_pending_damage(dirty, &r.pending_glyph_damage));
+        let eff_dirty = merged_dirty.as_deref().unwrap_or(dirty);
         let plan = plan_damage_render(
             scene,
-            dirty,
+            eff_dirty,
             scroll_shifts,
             (vw, vh, self.limits.max_draw_commands_per_frame),
             scale,
             size_matches.then_some(self.last_composed_clear).flatten(),
         );
         match plan {
-            DamagePlan::NoOp => FrameRenderStats {
-                backend_kind: ActiveBackendKind::Wgpu,
-                draw_primitives_submitted: 0,
-                draw_primitives_clamped: 0,
-                vertices_generated: 0,
-                indices_generated: 0,
-            },
+            DamagePlan::NoOp => {
+                if self.pending_glyphs() {
+                    return RendererBackend::render_scene(self, scene);
+                }
+                if let Some(res) = self.resources.as_mut() {
+                    res.last_frame_submit_count = 0;
+                }
+                self.last_damage_summary = crate::LastDamageSummary::default();
+                FrameRenderStats {
+                    backend_kind: ActiveBackendKind::Wgpu,
+                    draw_primitives_submitted: 0,
+                    draw_primitives_clamped: 0,
+                    vertices_generated: 0,
+                    indices_generated: 0,
+                }
+            }
             DamagePlan::FullRepaint => RendererBackend::render_scene(self, scene),
             DamagePlan::Partial { rects, shifts } => {
                 let (tex, view) = ensure_offscreen_target_ref(
@@ -402,6 +570,7 @@ impl WgpuRenderer {
                     DamagedRenderTarget {
                         texture: tex,
                         view,
+                        view_cache_key: None,
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         vp_size: (vw, vh),
                         surface_scale: scale,
@@ -413,6 +582,10 @@ impl WgpuRenderer {
                 self.has_rendered = true;
                 self.last_composed_clear = Some(scene.clear_color);
                 self.readback_dirty = true;
+                self.last_damage_summary = crate::LastDamageSummary {
+                    did_full_redraw: false,
+                    rendered_area_px: rects.iter().map(|r| r.clamp_to(vw, vh).area()).sum(),
+                };
                 if self.context.verify_damage_parity() {
                     let ctx = self.context.clone();
                     let limits = self.limits;
@@ -451,7 +624,27 @@ impl RendererBackend for WgpuRenderer {
         self.offscreen_target.is_some()
     }
 
+    fn compose_scene_with_anims(
+        &mut self,
+        scene: &PaintScene,
+        layers: &krui_scene::LayerPropsTable,
+        anims: &krui_scene::CompositorAnimBatch,
+        now: krui_ui_types::Timestamp,
+    ) -> crate::ComposeOutcome {
+        Self::compose_scene_with_anims(self, scene, layers, anims, now)
+    }
+
+    fn compose_scene_with_anims_damaged(
+        &mut self,
+        input: crate::CompositorSceneInput<'_>,
+        dirty: &[krui_ui_types::DamageRect],
+        scroll_shifts: &[krui_scene::ScrollShiftHint],
+    ) -> crate::ComposeOutcome {
+        Self::compose_scene_with_anims_damaged(self, input, dirty, scroll_shifts)
+    }
+
     fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
+        self.anim_state = ComposeAnimState::Idle;
         let max_dim = self.limits.max_viewport_dimension.max(1);
         let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
@@ -488,6 +681,10 @@ impl RendererBackend for WgpuRenderer {
         self.has_rendered = true;
         self.last_composed_clear = Some(scene.clear_color);
         self.readback_dirty = true;
+        self.last_damage_summary = crate::LastDamageSummary {
+            did_full_redraw: true,
+            rendered_area_px: u64::from(vw) * u64::from(vh),
+        };
         stats
     }
 
@@ -498,6 +695,14 @@ impl RendererBackend for WgpuRenderer {
         scroll_shifts: &[ScrollShiftHint],
     ) -> FrameRenderStats {
         WgpuRenderer::render_scene_damaged(self, scene, dirty, scroll_shifts)
+    }
+
+    fn pending_glyphs(&self) -> bool {
+        WgpuRenderer::pending_glyphs(self)
+    }
+
+    fn last_damage_summary(&self) -> crate::LastDamageSummary {
+        self.last_damage_summary
     }
 
     fn framebuffer_dimensions(&self) -> Option<(u32, u32)> {
@@ -571,23 +776,9 @@ mod tests {
 
     #[test]
     fn non_64_viewport_forces_full_repaint_when_exact_backing_required() {
-        assert!(offscreen_size_matches_for_damage(
-            (200, 150),
-            (256, 192),
-            (200, 150),
-            false
-        ));
-        assert!(!offscreen_size_matches_for_damage(
-            (200, 150),
-            (256, 192),
-            (200, 150),
-            true
-        ));
-        assert!(offscreen_size_matches_for_damage(
-            (200, 150),
-            (200, 150),
-            (200, 150),
-            true
-        ));
+        let f = offscreen_size_matches_for_damage;
+        assert!(f((200, 150), (256, 192), (200, 150), false));
+        assert!(!f((200, 150), (256, 192), (200, 150), true));
+        assert!(f((200, 150), (200, 150), (200, 150), true));
     }
 }

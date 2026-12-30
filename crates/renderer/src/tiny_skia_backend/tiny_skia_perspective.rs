@@ -42,7 +42,7 @@ pub(super) fn composite_perspective_layer_skia(
     (src_rect, mat4): (LayoutRect, Mat4),
     opacity: f32,
     scale: f32,
-) {
+) -> Option<[u32; 4]> {
     let s = crate::radii::sanitize_scale(scale);
     let inv_s = 1.0 / s;
     let phys_mat = Mat4::scale(s, s, s) * mat4 * Mat4::scale(inv_s, inv_s, inv_s);
@@ -52,9 +52,7 @@ pub(super) fn composite_perspective_layer_skia(
         src_rect.width * s,
         src_rect.height * s,
     );
-    let Some(quad) = compute_projective_quad(phys_mat, rx, ry, rw, rh) else {
-        return;
-    };
+    let quad = compute_projective_quad(phys_mat, rx, ry, rw, rh)?;
     let (dw, dh) = (dst.width() as i32, dst.height() as i32);
     let (dw_f, dh_f) = (dw as f32, dh as f32);
     let (sw, sh) = (src.width() as i32, src.height() as i32);
@@ -62,6 +60,9 @@ pub(super) fn composite_perspective_layer_skia(
     let y0 = (quad.screen_aabb[1].floor() - 1.0).clamp(0.0, dh_f) as i32;
     let x1 = (quad.screen_aabb[2].ceil() + 1.0).clamp(0.0, dw_f) as i32;
     let y1 = (quad.screen_aabb[3].ceil() + 1.0).clamp(0.0, dh_f) as i32;
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
     let src_data = src.data();
     let mask_data = mask.map(tiny_skia::Mask::data);
     let dst_data = dst.data_mut();
@@ -100,4 +101,5 @@ pub(super) fn composite_perspective_layer_skia(
             }
         }
     }
+    Some([x0 as u32, y0 as u32, x1 as u32, y1 as u32])
 }

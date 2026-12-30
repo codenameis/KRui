@@ -50,9 +50,13 @@ impl ViewTree {
         new_focus
     }
 
-    /// Dispatches a `keydown` event with key name `key` to the currently focused node (or root).
+    /// Dispatches a `keydown` event with key name `key` to the focused node and bubbles to root
+    /// (stopping at active modal boundaries), or to the root/modal when unfocused (`E2`).
     pub fn dispatch_key_down(&mut self, key: &str) -> bool {
-        let cb = {
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(key) else {
+            return false;
+        };
+        let handlers: Vec<Rc<dyn Fn(String)>> = {
             let inner = self.inner.borrow();
             let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
             let focused_nid = inner
@@ -63,24 +67,38 @@ impl ViewTree {
                     modal.is_none()
                         || crate::view_tree::semantics::is_node_within_active_modal(&inner, nid)
                 });
-            focused_nid
-                .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
-                .and_then(|nid| inner.listeners(nid)?.on_keydown.clone())
-                .or_else(|| {
-                    let rid = modal.or_else(|| inner.dom.roots().first().copied())?;
-                    inner
-                        .node(rid)
-                        .filter(|n| !n.is_disabled())
-                        .and_then(|_| inner.listeners(rid)?.on_keydown.clone())
-                })
+            let mut chain = Vec::new();
+            if let Some(start) = focused_nid {
+                let mut cur = Some(start);
+                while let Some(nid) = cur {
+                    let Some(node) = inner.node(nid) else {
+                        break;
+                    };
+                    if !node.is_disabled()
+                        && let Some(cb) = inner.listeners(nid).and_then(|l| l.on_keydown.clone())
+                    {
+                        chain.push(cb);
+                    }
+                    if modal == Some(nid) {
+                        break;
+                    }
+                    cur = node.parent;
+                }
+            } else if let Some(rid) = modal.or_else(|| inner.dom.roots().first().copied())
+                && inner.node(rid).is_some_and(|n| !n.is_disabled())
+                && let Some(cb) = inner.listeners(rid).and_then(|l| l.on_keydown.clone())
+            {
+                chain.push(cb);
+            }
+            chain
         };
-        if let Some(handler) = cb {
-            let k = key.to_string();
-            let (_, prevented) = scope_prevent_default_key(|| batch(|| handler(k)));
-            prevented
-        } else {
-            false
+        let mut prevented = false;
+        for handler in handlers {
+            let k = norm_key.clone();
+            let (_, flag_prevented) = scope_prevent_default_key(|| batch(|| handler(k)));
+            prevented |= flag_prevented;
         }
+        prevented
     }
 
     /// Activates (`Enter` / `Space`) the currently focused widget (Section 5).

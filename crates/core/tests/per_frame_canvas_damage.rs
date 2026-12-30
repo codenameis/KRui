@@ -2,7 +2,8 @@
 
 use krui_core::ViewTree;
 use krui_scene::{DrawPrimitive, PaintScene};
-use krui_style::{Color, CompiledStyle, DamageTrackingMode, Dimension, DisplayMode, FlexDirection};
+use krui_style::{Color, CompiledStyle, Dimension, DisplayMode, FlexDirection};
+use krui_ui_types::DamageTrackingMode;
 use krui_ui_types::{CanvasCommand, CanvasDraw, CanvasRedrawMode};
 use std::cell::Cell;
 use std::rc::Rc;

@@ -45,7 +45,7 @@ impl FormatPipelines {
                     layout,
                     target_format: self.target_format,
                     vs_entry: "vs_main",
-                    fs_entry: sdf_fs,
+                    fs_entry: Some(sdf_fs),
                     buf_layout: sdf_vbuf_layout(),
                     depth_stencil: None,
                     write_mask: wgpu::ColorWrites::ALL,
@@ -72,7 +72,7 @@ impl FormatPipelines {
                     layout,
                     target_format: self.target_format,
                     vs_entry: "vs_canvas",
-                    fs_entry: canvas_fs,
+                    fs_entry: Some(canvas_fs),
                     buf_layout: canvas_vbuf_layout(),
                     depth_stencil: None,
                     write_mask: wgpu::ColorWrites::ALL,
@@ -88,10 +88,10 @@ impl FormatPipelines {
         layout: &wgpu::PipelineLayout,
     ) -> &(wgpu::RenderPipeline, wgpu::RenderPipeline) {
         self.stencil_pipelines.get_or_init(|| {
-            let (sdf_fs, canvas_fs) = if self.target_format.has_srgb_suffix() {
-                ("fs_main_srgb", "fs_canvas_srgb")
+            let sdf_fs = if self.target_format.has_srgb_suffix() {
+                "fs_main_srgb"
             } else {
-                ("fs_main", "fs_canvas")
+                "fs_main"
             };
             let face = |compare, pass_op| wgpu::StencilFaceState {
                 compare,
@@ -118,7 +118,7 @@ impl FormatPipelines {
                         layout,
                         target_format: self.target_format,
                         vs_entry: "vs_canvas",
-                        fs_entry: canvas_fs,
+                        fs_entry: None,
                         buf_layout: canvas_vbuf_layout(),
                         depth_stencil: Some(ds_write),
                         write_mask: wgpu::ColorWrites::empty(),
@@ -131,7 +131,7 @@ impl FormatPipelines {
                         layout,
                         target_format: self.target_format,
                         vs_entry: "vs_main",
-                        fs_entry: sdf_fs,
+                        fs_entry: Some(sdf_fs),
                         buf_layout: sdf_vbuf_layout(),
                         depth_stencil: Some(ds_test),
                         write_mask: wgpu::ColorWrites::ALL,
@@ -148,7 +148,7 @@ pub(crate) fn create_atlas_bind_group_layout(device: &wgpu::Device) -> wgpu::Bin
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Texture {
                     multisampled: false,
                     view_dimension: wgpu::TextureViewDimension::D2Array,
@@ -158,7 +158,7 @@ pub(crate) fn create_atlas_bind_group_layout(device: &wgpu::Device) -> wgpu::Bin
             },
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Texture {
                     multisampled: false,
                     view_dimension: wgpu::TextureViewDimension::D2Array,
@@ -181,7 +181,7 @@ pub(crate) fn create_aux_bind_group_layout(device: &wgpu::Device) -> wgpu::BindG
         label: Some("KRui Aux Texture BindGroupLayout"),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty: wgpu::BindingType::Texture {
                 multisampled: false,
                 view_dimension: wgpu::TextureViewDimension::D2,
@@ -412,7 +412,7 @@ pub(crate) fn compile_format_pipelines(
                 layout: lean_layout,
                 target_format,
                 vs_entry: "vs_lean",
-                fs_entry: lean_fs,
+                fs_entry: Some(lean_fs),
                 buf_layout: lean_vbuf_layout(),
                 depth_stencil: None,
                 write_mask: wgpu::ColorWrites::ALL,

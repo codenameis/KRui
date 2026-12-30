@@ -47,6 +47,7 @@ pub struct FrameTick {
     pub elapsed_seconds: f32,
 }
 
+#[cfg(test)]
 pub(crate) fn register_session_frame_callback(callback: impl FnMut(f32) + 'static) {
     let scope_id = current_scope_id();
     let sess = active_session();

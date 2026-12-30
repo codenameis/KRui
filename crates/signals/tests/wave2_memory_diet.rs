@@ -2,24 +2,20 @@
 
 #![forbid(unsafe_code)]
 
-use krui_signals::{
-    Effect, Scope, Signal, debug_stats, provide_shared, reset_reactive_runtime, use_shared,
-};
+use krui_signals::{Effect, Scope, Signal, debug_stats, reset_reactive_runtime};
 use std::cell::Cell;
 use std::rc::Rc;
 
 #[test]
-fn simple_effects_and_use_shared_allocate_zero_child_scopes() {
+fn simple_effects_allocate_zero_child_scopes() {
     reset_reactive_runtime();
-    provide_shared(77_i32);
     let sig = Signal::new(0_i32);
     let acc = Rc::new(Cell::new(0_i32));
     let mut effects = Vec::with_capacity(1_000);
     for _ in 0..1_000 {
         let acc_c = Rc::clone(&acc);
         effects.push(Effect::new(move || {
-            let bonus = use_shared::<i32>().unwrap_or(0);
-            acc_c.set(acc_c.get().wrapping_add(sig.get() + bonus));
+            acc_c.set(acc_c.get().wrapping_add(sig.get()));
         }));
     }
     assert_eq!(debug_stats().live_scopes, 0);
@@ -29,7 +25,7 @@ fn simple_effects_and_use_shared_allocate_zero_child_scopes() {
     assert_eq!(
         debug_stats().live_scopes,
         0,
-        "1000 simple effects reading signals and shared context must allocate 0 child ScopeSlots"
+        "1000 simple effects reading signals must allocate 0 child ScopeSlots"
     );
     drop(effects);
 }

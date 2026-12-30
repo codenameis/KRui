@@ -14,7 +14,8 @@ use krui_host_api::{
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
 use krui_scene::{RenderBackendPreference, RendererRuntimeConfig};
-use krui_style::{CursorStyle, FramePacingMode};
+use krui_style::CursorStyle;
+use krui_ui_types::FramePacingMode;
 use krui_ui_types::{Mods, Timestamp, TouchPhaseKind, UiWaker};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -99,6 +100,12 @@ impl WindowSpec {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommitState {
+    Clean,
+    Dirty,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum A11ySyncState {
     Ready,
     Pending,
@@ -125,6 +132,7 @@ pub(crate) struct ManagedWindow {
     pub(crate) is_left_mouse_down: bool,
     pub(crate) is_window_focused: bool,
     pub(crate) a11y_state: A11ySyncState,
+    pub(crate) commit_state: CommitState,
     pub(crate) mods: Mods,
     pub(crate) cursor_style: CursorStyle,
     pub(crate) ime_cache: WinitImeStateCache,
@@ -136,6 +144,9 @@ pub(crate) struct ManagedWindow {
     pub(crate) resize_coalescer: ResizeCoalescer,
     pub(crate) deferred_redraw_at: Option<Instant>,
     pub(crate) monitor_interval: std::time::Duration,
+    pub(crate) refresh_estimator: crate::frame_pacing::RefreshRateEstimator,
+    pub(crate) pending_cursor_pos: Option<(f32, f32)>,
+    pub(crate) pending_wheel_delta: Option<(f32, f32)>,
 }
 
 impl ManagedWindow {
@@ -163,10 +174,14 @@ impl ManagedWindow {
             NextFrame::WakeAt(ts) => {
                 Some(Duration::from_micros(ts.saturating_duration_since(now_ts)))
             }
-            NextFrame::Idle | NextFrame::Immediate => None,
+            NextFrame::Idle | NextFrame::Active => None,
             _ => None,
         };
-        absorb_deferred_redraw(&mut self.deferred_redraw_at, deferred_delay, now)
+        let due = absorb_deferred_redraw(&mut self.deferred_redraw_at, deferred_delay, now);
+        if matches!(next, NextFrame::Active) || due {
+            self.commit_state = CommitState::Dirty;
+        }
+        due
     }
 
     pub(crate) fn poll_and_absorb(&mut self, now: Instant) -> PollOutcome {
@@ -176,16 +191,24 @@ impl ManagedWindow {
         let newly_a11y = self.absorb_platform_output(platform);
         let deferred_due = self.absorb_next_frame(poll.next_frame, now_ts, now);
         poll.needs_frame |= newly_a11y || deferred_due;
+        if poll.needs_frame || matches!(poll.next_frame, NextFrame::Active) {
+            self.commit_state = CommitState::Dirty;
+        }
         poll
     }
 
     pub(crate) fn dispatch_input(&mut self, event: HostInputEvent) -> InputOutcome {
+        let presented_at = self.session.last_compose.presented_at;
+        self.session.app_mut().note_presented(presented_at);
         let mut outcome = self.session.app_mut().input(event);
         let had_clipboard = !matches!(outcome.platform.clipboard, ClipboardRequest::None);
         let platform = std::mem::take(&mut outcome.platform);
         let newly_a11y = self.absorb_platform_output(platform);
         if newly_a11y || had_clipboard {
             outcome.needs_frame = true;
+        }
+        if outcome.handled || outcome.needs_frame {
+            self.commit_state = CommitState::Dirty;
         }
         outcome
     }
@@ -219,6 +242,7 @@ impl ManagedWindow {
         }
         self.session
             .set_physical_size(width, height, self.session.scale_factor);
+        self.commit_state = CommitState::Dirty;
         if let Some(presenter) = &mut self.presenter {
             presenter.resize(width, height);
         }
@@ -236,22 +260,63 @@ impl ManagedWindow {
             .resize_coalescer
             .take_if_due(now, self.monitor_interval)
         {
-            self.apply_resize(rw, height_or_one(rh));
+            self.apply_resize(rw, rh);
         }
         self.last_frame = now;
         let now_ts = self.now_ts();
+        let compose_only = self.commit_state == CommitState::Clean
+            && (self.session.last_compose.active_anims
+                || self.session.last_compose.pending_glyphs
+                || self.session.last_compose.needs_retry());
         let presenter = &mut self.presenter;
-        let (_, next_frame, platform) =
-            self.session
-                .present_frame(now_ts, |renderer, scene, dirty, shifts| {
-                    if let Some(p) = presenter {
-                        let _ = p.present_scene_damaged(scene, dirty, shifts);
-                    } else {
-                        let _ = renderer.render_scene_damaged(scene, dirty, shifts);
-                    }
-                });
-        let _ = self.absorb_platform_output(platform);
-        let _ = self.absorb_next_frame(next_frame, now_ts, now);
+        let was_active_anims = self.session.last_compose.active_anims;
+        if compose_only {
+            self.session.compose_only_frame(now_ts, |r, c, ts| {
+                ((), compose_managed_frame(presenter, r, c, ts, (&[], &[])))
+            });
+        } else {
+            let (_, next_frame, platform) = self.session.present_frame(now_ts, |r, c, d, s| {
+                ((), compose_managed_frame(presenter, r, c, now_ts, (d, s)))
+            });
+            let _ = self.absorb_platform_output(platform);
+            let deferred_due = self.absorb_next_frame(next_frame, now_ts, now);
+            if deferred_due {
+                self.commit_state = CommitState::Dirty;
+                self.window.request_redraw();
+            } else if self.session.last_compose.was_presented()
+                && !matches!(next_frame, NextFrame::Active)
+            {
+                self.commit_state = CommitState::Clean;
+            }
+        }
+        if self.session.last_compose.was_presented() {
+            self.refresh_estimator.record_present(Instant::now());
+            if crate::frame_pacing::reported_monitor_millihertz(Some(&self.window)).is_none()
+                && let Some(est) = self.refresh_estimator.estimated_interval()
+            {
+                self.monitor_interval = est;
+            }
+        }
+        if compose_only {
+            if self.session.last_compose.was_presented()
+                && (was_active_anims || self.session.last_compose.active_anims)
+            {
+                self.session.last_platform.ime = self.session.app().ime_output();
+                sync_window_ime_cursor_area_cached(
+                    &self.window,
+                    &self.session.last_platform.ime,
+                    &mut self.ime_cache,
+                );
+                if !self.resize_coalescer.has_pending()
+                    && !self.session.last_platform.ime.state.has_preedit()
+                {
+                    self.a11y_adapter.update_if_active(|| {
+                        self.session.app_mut().semantics().into_accesskit_update()
+                    });
+                }
+            }
+            return;
+        }
         self.sync_cursor_style();
         sync_window_ime_cursor_area_cached(
             &self.window,
@@ -300,7 +365,10 @@ impl ManagedWindow {
         self.sync_and_redraw();
     }
 
-    pub(crate) fn handle_pointer_move(&mut self, lx: f32, ly: f32) {
+    pub(crate) fn flush_pending_cursor_move(&mut self) -> bool {
+        let Some((lx, ly)) = self.pending_cursor_pos.take() else {
+            return false;
+        };
         self.cursor_pos = (lx, ly);
         let is_down = self.is_left_mouse_down;
         if is_down {
@@ -318,15 +386,71 @@ impl ManagedWindow {
                 crate::input_translate::PointerMoveInput { x: lx, y: ly, mods },
             ))
             .handled;
-        self.sync_cursor_style();
-        if drag || hover {
+        drag || hover
+    }
+
+    pub(crate) fn flush_pending_wheel(&mut self) -> bool {
+        let Some((dx, dy)) = self.pending_wheel_delta.take() else {
+            return false;
+        };
+        let (cx, cy) = self.cursor_pos;
+        self.dispatch_input(crate::input_translate::wheel(
+            crate::input_translate::WheelInput {
+                x: cx,
+                y: cy,
+                dx,
+                dy,
+                mods: self.mods,
+            },
+        ))
+        .handled
+    }
+
+    pub(crate) fn flush_pending_pointer_input(&mut self) {
+        let move_dirty = self.flush_pending_cursor_move();
+        let wheel_dirty = self.flush_pending_wheel();
+        if move_dirty || wheel_dirty {
+            self.sync_cursor_style();
             self.window.request_redraw();
         }
     }
+
+    pub(crate) fn handle_pointer_move(&mut self, lx: f32, ly: f32) {
+        if self.flush_pending_wheel() {
+            self.sync_cursor_style();
+            self.window.request_redraw();
+        }
+        self.pending_cursor_pos = Some((lx, ly));
+    }
 }
 
-const fn height_or_one(h: u32) -> u32 {
-    if h == 0 { 1 } else { h }
+fn compose_managed_frame(
+    presenter: &mut Option<DesktopWindowPresenter>,
+    renderer: &mut krui_renderer::AdaptiveRenderer,
+    commit: &krui_host_api::FrameCommit,
+    now_ts: Timestamp,
+    (dirty, shifts): (&[krui_ui_types::DamageRect], &[krui_scene::ScrollShiftHint]),
+) -> krui_renderer::ComposeOutcome {
+    let input = krui_renderer::CompositorSceneInput {
+        scene: &commit.scene,
+        layers: &commit.layers,
+        anims: &commit.anims,
+        now: now_ts,
+    };
+    if let Some(p) = presenter {
+        if p.needs_prewarm() {
+            p.prewarm();
+            return krui_renderer::ComposeOutcome {
+                presented_at: now_ts,
+                readiness: krui_renderer::SurfaceReadiness::NeedsPrewarm,
+                status: krui_renderer::PresentStatus::Deferred,
+                ..krui_renderer::ComposeOutcome::default()
+            };
+        }
+        p.present_scene_with_anims_damaged(input, dirty, shifts)
+    } else {
+        renderer.compose_scene_with_anims_damaged(input, dirty, shifts)
+    }
 }
 
 /// Multi-window desktop application host sharing one `Arc<GpuContext>` across isolated `EngineSession`s.
@@ -399,5 +523,112 @@ impl MultiWindowApp {
                 session
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_host_api::{FrameCommit, HostEnvPatch, ImeOutput, PlatformOutput};
+    use krui_scene::{
+        AnimCurve, AnimTarget, CompositorAnimBatch, CompositorAnimSpec, DrawPrimitive, LayerId,
+        LayerProps, PaintScene,
+    };
+    use krui_style::{Affine2, Color, LayoutRect};
+
+    #[test]
+    fn compose_managed_frame_skips_commit_while_anim_active() {
+        struct AnimApp {
+            scene: PaintScene,
+            commits: u32,
+        }
+        impl HostedApp for AnimApp {
+            fn set_waker(&mut self, _waker: Arc<dyn UiWaker>) {}
+            fn resize(&mut self, _size: krui_ui_types::Size, _scale: f32) {}
+            fn configure(&mut self, _patch: HostEnvPatch) {}
+            fn invalidate_damage(&mut self) {}
+            fn trim_idle_memory(&mut self) {}
+            fn poll(&mut self, _now: Timestamp) -> PollOutcome {
+                PollOutcome::default()
+            }
+            fn input(&mut self, _event: HostInputEvent) -> InputOutcome {
+                InputOutcome::default()
+            }
+            fn commit(&mut self, _now: Timestamp, slot: &mut FrameCommit) {
+                self.commits += 1;
+                slot.scene.copy_from_reusing_capacity(&self.scene);
+                slot.layers.clear();
+                slot.layers.upsert(LayerProps::identity(LayerId(1)));
+                slot.anims = CompositorAnimBatch::default();
+                slot.anims.specs.push(CompositorAnimSpec {
+                    layer_id: LayerId(1),
+                    target: AnimTarget::TranslateX,
+                    start_at: Timestamp::from_micros(0),
+                    duration_us: 100_000,
+                    from: 0.0,
+                    to: 100.0,
+                    curve: AnimCurve::Linear,
+                });
+                slot.damage.full_repaint = true;
+                slot.next_frame = NextFrame::Idle;
+                slot.platform = PlatformOutput::default();
+            }
+            fn semantics(&mut self) -> krui_a11y::AccessTree {
+                krui_a11y::AccessTree {
+                    root_id: 1,
+                    focus_id: 1,
+                    nodes: Vec::new(),
+                }
+            }
+            fn ime_output(&self) -> ImeOutput {
+                ImeOutput::default()
+            }
+        }
+        let mut scene = PaintScene::new(160, 120, Color::BLACK);
+        scene.primitives.push(DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 20.0,
+                height: 20.0,
+            },
+            clip: None,
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::WHITE,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            corner_radii: [0.0; 4],
+            effects: None,
+        });
+        scene.prim_layer_ids.push(Some(LayerId(1)));
+        let mut session = EngineSession::new(
+            AnimApp { scene, commits: 0 },
+            160,
+            120,
+            RenderBackendPreference::ForceTinySkia,
+        );
+        let mut presenter = None;
+        let mut commit_state = CommitState::Dirty;
+        let t1 = Timestamp::from_micros(16_000);
+        let (_, next, _) = session.present_frame(t1, |r, c, d, s| {
+            ((), compose_managed_frame(&mut presenter, r, c, t1, (d, s)))
+        });
+        if session.last_compose.was_presented() && !matches!(next, NextFrame::Active) {
+            commit_state = CommitState::Clean;
+        }
+        assert_eq!(commit_state, CommitState::Clean);
+        assert!(session.last_compose.active_anims);
+        for us in [32_000_u64, 48_000, 64_000] {
+            let ts = Timestamp::from_micros(us);
+            assert!(commit_state == CommitState::Clean && session.last_compose.active_anims);
+            session.compose_only_frame(ts, |r, c, t| {
+                (
+                    (),
+                    compose_managed_frame(&mut presenter, r, c, t, (&[], &[])),
+                )
+            });
+        }
+        assert_eq!(session.app().commits, 1);
     }
 }

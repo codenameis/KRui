@@ -22,7 +22,6 @@
 mod asset_loader;
 mod bridge;
 mod canvas_2d;
-mod directive;
 mod events;
 mod gestures;
 mod hangul_automaton;
@@ -31,7 +30,7 @@ mod ime;
 mod input_primitives;
 mod input_routing;
 mod media;
-mod svg_codec;
+mod profile;
 #[cfg(feature = "svg-runtime")]
 mod svg_primitives;
 #[cfg(feature = "svg-runtime")]
@@ -53,12 +52,8 @@ pub use bridge::{
 pub use canvas_2d::{
     BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D, CanvasDraw,
     CanvasFillRule, CanvasGradient, CanvasGradientStop, CanvasLineCap, CanvasLineJoin,
-    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment, Size,
-    apply_color_alpha,
-};
-pub use directive::{
-    BareDirectiveUnitArg, BareDirectiveZeroArg, DirectiveControl, IntoDirectiveControl,
-    InvokeBareDirective,
+    CanvasMarkerShape, CanvasRedrawMode, CanvasStrokePaint, CanvasTextAlign, PathSegment,
+    RedrawToken, Size, apply_color_alpha,
 };
 pub use events::{
     ButtonKind, InputKind, KeydownOutcome, LongPressHandler, Mods, PinchHandler, PointerButton,
@@ -81,10 +76,13 @@ pub use ime::{
 pub use input_routing::{
     CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction, KeyInfo,
     SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
-    next_spatial_focus,
+    next_spatial_focus, normalize_keydown_key,
 };
 pub use media::{SvgColor, SvgVectorOp, SvgVectorTemplate, compute_object_fit_placement};
-pub use svg_codec::{decode_svg_template_compact, encode_svg_template_compact};
+pub use profile::{
+    ColorDepthBits, DamageRect, DamageTrackingMode, DisplayShape, DynamicSlotId, FramePacingMode,
+    RootProfileAttrs, TierProfile,
+};
 #[cfg(feature = "svg-runtime")]
 pub use svg_primitives::{
     SvgPaintState, build_svg_ellipse_segments, parse_svg_fill_rule, parse_svg_length,

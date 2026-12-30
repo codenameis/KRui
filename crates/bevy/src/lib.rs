@@ -24,11 +24,14 @@
     )
 )]
 
+mod bevy_viewport_widget;
 #[cfg(feature = "bevy-ecs")]
 pub mod bevy_world;
 pub mod ecs_sync;
 #[cfg(feature = "viewport")]
 pub mod viewport_control;
+
+pub use bevy_viewport_widget::BevyViewportWidget;
 
 #[cfg(feature = "bevy-ecs")]
 pub use bevy_world::{BevyWorldAdapter, KruiBevyHudResource, KruiBevyPlugin, KruiInspectable};

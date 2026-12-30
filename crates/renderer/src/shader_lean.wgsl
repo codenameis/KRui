@@ -35,12 +35,13 @@ struct LeanVaryings {
     @location(0) pos_and_local: vec4<f32>,
     @location(1) @interpolate(flat) half_size: vec2<f32>,
     @location(2) @interpolate(flat) clip_rect: vec4<f32>,
-    @location(3) @interpolate(flat) color_a: vec4<f32>,
-    @location(4) @interpolate(flat) color_b: vec4<f32>,
+    @location(3) @interpolate(flat) color_a_pm: vec4<f32>,
+    @location(4) @interpolate(flat) color_b_pm: vec4<f32>,
     @location(5) @interpolate(flat) uv_bounds: vec4<f32>,
     @location(6) @interpolate(flat) corner_radii: vec4<f32>,
-    @location(7) @interpolate(flat) bw_opacity: vec2<f32>,
+    @location(7) @interpolate(flat) bw_opacity_gamma: vec4<f32>,
     @location(8) @interpolate(flat) kind_layer: vec2<u32>,
+    @location(9) @interpolate(flat) inner_r_or_uv_clamp: vec4<f32>,
 };
 
 fn quad_corner(vid: u32) -> vec2<f32> {
@@ -63,9 +64,16 @@ fn vs_lean(in: LeanInstanceInput) -> LeanVaryings {
     let kind = in.border_opacity_flags.y & 0xFFu;
     let layer = (in.border_opacity_flags.y >> 8u) & 0xFFFFu;
     let skip_gamma = (in.border_opacity_flags.y >> 24u) & 1u;
-    let pad = select(2.5, 3.5, kind == KIND_STYLED_BOX);
-    let bmin = clamp(floor(in.box_rect.xy - vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
-    let bmax = clamp(ceil(in.box_rect.zw + vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
+    let pad = select(1.0, 1.5, kind == KIND_STYLED_BOX);
+    var bmin = clamp(floor(in.box_rect.xy - vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
+    var bmax = clamp(ceil(in.box_rect.zw + vec2<f32>(pad)), vec2<f32>(0.0), u_frame.vp_and_inv.xy);
+    if in.clip_rect.z >= in.clip_rect.x {
+        bmin = max(bmin, floor(in.clip_rect.xy - vec2<f32>(1.0)));
+        bmax = min(bmax, ceil(in.clip_rect.zw + vec2<f32>(1.0)));
+        if bmin.x >= bmax.x || bmin.y >= bmax.y {
+            bmax = bmin;
+        }
+    }
     let corner = quad_corner(in.vertex_idx);
     let screen_pos = mix(bmin, bmax, corner);
     let ndc = vec2<f32>(
@@ -82,20 +90,46 @@ fn vs_lean(in: LeanInstanceInput) -> LeanVaryings {
 
     let r01 = unpack_u16_pair(in.packed_radii.x) * (1.0 / 16.0);
     let r23 = unpack_u16_pair(in.packed_radii.y) * (1.0 / 16.0);
+    let radii = vec4<f32>(r01, r23);
     let bw = f32(in.border_opacity_flags.x & 0xFFFFu) * (1.0 / 16.0);
     let opacity = f32((in.border_opacity_flags.x >> 16u) & 0xFFFFu) * (1.0 / 65535.0);
+    let color_a = unpack4x8unorm(in.packed_colors.x);
+    let color_b = unpack4x8unorm(in.packed_colors.y);
+    let luma = clamp(dot(color_a.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    let gamma_exp = mix(1.25, 0.60, luma);
+
+    var inner_r_or_uv_clamp = vec4<f32>(0.0);
+    if kind == KIND_STYLED_BOX {
+        let inner_half = max(half_size - vec2<f32>(bw, bw), vec2<f32>(0.0));
+        let iw = 2.0 * inner_half.x;
+        let ih = 2.0 * inner_half.y;
+        let ir0 = max(radii - vec4<f32>(bw), vec4<f32>(0.0));
+        let inf = min(
+            1.0,
+            min(
+                min(iw / max(ir0.x + ir0.y, 1e-4), iw / max(ir0.w + ir0.z, 1e-4)),
+                min(ih / max(ir0.x + ir0.w, 1e-4), ih / max(ir0.y + ir0.z, 1e-4)),
+            ),
+        );
+        inner_r_or_uv_clamp = ir0 * inf;
+    } else {
+        let half_tex = vec2<f32>(0.5 * inv_atlas, 0.5 * inv_atlas);
+        let uv_mid = 0.5 * (uv0 + uv1);
+        inner_r_or_uv_clamp = vec4<f32>(min(uv0 + half_tex, uv_mid), max(uv1 - half_tex, uv_mid));
+    }
 
     var out: LeanVaryings;
     out.clip_position = vec4<f32>(ndc, 0.0, 1.0);
     out.pos_and_local = vec4<f32>(screen_pos, local_p);
     out.half_size = half_size;
     out.clip_rect = in.clip_rect;
-    out.color_a = unpack4x8unorm(in.packed_colors.x);
-    out.color_b = unpack4x8unorm(in.packed_colors.y);
+    out.color_a_pm = to_premul(color_a);
+    out.color_b_pm = to_premul(color_b);
     out.uv_bounds = vec4<f32>(uv0, uv1);
-    out.corner_radii = vec4<f32>(r01, r23);
-    out.bw_opacity = vec2<f32>(bw, opacity);
+    out.corner_radii = radii;
+    out.bw_opacity_gamma = vec4<f32>(bw, opacity, gamma_exp, 0.0);
     out.kind_layer = vec2<u32>(kind, layer | (skip_gamma << 16u));
+    out.inner_r_or_uv_clamp = inner_r_or_uv_clamp;
     return out;
 }
 
@@ -150,12 +184,10 @@ fn pm_srgb_to_linear(pm: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(lin * pm.a, pm.a);
 }
 
-fn adjust_mask_glyph_cov(cov: f32, fg_rgb: vec3<f32>) -> f32 {
+fn adjust_mask_glyph_cov(cov: f32, gamma_exp: f32) -> f32 {
     if cov <= 0.0 || cov >= 1.0 {
         return cov;
     }
-    let luma = clamp(dot(fg_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    let gamma_exp = mix(1.25, 0.60, luma);
     return pow(cov, gamma_exp);
 }
 
@@ -163,7 +195,7 @@ fn eval_lean_fragment(in: LeanVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
     let screen_pos = in.pos_and_local.xy;
     let local_p = in.pos_and_local.zw;
     let aa = 0.5;
-    let opacity = in.bw_opacity.y;
+    let opacity = in.bw_opacity_gamma.y;
     let clip_cov = eval_clip_coverage(screen_pos, in.clip_rect);
     if clip_cov <= 0.0 || opacity <= 0.0 {
         return vec4<f32>(0.0);
@@ -173,32 +205,21 @@ fn eval_lean_fragment(in: LeanVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
     var pm = vec4<f32>(0.0);
     if kind == KIND_STYLED_BOX {
         let half_size = in.half_size;
-        let bw = in.bw_opacity.x;
+        let bw = in.bw_opacity_gamma.x;
         let d_outer = sd_round_rect_4(local_p, half_size, in.corner_radii);
         let outer_cov = smoothstep(aa, -aa, d_outer);
         if outer_cov <= 0.0 {
             return vec4<f32>(0.0);
         }
-        let fill_pm = to_premul(in.color_a);
+        let fill_pm = in.color_a_pm;
         var box_pm = fill_pm;
-        if bw > 0.0 && in.color_b.a > 0.0 {
-            let border_pm = to_premul(in.color_b);
+        if bw > 0.0 && in.color_b_pm.a > 0.0 {
+            let border_pm = in.color_b_pm;
             if bw >= min(half_size.x, half_size.y) {
                 box_pm = border_pm;
             } else {
                 let inner_half = half_size - vec2<f32>(bw, bw);
-                let iw = max(2.0 * inner_half.x, 0.0);
-                let ih = max(2.0 * inner_half.y, 0.0);
-                let ir0 = max(in.corner_radii - vec4<f32>(bw), vec4<f32>(0.0));
-                let inf = min(
-                    1.0,
-                    min(
-                        min(iw / max(ir0.x + ir0.y, 1e-4), iw / max(ir0.w + ir0.z, 1e-4)),
-                        min(ih / max(ir0.x + ir0.w, 1e-4), ih / max(ir0.y + ir0.z, 1e-4)),
-                    ),
-                );
-                let inner_r = ir0 * inf;
-                let d_inner = sd_round_rect_4(local_p, inner_half, inner_r);
+                let d_inner = sd_round_rect_4(local_p, inner_half, in.inner_r_or_uv_clamp);
                 let inner_cov = smoothstep(aa, -aa, d_inner);
                 let border_layer = border_pm * (1.0 - inner_cov);
                 box_pm = border_layer + fill_pm * (1.0 - border_layer.a);
@@ -216,18 +237,17 @@ fn eval_lean_fragment(in: LeanVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
                 vec2<f32>(0.0),
                 vec2<f32>(1.0),
             );
-            let inv_dim = select(u_frame.atlas_and_inv.z, u_frame.atlas_and_inv.w, kind == KIND_COLOR_GLYPH);
-            let half_tex = vec2<f32>(0.5 * inv_dim, 0.5 * inv_dim);
-            let uv_mid = 0.5 * (in.uv_bounds.xy + in.uv_bounds.zw);
-            let uv_min = min(in.uv_bounds.xy + half_tex, uv_mid);
-            let uv_max = max(in.uv_bounds.zw - half_tex, uv_mid);
-            let guv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, t_uv), uv_min, uv_max);
+            let guv = clamp(
+                mix(in.uv_bounds.xy, in.uv_bounds.zw, t_uv),
+                in.inner_r_or_uv_clamp.xy,
+                in.inner_r_or_uv_clamp.zw,
+            );
             let layer = i32(in.kind_layer.y & 0xFFFFu);
             let do_gamma = apply_glyph_gamma && ((in.kind_layer.y >> 16u) == 0u);
             if kind == KIND_MASK_GLYPH {
                 let raw_cov = textureSampleLevel(t_mask_atlas, s_linear, guv, layer, 0.0).r;
-                let cov = select(raw_cov, adjust_mask_glyph_cov(raw_cov, in.color_a.rgb), do_gamma);
-                pm = to_premul(in.color_a) * (cov * edge_cov);
+                let cov = select(raw_cov, adjust_mask_glyph_cov(raw_cov, in.bw_opacity_gamma.z), do_gamma);
+                pm = in.color_a_pm * (cov * edge_cov);
             } else {
                 pm = textureSampleLevel(t_color_atlas, s_linear, guv, layer, 0.0) * edge_cov;
             }

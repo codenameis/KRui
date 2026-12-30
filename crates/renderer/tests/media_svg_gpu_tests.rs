@@ -185,9 +185,7 @@ fn push_rounded_curve_canvas_and_glyph(scene: &mut PaintScene) {
     };
     scene.primitives.push(DrawPrimitive::CanvasBatch {
         viewport: box_rect,
-        clip: Some(box_rect),
-        clip_radius: 14.0,
-        clip_radii: [0.0; 4],
+        clip: Some(Arc::new(krui_scene::ClipEntry::new(box_rect, [14.0; 4]))),
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: Arc::from(ctx.commands().to_vec()),
@@ -195,14 +193,15 @@ fn push_rounded_curve_canvas_and_glyph(scene: &mut PaintScene) {
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: 80.0,
         origin_y: 8.0,
-        clip: Some(LayoutRect {
-            x: 80.0,
-            y: 8.0,
-            width: 32.0,
-            height: 32.0,
-        }),
-        clip_radius: 12.0,
-        clip_radii: [0.0; 4],
+        clip: Some(Arc::new(krui_scene::ClipEntry::new(
+            LayoutRect {
+                x: 80.0,
+                y: 8.0,
+                width: 32.0,
+                height: 32.0,
+            },
+            [12.0; 4],
+        ))),
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
@@ -271,14 +270,14 @@ fn decoded_image_uv_crop_border_radius_and_external_texture_on_gpu() {
             width: 56.0,
             height: 56.0,
         },
-        uv_rect: [0.5, 0.0, 1.0, 1.0],
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
-        border_radius: 14.0,
-        source: ImageSource::Decoded(img),
+        payload: Arc::new(krui_scene::ImagePayload {
+            uv_rect: [0.5, 0.0, 1.0, 1.0],
+            border_radius: 14.0,
+            source: ImageSource::Decoded(img),
+        }),
     });
 
     render_on_both(&scene, |label, fb, w, _| {
@@ -306,18 +305,18 @@ fn make_external_texture_scene(ext_id: ExternalTextureId) -> PaintScene {
             width: 48.0,
             height: 48.0,
         },
-        uv_rect: [0.0, 0.0, 1.0, 1.0],
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
-        border_radius: 0.0,
-        source: ImageSource::External {
-            id: ext_id,
-            width: 32,
-            height: 32,
-        },
+        payload: Arc::new(krui_scene::ImagePayload {
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            border_radius: 0.0,
+            source: ImageSource::External {
+                id: ext_id,
+                width: 32,
+                height: 32,
+            },
+        }),
     });
     scene
 }
@@ -386,8 +385,6 @@ fn wgpu_lazy_offscreen_srgb_and_sampleable_blur_lifecycle() {
             height: 48.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color {
@@ -396,15 +393,10 @@ fn wgpu_lazy_offscreen_srgb_and_sampleable_blur_lifecycle() {
             b: 200,
             a: 255,
         },
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
     let (srgb_tex, srgb_view) =
         make_sampleable_target(&ctx, 64, 64, wgpu::TextureFormat::Bgra8UnormSrgb);
@@ -428,23 +420,22 @@ fn make_striped_blur_box(
     border_radius: f32,
     backdrop_blur_px: f32,
 ) -> DrawPrimitive {
+    let effects = (backdrop_blur_px > 0.0).then(|| {
+        Arc::new(krui_scene::BoxEffects {
+            backdrop_blur_px,
+            ..krui_scene::BoxEffects::default()
+        })
+    });
     DrawPrimitive::StyledBox {
         rect,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius,
-        corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px,
+        corner_radii: [border_radius; 4],
+        effects,
     }
 }
 
@@ -527,14 +518,14 @@ fn oversized_image_uploads_layout_capped_texture_and_lazily_upgrades_then_trims_
             width: 64.0,
             height: 64.0,
         },
-        uv_rect: [0.0, 0.0, 1.0, 1.0],
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
-        border_radius: 0.0,
-        source: ImageSource::Decoded(img.clone()),
+        payload: Arc::new(krui_scene::ImagePayload {
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            border_radius: 0.0,
+            source: ImageSource::Decoded(img.clone()),
+        }),
     });
     gpu.render_to_view(&small_scene, &target_view, (512, 512), 1.0);
     let (small_entries, small_bytes) = ctx.image_cache_stats();
@@ -552,14 +543,14 @@ fn oversized_image_uploads_layout_capped_texture_and_lazily_upgrades_then_trims_
             width: 512.0,
             height: 512.0,
         },
-        uv_rect: [0.0, 0.0, 1.0, 1.0],
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
-        border_radius: 0.0,
-        source: ImageSource::Decoded(img),
+        payload: Arc::new(krui_scene::ImagePayload {
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            border_radius: 0.0,
+            source: ImageSource::Decoded(img),
+        }),
     });
     gpu.render_to_view(&large_scene, &target_view, (512, 512), 1.0);
     let (large_entries, large_bytes) = ctx.image_cache_stats();

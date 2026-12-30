@@ -22,17 +22,11 @@ pub(super) fn hash_affine(h: &mut impl Hasher, t: Affine2) {
     [t.a, t.b, t.c, t.d, t.tx, t.ty].map(f32::to_bits).hash(h);
 }
 
-fn hash_clip_opt(
-    h: &mut impl Hasher,
-    clip: Option<LayoutRect>,
-    clip_radius: f32,
-    clip_radii: [f32; 4],
-) {
-    clip_radius.to_bits().hash(h);
-    clip_radii.map(f32::to_bits).hash(h);
+fn hash_clip_opt(h: &mut impl Hasher, clip: Option<&krui_scene::ClipEntry>) {
     if let Some(c) = clip {
         1_u8.hash(h);
-        hash_rect(h, c);
+        hash_rect(h, c.rect);
+        c.radii.map(f32::to_bits).hash(h);
     } else {
         0_u8.hash(h);
     }
@@ -129,24 +123,56 @@ fn hash_box_fills(
     }
 }
 
-struct Fnv1a64Hasher(u64);
+const FX_SEED: u64 = 0x517c_c1b7_2722_0a95;
 
-impl Default for Fnv1a64Hasher {
+/// Word-width safe FxHash64 replacing byte-by-byte FNV-1a (`C3`: ~8-20x faster damage diffing).
+#[derive(Default)]
+struct FxHasher64(u64);
+
+impl FxHasher64 {
     #[inline]
-    fn default() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
+    fn add_word(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(FX_SEED);
     }
 }
 
-impl Hasher for Fnv1a64Hasher {
+impl Hasher for FxHasher64 {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        for &b in bytes {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x0100_0000_01b3);
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for &c in chunks {
+            self.add_word(u64::from_ne_bytes(c));
         }
-        self.0 = h;
+        if !rem.is_empty() {
+            let mut tail = [0_u8; 8];
+            tail[..rem.len()].copy_from_slice(rem);
+            self.add_word(u64::from_ne_bytes(tail));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.add_word(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.add_word(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add_word(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add_word(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add_word(i as u64);
     }
 
     #[inline]
@@ -159,36 +185,42 @@ fn hash_styled_box(h: &mut impl Hasher, prim: &DrawPrimitive) {
     let DrawPrimitive::StyledBox {
         rect,
         clip,
-        clip_radius,
-        clip_radii,
         transform,
         opacity,
         background_color,
-        background_gradient,
-        radial_gradient,
-        conic_gradient,
         border_color,
         border_width,
-        border_radius,
         corner_radii,
-        box_shadow,
-        backdrop_blur_px,
+        effects,
     } = prim
     else {
         return;
     };
     1_u8.hash(h);
     hash_rect(h, *rect);
-    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    hash_clip_opt(h, clip.as_deref());
     opacity.to_bits().hash(h);
-    hash_box_fills(
-        h,
-        *background_color,
-        background_gradient,
-        radial_gradient,
-        conic_gradient,
-        box_shadow,
-    );
+    if let Some(fx) = effects {
+        1_u8.hash(h);
+        hash_box_fills(
+            h,
+            *background_color,
+            &fx.background_gradient,
+            &fx.radial_gradient,
+            &fx.conic_gradient,
+            &fx.box_shadow,
+        );
+        fx.backdrop_blur_px.to_bits().hash(h);
+    } else {
+        0_u8.hash(h);
+        [
+            background_color.r,
+            background_color.g,
+            background_color.b,
+            background_color.a,
+        ]
+        .hash(h);
+    }
     [
         border_color.r,
         border_color.g,
@@ -196,12 +228,7 @@ fn hash_styled_box(h: &mut impl Hasher, prim: &DrawPrimitive) {
         border_color.a,
     ]
     .hash(h);
-    [
-        border_width.to_bits(),
-        border_radius.to_bits(),
-        backdrop_blur_px.to_bits(),
-    ]
-    .hash(h);
+    border_width.to_bits().hash(h);
     corner_radii.map(f32::to_bits).hash(h);
     hash_affine(h, *transform);
 }
@@ -211,8 +238,6 @@ fn hash_text_glyphs(h: &mut impl Hasher, prim: &DrawPrimitive) {
         origin_x,
         origin_y,
         clip,
-        clip_radius,
-        clip_radii,
         transform,
         opacity,
         color,
@@ -224,7 +249,7 @@ fn hash_text_glyphs(h: &mut impl Hasher, prim: &DrawPrimitive) {
     };
     2_u8.hash(h);
     [origin_x.to_bits(), origin_y.to_bits(), opacity.to_bits()].hash(h);
-    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    hash_clip_opt(h, clip.as_deref());
     hash_affine(h, *transform);
     [color.r, color.g, color.b, color.a].hash(h);
     glyph_source.is_some().hash(h);
@@ -243,33 +268,27 @@ fn hash_text_glyphs(h: &mut impl Hasher, prim: &DrawPrimitive) {
 fn hash_image(h: &mut impl Hasher, prim: &DrawPrimitive) {
     let DrawPrimitive::Image {
         rect,
-        uv_rect,
         clip,
-        clip_radius,
-        clip_radii,
         transform,
         opacity,
-        border_radius,
-        source,
+        payload,
     } = prim
     else {
         return;
     };
     3_u8.hash(h);
     hash_rect(h, *rect);
-    uv_rect.map(f32::to_bits).hash(h);
-    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    payload.uv_rect.map(f32::to_bits).hash(h);
+    hash_clip_opt(h, clip.as_deref());
     hash_affine(h, *transform);
-    [opacity.to_bits(), border_radius.to_bits()].hash(h);
-    hash_image_source(h, source);
+    [opacity.to_bits(), payload.border_radius.to_bits()].hash(h);
+    hash_image_source(h, &payload.source);
 }
 
 fn hash_canvas_batch(h: &mut impl Hasher, prim: &DrawPrimitive) {
     let DrawPrimitive::CanvasBatch {
         viewport,
         clip,
-        clip_radius,
-        clip_radii,
         transform,
         opacity,
         commands,
@@ -279,7 +298,7 @@ fn hash_canvas_batch(h: &mut impl Hasher, prim: &DrawPrimitive) {
     };
     4_u8.hash(h);
     hash_rect(h, *viewport);
-    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
+    hash_clip_opt(h, clip.as_deref());
     hash_affine(h, *transform);
     opacity.to_bits().hash(h);
     commands.len().hash(h);
@@ -292,58 +311,59 @@ fn hash_push_layer(h: &mut impl Hasher, prim: &DrawPrimitive) {
     let DrawPrimitive::PushLayer {
         bounds,
         clip,
-        clip_radius,
-        clip_radii,
-        local_clip,
-        clip_path,
-        perspective,
         opacity,
-        filter,
+        extras,
     } = prim
     else {
         return;
     };
     5_u8.hash(h);
     hash_rect(h, *bounds);
-    hash_clip_opt(h, *clip, *clip_radius, *clip_radii);
-    if let Some((lc, lr, ltx)) = local_clip {
-        2_u8.hash(h);
-        hash_rect(h, *lc);
-        lr.map(f32::to_bits).hash(h);
-        hash_affine(h, *ltx);
-    }
-    if let Some(cp) = clip_path {
-        3_u8.hash(h);
-        match cp.fill_rule {
-            ClipFillRule::NonZero => 0_u8,
-            ClipFillRule::EvenOdd => 1_u8,
-        }
-        .hash(h);
-        hash_path_segments(h, &cp.segments);
-        hash_affine(h, cp.transform);
-    }
-    if let Some((pr, mat)) = perspective {
-        4_u8.hash(h);
-        hash_rect(h, *pr);
-        mat.0.map(f32::to_bits).hash(h);
-    }
+    hash_clip_opt(h, clip.as_deref());
     opacity.to_bits().hash(h);
-    [
-        filter.invert,
-        filter.grayscale,
-        filter.brightness,
-        filter.contrast,
-        filter.saturate,
-        filter.sepia,
-        filter.opacity,
-        filter.blur_px,
-    ]
-    .map(f32::to_bits)
-    .hash(h);
+    if let Some(ex) = extras {
+        1_u8.hash(h);
+        if let Some((lc, lr, ltx)) = &ex.local_clip {
+            2_u8.hash(h);
+            hash_rect(h, *lc);
+            lr.map(f32::to_bits).hash(h);
+            hash_affine(h, *ltx);
+        }
+        if let Some(cp) = &ex.clip_path {
+            3_u8.hash(h);
+            match cp.fill_rule {
+                ClipFillRule::NonZero => 0_u8,
+                ClipFillRule::EvenOdd => 1_u8,
+            }
+            .hash(h);
+            hash_path_segments(h, &cp.segments);
+            hash_affine(h, cp.transform);
+        }
+        if let Some((pr, mat)) = &ex.perspective {
+            4_u8.hash(h);
+            hash_rect(h, *pr);
+            mat.0.map(f32::to_bits).hash(h);
+        }
+        let f = &ex.filter;
+        [
+            f.invert,
+            f.grayscale,
+            f.brightness,
+            f.contrast,
+            f.saturate,
+            f.sepia,
+            f.opacity,
+            f.blur_px,
+        ]
+        .map(f32::to_bits)
+        .hash(h);
+    } else {
+        0_u8.hash(h);
+    }
 }
 
 pub(super) fn hash_primitive(prim: &DrawPrimitive) -> u64 {
-    let mut h = Fnv1a64Hasher::default();
+    let mut h = FxHasher64::default();
     match prim {
         DrawPrimitive::StyledBox { .. } => hash_styled_box(&mut h, prim),
         DrawPrimitive::TextGlyphs { .. } => hash_text_glyphs(&mut h, prim),
@@ -377,8 +397,6 @@ mod tests {
         DrawPrimitive::CanvasBatch {
             viewport: sample_rect(0.0),
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             commands: Arc::from([cmd]),
@@ -391,8 +409,6 @@ mod tests {
             origin_x: 1.0,
             origin_y: 2.0,
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             color: Color::BLACK,
@@ -405,33 +421,42 @@ mod tests {
         }
         let mut clip_text = base_text.clone();
         if let DrawPrimitive::TextGlyphs { clip, .. } = &mut clip_text {
-            *clip = Some(sample_rect(0.0));
+            *clip = Some(Arc::new(krui_scene::ClipEntry::new(
+                sample_rect(0.0),
+                [0.0; 4],
+            )));
         }
         assert_ne!(hash_primitive(&base_text), hash_primitive(&tx_text));
         assert_ne!(hash_primitive(&base_text), hash_primitive(&clip_text));
 
         let base_img = DrawPrimitive::Image {
             rect: sample_rect(0.0),
-            uv_rect: [0.0, 0.0, 1.0, 1.0],
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
-            border_radius: 0.0,
-            source: ImageSource::External {
-                id: ExternalTextureId(1),
-                width: 10,
-                height: 10,
-            },
+            payload: Arc::new(krui_scene::ImagePayload {
+                source: ImageSource::External {
+                    id: ExternalTextureId(1),
+                    width: 10,
+                    height: 10,
+                },
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
+                border_radius: 0.0,
+            }),
         };
         let mut clip_img = base_img.clone();
         if let DrawPrimitive::Image { clip, .. } = &mut clip_img {
-            *clip = Some(sample_rect(4.0));
+            *clip = Some(Arc::new(krui_scene::ClipEntry::new(
+                sample_rect(4.0),
+                [0.0; 4],
+            )));
         }
         let mut rad_img = base_img.clone();
-        if let DrawPrimitive::Image { border_radius, .. } = &mut rad_img {
-            *border_radius = 6.0;
+        if let DrawPrimitive::Image { payload, .. } = &mut rad_img {
+            *payload = Arc::new(krui_scene::ImagePayload {
+                border_radius: 6.0,
+                ..(**payload).clone()
+            });
         }
         assert_ne!(hash_primitive(&base_img), hash_primitive(&clip_img));
         assert_ne!(hash_primitive(&base_img), hash_primitive(&rad_img));
@@ -516,23 +541,19 @@ mod tests {
         let styled = |mid_color| DrawPrimitive::StyledBox {
             rect: sample_rect(0.0),
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::TRANSPARENT,
-            background_gradient: Some(LinearGradient {
-                mid_color,
-                ..LinearGradient::default()
-            }),
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: Some(Arc::new(krui_scene::BoxEffects {
+                background_gradient: Some(LinearGradient {
+                    mid_color,
+                    ..LinearGradient::default()
+                }),
+                ..krui_scene::BoxEffects::default()
+            })),
         };
         assert_ne!(
             hash_primitive(&styled(None)),

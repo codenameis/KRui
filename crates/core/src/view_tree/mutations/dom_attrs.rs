@@ -182,6 +182,24 @@ pub(crate) fn set_node_attr_inner(
         && let Some(tag) = inner.node(node_id).map(|n| n._tag)
     {
         sync::sync_value_attr(inner, node_id, tag, new_val_clone.as_deref().unwrap_or(""));
+    } else if key == "src"
+        && let Some(src) = new_val_clone.as_deref().map(str::trim)
+        && krui_ui_types::is_data_uri(src)
+        && let Some(tag) = inner.node(node_id).map(|n| n._tag)
+    {
+        if tag == "img"
+            && inner
+                .media(node_id)
+                .is_none_or(|m| m.loaded_src_key.as_deref() != Some(src))
+        {
+            deferred = sync::sync_img_src_attr(inner, node_id, Some(src));
+        } else if tag == "svg"
+            && inner
+                .media(node_id)
+                .is_none_or(|m| m.loaded_svg_src_key.as_deref() != Some(src))
+        {
+            deferred = AttrDeferredCallbacks::LoadSvgSrc(node_id, src.to_string());
+        }
     }
     deferred
 }
@@ -318,6 +336,25 @@ fn sync_control_or_media_attr(
             .map_or(AttrDeferredCallbacks::None, AttrDeferredCallbacks::Focus);
         }
         "required" => inner.ensure_control(node_id).is_required = attr_bool_enabled(value),
+        "tabindex" => {
+            let parsed = value.and_then(|s| s.trim().parse::<i32>().ok());
+            inner.ensure_control(node_id).tabindex = parsed;
+            let ak_id = A11yId::from(node_id).0;
+            if parsed.is_some() {
+                inner.a11y_engine.register_focusable(ak_id);
+            } else if !inner.node(node_id).is_some_and(|n| n.role.is_focusable())
+                && !inner
+                    .listeners(node_id)
+                    .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some())
+            {
+                let blur = (inner.a11y_engine.focused_id() == Some(ak_id))
+                    .then(|| crate::view_tree::focus_transition::transition_focus(inner, None));
+                inner.a11y_engine.unregister_focusable(ak_id);
+                inner.dirty.mark_a11y_dirty();
+                return blur.map_or(AttrDeferredCallbacks::None, AttrDeferredCallbacks::Focus);
+            }
+            inner.dirty.mark_a11y_dirty();
+        }
         "name" => inner.ensure_control(node_id).control_name = value.map(|s| s.trim().to_string()),
         "for" => inner.ensure_control(node_id).label_for = value.map(|s| s.trim().to_string()),
         "popover" if value.is_none() => {
@@ -362,6 +399,7 @@ fn sync_href_attr(
             node.role = SemanticRole::GenericContainer;
         }
         let still_focusable = inner.node(node_id).is_some_and(|n| n.role.is_focusable())
+            || inner.control(node_id).is_some_and(|c| c.tabindex.is_some())
             || inner
                 .listeners(node_id)
                 .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
@@ -389,4 +427,77 @@ fn sync_href_attr(
         .register_focusable(A11yId::from(node_id).0);
     inner.dirty.mark_a11y_dirty();
     AttrDeferredCallbacks::None
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::view_tree::{ColdPriority, ElementRoleFlags, ViewTree};
+    use krui_host_api::ColdBudget;
+
+    #[test]
+    fn data_uri_src_attr_retries_after_cold_queue_eviction() {
+        let mut tree = ViewTree::new();
+        let img = tree.create_element_node(None, "img", None, None, ElementRoleFlags::NONE);
+        let svg = tree.create_element_node(None, "svg", None, None, ElementRoleFlags::NONE);
+        let svg_uri = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><rect width='12' height='12' fill='red'/></svg>";
+        tree.set_node_attr(img, "src", svg_uri);
+        tree.set_node_attr(svg, "src", svg_uri);
+        for i in 0..260 {
+            tree.request_cold_font(&format!("EvictAttrFont{i}"), ColdPriority::Visible);
+        }
+        assert!(tree.cold_queue_stats().dropped_evictions >= 1);
+        let drained = tree.run_cold(ColdBudget {
+            font_loads: 300,
+            ..ColdBudget::default()
+        });
+        assert!(!drained.has_pending);
+        tree.set_node_attr(img, "src", svg_uri);
+        tree.set_node_attr(svg, "src", svg_uri);
+        let retried = tree.run_cold(ColdBudget {
+            decode_applies: 2,
+            ..ColdBudget::default()
+        });
+        assert_eq!(retried.decodes_applied, 1);
+        let inner = tree.inner.borrow();
+        assert!(
+            inner
+                .media(img)
+                .and_then(|m| m.svg_template.as_ref())
+                .is_some()
+        );
+        assert!(
+            inner
+                .media(svg)
+                .and_then(|m| m.svg_template.as_ref())
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn removing_or_invalidating_tabindex_unregisters_and_blurs_focus() {
+        use crate::view_tree::A11yId;
+        use crate::view_tree::focus_transition::transition_focus;
+
+        let mut tree = ViewTree::new();
+        let div = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+        let ak_id = A11yId::from(div).0;
+        tree.set_node_attr(div, "tabindex", "0");
+        assert_eq!(
+            tree.inner.borrow_mut().a11y_engine.focus_next(),
+            Some(ak_id)
+        );
+        transition_focus(&mut tree.inner.borrow_mut(), Some(div)).invoke();
+        assert_eq!(tree.focused_node_id(), Some(div));
+
+        tree.remove_node_attr(div, "tabindex");
+        assert_eq!(tree.focused_node_id(), None);
+        assert_eq!(tree.inner.borrow_mut().a11y_engine.focus_next(), None);
+
+        tree.set_node_attr(div, "tabindex", "0");
+        transition_focus(&mut tree.inner.borrow_mut(), Some(div)).invoke();
+        assert_eq!(tree.focused_node_id(), Some(div));
+        tree.set_node_attr(div, "tabindex", "abc");
+        assert_eq!(tree.focused_node_id(), None);
+        assert_eq!(tree.inner.borrow_mut().a11y_engine.focus_next(), None);
+    }
 }

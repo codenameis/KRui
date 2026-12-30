@@ -337,7 +337,11 @@ fn to_premul_f32(c: Color) -> [f32; 4] {
 /// Rasterizes `stops` across `[0.0..=max_pos]` into a premultiplied `width x 1` RGBA8 LUT.
 pub fn rasterize_lut_rgba8(stops: &[GradientStop], width: usize, max_pos: f32) -> Vec<u8> {
     let w = width.max(2);
-    let span = max_pos.clamp(1e-4, 1.0);
+    let span = if max_pos.is_finite() {
+        max_pos.clamp(1e-4, 1.0)
+    } else {
+        1.0
+    };
     let mut out = Vec::with_capacity(w * 4);
     for i in 0..w {
         let t = (i as f32 / (w - 1) as f32) * span;

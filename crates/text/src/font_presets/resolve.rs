@@ -86,6 +86,16 @@ pub(crate) fn deferred_font_path_matches_family(path: &std::path::Path, family_n
 }
 
 #[cfg(feature = "system-fonts")]
+pub(crate) fn has_matching_deferred_family_file(
+    pending: &[std::path::PathBuf],
+    family_name: &str,
+) -> bool {
+    pending
+        .iter()
+        .any(|path| deferred_font_path_matches_family(path, family_name))
+}
+
+#[cfg(feature = "system-fonts")]
 pub(crate) fn load_matching_deferred_family_files(
     db: &mut cosmic_text::fontdb::Database,
     pending: &mut Vec<std::path::PathBuf>,

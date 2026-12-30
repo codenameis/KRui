@@ -36,20 +36,13 @@ pub(crate) fn emit_select_popup_overlay(
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect: geom.popup_rect,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: UA_POPUP_BG_COLOR,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: UA_POPUP_BORDER_COLOR,
         border_width: SELECT_POPUP_BORDER_WIDTH_PX,
-        border_radius: SELECT_POPUP_CORNER_RADIUS_PX,
         corner_radii: [SELECT_POPUP_CORNER_RADIUS_PX; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
     emit_select_popup_rows(inner, &popup, geom, scroll_y, scene);
     let (scrollbar_width, scrollbar_color) =
@@ -78,23 +71,17 @@ fn push_popup_row_box(
     opacity: f32,
     border_radius: f32,
 ) {
+    let clip_arc = scene.intern_clip(clip.rect, clip.radii);
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect,
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
+        clip: clip_arc,
         transform: Affine2::IDENTITY,
         opacity,
         background_color: color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius,
         corner_radii: [border_radius; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
 }
 
@@ -212,12 +199,11 @@ fn emit_single_select_popup_row(
     );
     let text_y = row_y + ((SELECT_POPUP_ROW_HEIGHT_PX - shaped.measured_height) * 0.5).max(2.0);
     let (glyphs, glyph_source) = crate::view_tree::node::build_scene_glyph_run(&shaped.glyphs);
+    let clip_arc = scene.intern_clip(Some(geom.inner_clip), [0.0; 4]);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: geom.popup_rect.x + SELECT_POPUP_TEXT_INSET_X_PX,
         origin_y: text_y,
-        clip: Some(geom.inner_clip),
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
+        clip: clip_arc,
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: text_color,

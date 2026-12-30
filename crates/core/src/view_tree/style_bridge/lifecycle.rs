@@ -26,6 +26,7 @@ pub(crate) fn release_node_slot(
     inner.interaction.release_unmounted_node(id);
     inner.a11y_engine.unregister_focusable(A11yId::from(id).0);
     inner.dirty.remove_cached_node(id);
+    inner.dirty.clear_compositor_layer(id);
     inner.dirty.clear_subtree_visual_bounds(id);
     let idx = id.index as usize;
     inner.dec_stacking_counters_before_unmount(idx);

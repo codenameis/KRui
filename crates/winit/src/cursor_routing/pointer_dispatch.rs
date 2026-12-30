@@ -10,6 +10,7 @@ use winit::event::{MouseButton, MouseScrollDelta};
 
 impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     pub(crate) fn queue_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        self.flush_pending_wheel();
         self.pointer.queue_cursor_pos(position);
     }
 
@@ -304,4 +305,92 @@ pub(super) const fn button_capture_bit(code: u8) -> u8 {
 #[inline]
 pub(super) fn is_same_logical_pos(a: (f32, f32), b: (f32, f32)) -> bool {
     (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::frame_pacing::KruiWinitEvent;
+    use crate::session::EngineSession;
+    use crate::tray::WindowOptions;
+    use krui_host_api::{
+        FrameCommit, HostEnvPatch, HostInputEvent, ImeOutput, InputOutcome, PollOutcome,
+    };
+    use krui_scene::RenderBackendPreference;
+    use krui_ui_types::{Size, Timestamp};
+    use std::sync::{Arc, Mutex};
+    use winit::event_loop::EventLoop;
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+
+    struct NoopHooks;
+    impl<A: HostedApp> WindowEventHooks<A> for NoopHooks {}
+
+    type WheelLog = Arc<Mutex<Vec<(f32, f32, f32, f32)>>>;
+
+    struct WheelRecordApp {
+        wheels: WheelLog,
+    }
+
+    impl HostedApp for WheelRecordApp {
+        fn set_waker(&mut self, _: Arc<dyn krui_ui_types::UiWaker>) {}
+        fn resize(&mut self, _: Size, _: f32) {}
+        fn configure(&mut self, _: HostEnvPatch) {}
+        fn invalidate_damage(&mut self) {}
+        fn trim_idle_memory(&mut self) {}
+        fn poll(&mut self, _: Timestamp) -> PollOutcome {
+            PollOutcome::default()
+        }
+        fn commit(&mut self, _: Timestamp, _: &mut FrameCommit) {}
+        fn input(&mut self, event: HostInputEvent) -> InputOutcome {
+            if let HostInputEvent::Wheel { x, y, dx, dy, .. } = event {
+                self.wheels
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push((x, y, dx, dy));
+            }
+            InputOutcome::default()
+        }
+        fn semantics(&mut self) -> krui_a11y::AccessTree {
+            krui_a11y::AccessTree {
+                root_id: 0,
+                focus_id: 0,
+                nodes: Vec::new(),
+            }
+        }
+        fn ime_output(&self) -> ImeOutput {
+            ImeOutput::default()
+        }
+    }
+
+    #[test]
+    fn queued_wheel_flushes_at_prior_cursor_position_before_later_move() {
+        let el = EventLoop::<KruiWinitEvent>::with_user_event()
+            .with_any_thread(true)
+            .build()
+            .expect("test event loop");
+        let wheels = Arc::new(Mutex::new(Vec::new()));
+        let session = EngineSession::new(
+            WheelRecordApp {
+                wheels: Arc::clone(&wheels),
+            },
+            640,
+            480,
+            RenderBackendPreference::ForceTinySkia,
+        );
+        let mut host = StandardWindowHost::new(
+            "wheel-order-test",
+            session,
+            NoopHooks,
+            WindowOptions::default(),
+            el.create_proxy(),
+            std::time::Instant::now(),
+        );
+        host.queue_cursor_moved(PhysicalPosition::new(100.0, 100.0));
+        host.queue_mouse_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+        host.queue_cursor_moved(PhysicalPosition::new(500.0, 500.0));
+        host.flush_pending_pointer_input();
+
+        let recorded = wheels.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert_eq!(recorded, vec![(100.0, 100.0, 0.0, -40.0)]);
+    }
 }

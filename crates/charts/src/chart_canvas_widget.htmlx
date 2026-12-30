@@ -1,0 +1,1 @@
+<canvas class="krui-chart-canvas" :draw="draw" :redraw-mode="redraw_mode"></canvas>

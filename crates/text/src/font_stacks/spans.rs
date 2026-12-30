@@ -56,7 +56,13 @@ fn append_span_runs(
         if ch.is_whitespace() {
             continue;
         }
-        let next_face = ctx.resolve_char_face(candidates, ch, req_w, span.italic);
+        let next_face = ctx.resolve_char_face(
+            candidates,
+            ch,
+            req_w,
+            span.italic,
+            crate::FontLoadPolicy::NoLoad,
+        );
         match &active_face {
             None => active_face = Some(next_face),
             Some(prev) if *prev != next_face => {
@@ -91,7 +97,8 @@ pub(crate) fn shape_rich_cosmic_buffer(
         .map_or((FontFamilyStack::FluentUI, 400, false), |s| {
             (s.font_family, s.font_weight, s.italic)
         });
-    let (strut_attrs, strut_meta) = ctx.resolve_strut(base_fam, base_w, base_it);
+    let (strut_attrs, strut_meta) =
+        ctx.resolve_strut(base_fam, base_w, base_it, crate::FontLoadPolicy::NoLoad);
     // [Domain Why]: cosmic-text panics inside `shape_until_scroll` when fontdb has zero faces;
     // return an empty Buffer so callers fall back cleanly to arithmetic shaping.
     if ctx.font_system.db().faces().next().is_none() {

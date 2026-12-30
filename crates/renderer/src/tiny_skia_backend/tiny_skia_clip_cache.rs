@@ -53,12 +53,12 @@ impl ClipMaskCache {
         self.entries.clear();
     }
 
-    pub fn get_or_build_4(
+    pub fn get_or_build_4_offset(
         &mut self,
         (w, h): (u32, u32),
+        (ox, oy): (i32, i32),
         clip: Option<LayoutRect>,
-        clip_radius: f32,
-        clip_radii: [f32; 4],
+        (clip_radius, clip_radii): (f32, [f32; 4]),
         scale: f32,
     ) -> Option<&tiny_skia::Mask> {
         let rect = clip?;
@@ -75,14 +75,18 @@ impl ClipMaskCache {
         }
         self.tick = self.tick.wrapping_add(1);
         let radii_phys = effective_radii_4(clip_radius, clip_radii).map(|r| (r * scale).max(0.0));
+        let rx = rect.x * scale - ox as f32;
+        let ry = rect.y * scale - oy as f32;
+        let rw = (rect.width * scale).max(0.0);
+        let rh = (rect.height * scale).max(0.0);
         let key = ClipMaskKey {
             w,
             h,
             q_rect: [
-                quantize_coord_bits(rect.x * scale),
-                quantize_coord_bits(rect.y * scale),
-                quantize_coord_bits(rect.width * scale),
-                quantize_coord_bits(rect.height * scale),
+                quantize_coord_bits(rx),
+                quantize_coord_bits(ry),
+                quantize_coord_bits(rw),
+                quantize_coord_bits(rh),
             ],
             q_radii: radii_phys.map(quantize_coord_bits),
         };
@@ -92,20 +96,13 @@ impl ClipMaskCache {
             return Some(&self.entries[pos].mask);
         }
         let mut mask = self.acquire_mask_slot(w, h)?;
-        let (cw, ch) = (
-            (rect.width * scale).max(0.0),
-            (rect.height * scale).max(0.0),
-        );
-        let y0 = ((rect.y * scale).floor() as i32)
-            .saturating_sub(2)
-            .clamp(0, h as i32) as u32;
-        let y1 = (((rect.y + rect.height) * scale).ceil() as i32)
+        let y0 = (ry.floor() as i32).saturating_sub(2).clamp(0, h as i32) as u32;
+        let y1 = ((ry + rh).ceil() as i32)
             .saturating_add(2)
             .clamp(0, h as i32) as u32;
-        if cw > 0.0
-            && ch > 0.0
-            && let Some(path) =
-                build_skia_round_rect_4(rect.x * scale, rect.y * scale, cw, ch, radii_phys)
+        if rw > 0.0
+            && rh > 0.0
+            && let Some(path) = build_skia_round_rect_4(rx, ry, rw, rh, radii_phys)
         {
             mask.fill_path(
                 &path,
@@ -169,21 +166,23 @@ pub(super) fn is_axis_aligned_rect_clip(
     edges.iter().all(|e| (e - e.round()).abs() <= 0.05)
 }
 
-/// Returns `true` when `box_aabb_phys` could partially overlap any clipped boundary or rounded corner.
-pub(super) fn aabb_needs_clip_mask(
+/// Returns `true` when `box_aabb_phys` (in tile-local physical coords shifted by `origin`)
+/// could partially overlap any clipped boundary or rounded corner.
+pub(super) fn aabb_needs_clip_mask_offset(
     clip: Option<LayoutRect>,
     clip_radius: f32,
     clip_radii: [f32; 4],
     (bx0, by0, bx1, by1): (f32, f32, f32, f32),
     scale: f32,
+    (ox, oy): (i32, i32),
 ) -> bool {
     let Some(cr) = clip else {
         return false;
     };
-    let cx0 = cr.x * scale;
-    let cy0 = cr.y * scale;
-    let cx1 = (cr.x + cr.width) * scale;
-    let cy1 = (cr.y + cr.height) * scale;
+    let cx0 = cr.x * scale - ox as f32;
+    let cy0 = cr.y * scale - oy as f32;
+    let cx1 = (cr.x + cr.width) * scale - ox as f32;
+    let cy1 = (cr.y + cr.height) * scale - oy as f32;
     if bx0 < cx0 + 1.0 || by0 < cy0 + 1.0 || bx1 > cx1 - 1.0 || by1 > cy1 - 1.0 {
         return true;
     }
@@ -211,21 +210,21 @@ mod tests {
         };
         assert!(
             cache
-                .get_or_build_4((64, 64), Some(bad), 0.0, [0.0; 4], 1.0)
+                .get_or_build_4_offset((64, 64), (0, 0), Some(bad), (0.0, [0.0; 4]), 1.0)
                 .is_none()
         );
         assert!(
             cache
-                .get_or_build_4(
+                .get_or_build_4_offset(
                     (64, 64),
+                    (0, 0),
                     Some(LayoutRect {
                         x: 0.0,
                         y: 0.0,
                         width: 10.0,
                         height: 10.0
                     }),
-                    f32::INFINITY,
-                    [0.0; 4],
+                    (f32::INFINITY, [0.0; 4]),
                     1.0
                 )
                 .is_none()

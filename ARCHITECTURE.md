@@ -138,7 +138,7 @@ Dependencies flow strictly downward per `ALLOWED_INTERNAL_DEPS` and `FORBIDDEN_T
 
 | Member Path | Crate Name | Domain Capability | `unsafe` Policy |
 |---|---|---|---|
-| [`.`](src/lib.rs) | `krui` | Slim umbrella SDK facade & unified desktop/`wasm32` launcher (`krui::launch`, sole `KRUI_*` env parser) with additive features (`desktop`, `desktop-lite`, `native`, `tray`, `http-assets`, `charts`, `tokio`, `web`, `web-dom`, `web-gpu-3d`) | `#![forbid(unsafe_code)]` |
+| [`.`](src/lib.rs) | `krui` | Slim umbrella SDK facade & unified desktop/`wasm32` launcher (`krui::launch`, sole `KRUI_*` env parser) with additive features (`desktop`, `desktop-lite`, `native`, `tray`, `http-assets`, `charts`, `tokio`, `web`, `web-dom`) | `#![forbid(unsafe_code)]` |
 | [`apps/showcase`](apps/showcase/src/main.rs) | `krui-showcase` | Reference `.htmlx` desktop/WASM showcase (depends only on `krui` and `ui`) | `#![forbid(unsafe_code)]` |
 | [`crates/signals`](crates/signals/src/lib.rs) | `krui-signals` | Zero-dep session-isolated `!Send + !Sync` reactive primitives (`Signal`, `Computed`, `Effect`, `Resource`, `Scope`, `FrameClock`, `WakeCallback`) | `#![forbid(unsafe_code)]` |
 | [`crates/style`](crates/style/src/lib.rs) | `krui-style` | Zero-dep pure CSS value/geometry model (`LayoutRect`, `Color`, `Affine2`, `DamageRect`, easing, animations, transitions) | `#![forbid(unsafe_code)]` |

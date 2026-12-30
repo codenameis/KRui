@@ -125,6 +125,7 @@ const STANDARD_HTML_TAGS: &[&str] = &[
     "ul",
     "var",
     "video",
+    "viewport",
     "wbr",
 ];
 

@@ -25,7 +25,9 @@ mod tiny_skia_shapes;
 #[cfg(feature = "gpu")]
 pub(crate) use png_export::save_premultiplied_rgba_png;
 pub use renderer_state::TinySkiaRenderer;
-pub use rgb565_dither::convert_rgba8_to_rgb565_le_dithered;
+pub use rgb565_dither::{
+    convert_packed_rgba8_to_rgb565_le_dithered, convert_rgba8_to_rgb565_le_dithered,
+};
 pub use tiny_skia_damage::DamagedRenderReport;
 
 #[cfg(test)]
@@ -82,26 +84,22 @@ mod tests {
                 width: 40.0,
                 height: 40.0,
             },
-            clip: Some(LayoutRect {
-                x: 10.0,
-                y: 10.0,
-                width: 20.0,
-                height: 20.0,
-            }),
-            clip_radius: 8.0,
-            clip_radii: [8.0; 4],
+            clip: Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+                LayoutRect {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 20.0,
+                    height: 20.0,
+                },
+                [8.0; 4],
+            ))),
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::BLACK,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 4.0,
             corner_radii: [4.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         });
         let _ = r.render_scene(&scene);
         let (hits_before, allocs_before) = r.clip_mask_stats();

@@ -1,7 +1,10 @@
 //! Pointer release, click activation, drag dispatch, and programmatic focus assignment.
 
 use super::{PointerCallback, notify_pressed_pair, take_pointer_up_callback};
-use crate::view_tree::controls::{ControlActivationCallbacks, apply_slider_pointer_at};
+use crate::view_tree::controls::{
+    ControlActivationCallbacks, SliderUpdateMode, apply_slider_pointer_at,
+    take_slider_release_change,
+};
 use crate::view_tree::events::activate_control_on_pointer_release;
 use crate::view_tree::focus_transition::{FocusTransitionCallbacks, transition_focus};
 use crate::view_tree::form_submit::invoke_post_activation_actions;
@@ -26,6 +29,7 @@ use std::rc::Rc;
 
 struct PointerUpPrep {
     ptr_up_cb: Option<PointerCallback>,
+    slider_change_cb: Option<crate::view_tree::controls::StringValCallback>,
     ctrl_act: Option<ControlActivationCallbacks>,
     click_cbs: Vec<Rc<dyn Fn()>>,
     fwd_click_cb: Option<Rc<dyn Fn()>>,
@@ -45,11 +49,14 @@ fn resolve_pointer_up_inner(
     let had_scroll_drag = inner.interaction.take_scrollbar_drag().is_some();
     let pressed = inner.interaction.take_pressed_node();
     notify_pressed_pair(inner, pressed, None);
-    if let Some(nid) = inner.interaction.take_selecting_node()
-        && let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
-        && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx)
-    {
-        ed.selection_anchor_char_idx = None;
+    let mut slider_change_cb = None;
+    if let Some(nid) = inner.interaction.take_selecting_node() {
+        slider_change_cb = take_slider_release_change(inner, nid);
+        if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
+            && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx)
+        {
+            ed.selection_anchor_char_idx = None;
+        }
     }
     inner
         .interaction
@@ -100,6 +107,7 @@ fn resolve_pointer_up_inner(
     }
     PointerUpPrep {
         ptr_up_cb,
+        slider_change_cb,
         ctrl_act,
         click_cbs,
         fwd_click_cb,
@@ -136,6 +144,9 @@ impl ViewTree {
         let prep = resolve_pointer_up_inner(&mut self.inner.borrow_mut(), x, y, mods);
         if let Some((cb, ev)) = prep.ptr_up_cb {
             batch(|| cb(ev));
+        }
+        if let Some((cb, val)) = prep.slider_change_cb {
+            batch(|| cb(val));
         }
         if let Some(act) = prep.ctrl_act {
             act.invoke();
@@ -196,16 +207,25 @@ impl ViewTree {
             let _ = self.dispatch_pointer_up();
             return;
         }
-        let mut inner = self.inner.borrow_mut();
-        inner.interaction.set_scrollbar_drag(None);
-        inner
-            .interaction
-            .set_selection_granularity(SelectionGranularity::Char);
-        if let Some(nid) = inner.interaction.take_selecting_node()
-            && let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
-            && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx)
-        {
-            ed.selection_anchor_char_idx = None;
+        let slider_change_cb = {
+            let mut inner = self.inner.borrow_mut();
+            inner.interaction.set_scrollbar_drag(None);
+            inner
+                .interaction
+                .set_selection_granularity(SelectionGranularity::Char);
+            let mut chg = None;
+            if let Some(nid) = inner.interaction.take_selecting_node() {
+                chg = take_slider_release_change(&mut inner, nid);
+                if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&nid)
+                    && ed.selection_anchor_char_idx == Some(ed.cursor_char_idx)
+                {
+                    ed.selection_anchor_char_idx = None;
+                }
+            }
+            chg
+        };
+        if let Some((cb, val)) = slider_change_cb {
+            batch(|| cb(val));
         }
     }
 }
@@ -224,7 +244,7 @@ fn try_apply_slider_drag(
     }
     let (world_affine, local_rect) = effective_node_world_matrix_and_rect(inner, nid);
     let (lx, _ly) = world_affine.inverse()?.transform_point(x, y);
-    apply_slider_pointer_at(inner, nid, lx, local_rect)
+    apply_slider_pointer_at(inner, nid, lx, local_rect, SliderUpdateMode::DragInputOnly)
 }
 
 pub(crate) fn set_focus_to_node_inner(
@@ -234,11 +254,12 @@ pub(crate) fn set_focus_to_node_inner(
     let has_focus_listener = inner
         .listeners(node_id)
         .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
+    let has_tabindex = inner.control(node_id).is_some_and(|c| c.tabindex.is_some());
     let can_focus = is_node_a11y_visible(inner, node_id)
         && is_node_within_active_modal(inner, node_id)
-        && inner
-            .node(node_id)
-            .is_some_and(|n| !n.is_disabled() && (n.role.is_focusable() || has_focus_listener));
+        && inner.node(node_id).is_some_and(|n| {
+            !n.is_disabled() && (n.role.is_focusable() || has_tabindex || has_focus_listener)
+        });
     if !can_focus {
         return None;
     }

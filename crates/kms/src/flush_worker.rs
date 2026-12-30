@@ -1,18 +1,68 @@
 //! Dedicated non-blocking background flush worker separating SPI `DIRTYFB` ioctl latency
 //! from the KRui reactive event/render thread.
 
-use crate::drm_sink::{DrmPixelFormat, DrmPresentSink, encode_damage_rect};
-use krui_style::DamageRect;
+use crate::drm_sink::{
+    DrmPixelFormat, DrmPresentSink, encode_damage_rect, encode_packed_damage_rect,
+};
+use krui_ui_types::DamageRect;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
+
+const PACKED_TILE_MAX_COVERAGE_PCT: u64 = 65;
+
+enum PendingPixels {
+    FullFrame,
+    PackedTiles(Vec<(DamageRect, usize, usize)>),
+}
 
 struct PendingFrame {
     fb_w: u32,
     fb_h: u32,
     rgba8: Vec<u8>,
+    pixels: PendingPixels,
     commits: Vec<DamageRect>,
     seq: u64,
+}
+
+fn fill_pending_pixels(
+    rgba8: &[u8],
+    fb_w: u32,
+    fb_h: u32,
+    commits: &[DamageRect],
+    dst: &mut Vec<u8>,
+) -> PendingPixels {
+    dst.clear();
+    let fb_area = u64::from(fb_w).saturating_mul(u64::from(fb_h));
+    let dmg_area: u64 = commits.iter().map(|r| r.clamp_to(fb_w, fb_h).area()).sum();
+    let fb_bytes = (fb_w as usize)
+        .checked_mul(fb_h as usize)
+        .and_then(|px| px.checked_mul(4));
+    let can_pack = fb_area > 0
+        && dmg_area > 0
+        && dmg_area.saturating_mul(100) < fb_area.saturating_mul(PACKED_TILE_MAX_COVERAGE_PCT)
+        && fb_bytes.is_some_and(|len| rgba8.len() >= len);
+    if !can_pack {
+        dst.extend_from_slice(rgba8);
+        return PendingPixels::FullFrame;
+    }
+    let fb_stride = fb_w as usize * 4;
+    let mut slices = Vec::with_capacity(commits.len());
+    for &raw in commits {
+        let r = raw.clamp_to(fb_w, fb_h);
+        if r.is_empty() {
+            continue;
+        }
+        let offset = dst.len();
+        let row_bytes = r.width as usize * 4;
+        dst.reserve(row_bytes.saturating_mul(r.height as usize));
+        for row in r.y..r.bottom() {
+            let s = row as usize * fb_stride + r.x as usize * 4;
+            dst.extend_from_slice(&rgba8[s..s + row_bytes]);
+        }
+        slices.push((r, offset, dst.len() - offset));
+    }
+    PendingPixels::PackedTiles(slices)
 }
 
 struct SharedState {
@@ -22,6 +72,7 @@ struct SharedState {
     recycled_rgba: Vec<u8>,
     last_completed_seq: u64,
     last_attempted_seq: u64,
+    recovery_seq: u64,
     last_flush_us: u64,
     total_commits: u64,
     last_error: Option<String>,
@@ -60,6 +111,7 @@ impl FlushWorker {
                 recycled_rgba: Vec::new(),
                 last_completed_seq: 0,
                 last_attempted_seq: 0,
+                recovery_seq: 0,
                 last_flush_us: 0,
                 total_commits: 0,
                 last_error: None,
@@ -118,12 +170,15 @@ impl FlushWorker {
                 .commits
             };
             let mut reusable = prev.rgba8;
-            reusable.clear();
-            reusable.extend_from_slice(rgba8);
+            let pixels = fill_pending_pixels(rgba8, fb_w, fb_h, &merged, &mut reusable);
+            if guard.recovery_seq == u64::MAX || guard.recovery_seq == prev.seq {
+                guard.recovery_seq = seq;
+            }
             guard.pending = Some(PendingFrame {
                 fb_w,
                 fb_h,
                 rgba8: reusable,
+                pixels,
                 commits: merged,
                 seq,
             });
@@ -138,12 +193,15 @@ impl FlushWorker {
             (fb_w, fb_h),
             uncommitted_mismatch,
         );
-        buf.clear();
-        buf.extend_from_slice(rgba8);
+        if guard.recovery_seq == u64::MAX {
+            guard.recovery_seq = seq;
+        }
+        let pixels = fill_pending_pixels(rgba8, fb_w, fb_h, &normalized, &mut buf);
         guard.pending = Some(PendingFrame {
             fb_w,
             fb_h,
             rgba8: buf,
+            pixels,
             commits: normalized,
             seq,
         });
@@ -254,7 +312,11 @@ fn run_worker_loop<S: DrmPresentSink>(
                 (frame.fb_w, frame.fb_h),
                 err,
             );
-        } else if ok_commits > 0 || guard.last_error.is_none() {
+        } else if frame.seq >= guard.recovery_seq
+            && guard.uncommitted_rects.is_empty()
+            && (ok_commits > 0 || guard.last_error.is_none())
+        {
+            guard.recovery_seq = 0;
             guard.last_error = None;
             guard.last_completed_seq = guard.last_completed_seq.max(frame.seq);
         }
@@ -268,23 +330,51 @@ fn flush_frame_commits<S: DrmPresentSink>(
     format: DrmPixelFormat,
     scratch: &mut Vec<u8>,
 ) -> (u64, Option<(usize, String)>) {
-    let expected = (frame.fb_w as usize)
-        .checked_mul(frame.fb_h as usize)
-        .and_then(|px| px.checked_mul(4));
-    if expected.is_none_or(|len| frame.rgba8.len() < len) {
-        return (0, Some((0, "truncated or overflowing framebuffer".into())));
-    }
     let mut ok_commits = 0_u64;
-    for (idx, rect) in frame.commits.iter().enumerate() {
-        let written =
-            encode_damage_rect(&frame.rgba8, frame.fb_w, frame.fb_h, *rect, format, scratch);
-        if written == 0 && !rect.clamp_to(frame.fb_w, frame.fb_h).is_empty() {
-            return (ok_commits, Some((idx, "empty encoded damage rect".into())));
+    match &frame.pixels {
+        PendingPixels::FullFrame => {
+            let expected = (frame.fb_w as usize)
+                .checked_mul(frame.fb_h as usize)
+                .and_then(|px| px.checked_mul(4));
+            if expected.is_none_or(|len| frame.rgba8.len() < len) {
+                return (0, Some((0, "truncated or overflowing framebuffer".into())));
+            }
+            for (idx, rect) in frame.commits.iter().enumerate() {
+                let written = encode_damage_rect(
+                    &frame.rgba8,
+                    frame.fb_w,
+                    frame.fb_h,
+                    *rect,
+                    format,
+                    scratch,
+                );
+                if written == 0 && !rect.clamp_to(frame.fb_w, frame.fb_h).is_empty() {
+                    return (ok_commits, Some((idx, "empty encoded damage rect".into())));
+                }
+                if let Err(err) = sink.commit_damage(*rect, format, &scratch[..written]) {
+                    return (ok_commits, Some((idx, err)));
+                }
+                ok_commits += 1;
+            }
         }
-        if let Err(err) = sink.commit_damage(*rect, format, &scratch[..written]) {
-            return (ok_commits, Some((idx, err)));
+        PendingPixels::PackedTiles(slices) => {
+            for (idx, &(rect, offset, len)) in slices.iter().enumerate() {
+                let Some(tile_bytes) = frame.rgba8.get(offset..offset + len) else {
+                    return (
+                        ok_commits,
+                        Some((idx, "truncated packed tile slice".into())),
+                    );
+                };
+                let written = encode_packed_damage_rect(tile_bytes, rect, format, scratch);
+                if written == 0 && !rect.is_empty() {
+                    return (ok_commits, Some((idx, "empty encoded damage rect".into())));
+                }
+                if let Err(err) = sink.commit_damage(rect, format, &scratch[..written]) {
+                    return (ok_commits, Some((idx, err)));
+                }
+                ok_commits += 1;
+            }
         }
-        ok_commits += 1;
     }
     (ok_commits, None)
 }
@@ -324,7 +414,9 @@ fn record_flush_failure(
     (fb_w, fb_h): (u32, u32),
     err: String,
 ) {
-    if let Some(next) = guard.pending.as_mut() {
+    if let Some(next) = guard.pending.as_mut()
+        && matches!(next.pixels, PendingPixels::FullFrame)
+    {
         if next.fb_w != fb_w || next.fb_h != fb_h {
             next.commits = vec![DamageRect::new(0, 0, next.fb_w, next.fb_h)];
         } else {
@@ -338,6 +430,7 @@ fn record_flush_failure(
             )
             .commits;
         }
+        guard.recovery_seq = next.seq;
     } else {
         let mismatch = guard.uncommitted_fb.is_some_and(|sz| sz != (fb_w, fb_h));
         guard.uncommitted_rects = if mismatch {
@@ -354,6 +447,7 @@ fn record_flush_failure(
             .commits
         };
         guard.uncommitted_fb = Some((fb_w, fb_h));
+        guard.recovery_seq = u64::MAX;
     }
     guard.last_error = Some(err);
 }
@@ -501,19 +595,6 @@ mod tests {
         }
     }
 
-    struct PanicSink;
-
-    impl DrmPresentSink for PanicSink {
-        fn commit_damage(
-            &mut self,
-            _rect: DamageRect,
-            _format: DrmPixelFormat,
-            _encoded_rect_bytes: &[u8],
-        ) -> Result<(), String> {
-            panic!("simulated sink panic");
-        }
-    }
-
     #[test]
     fn non_adjacent_1x1_failures_cap_clusters_and_recovery_clears_error() {
         let mut worker =
@@ -548,18 +629,6 @@ mod tests {
         let s2 = flaky.submit_frame(&fb, 128, 128, &[DamageRect::new(0, 0, 2, 2)]);
         assert!(flaky.try_wait_until_flushed(s2).is_ok());
         assert_eq!(flaky.last_error(), None);
-    }
-
-    #[test]
-    fn panicked_worker_rejects_subsequent_submissions() {
-        let mut worker = FlushWorker::spawn(PanicSink, DrmPixelFormat::Rgb565).expect("spawn");
-        let fb = vec![0_u8; 16 * 16 * 4];
-        let seq = worker.submit_frame(&fb, 16, 16, &[DamageRect::new(0, 0, 2, 2)]);
-        assert!(worker.try_wait_until_flushed(seq).is_err());
-        assert_eq!(
-            worker.submit_frame(&fb, 16, 16, &[DamageRect::new(0, 0, 2, 2)]),
-            0
-        );
     }
 
     struct FailOnceRecordingSink {
@@ -696,5 +765,25 @@ mod tests {
         let s2 = worker.submit_frame(&fb, 32, 32, &[DamageRect::new(100, 100, 4, 4)]);
         let _ = worker.wait_until_flushed(s2);
         assert!(worker.last_error().is_some());
+    }
+
+    #[test]
+    fn packed_tile_preserves_bayer_phase_and_matches_full_encode() {
+        let (w, h) = (64_u32, 48_u32);
+        let fb: Vec<u8> = (0..(w * h * 4) as usize)
+            .map(|i| ((i * 19) % 256) as u8)
+            .collect();
+        let rect = DamageRect::new(7, 5, 13, 9);
+        let mut full_out = Vec::new();
+        let mut packed_out = Vec::new();
+        let mut tile_buf = Vec::new();
+        let mode = fill_pending_pixels(&fb, w, h, &[rect], &mut tile_buf);
+        assert!(matches!(mode, PendingPixels::PackedTiles(_)));
+        assert_eq!(tile_buf.len(), (rect.width * rect.height * 4) as usize);
+        let n_full = encode_damage_rect(&fb, w, h, rect, DrmPixelFormat::Rgb565, &mut full_out);
+        let n_pack =
+            encode_packed_damage_rect(&tile_buf, rect, DrmPixelFormat::Rgb565, &mut packed_out);
+        assert_eq!(n_full, n_pack);
+        assert_eq!(full_out, packed_out);
     }
 }

@@ -19,6 +19,7 @@ pub(super) struct SkiaCanvasTransform {
     pub(super) transform: Affine2,
     pub(super) scale: f32,
     pub(super) scale_tx: Affine2,
+    pub(super) tile_origin: (i32, i32),
     pub(super) opacity: f32,
 }
 
@@ -35,17 +36,18 @@ pub(super) fn render_canvas_batch_skia(
         transform,
         scale,
         scale_tx,
+        tile_origin,
         opacity,
     } = tx;
     if !opacity.is_finite() || opacity <= 0.0 {
         return (0, 0);
     }
     let base_tx = scale_tx * (transform * Affine2::translation(viewport.x, viewport.y));
-    let base_mask = mask_cache.get_or_build_4(
+    let base_mask = mask_cache.get_or_build_4_offset(
         (pixmap.width(), pixmap.height()),
+        tile_origin,
         clip,
-        clip_radius,
-        clip_radii,
+        (clip_radius, clip_radii),
         scale,
     );
     render_canvas_with_base_mask(pixmap, base_tx, opacity, base_mask, commands);

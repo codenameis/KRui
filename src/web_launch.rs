@@ -50,7 +50,7 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
     }
     set_browser_document_title(title);
     let runtime = RuntimeHandle::new(Arc::new(WasmAsyncBridge));
-    let mut tree = WebDomTree::new();
+    let mut tree = WebDomTree::new_batched();
     let _ = tree.register_scoped_stylesheet(
         "krui-ua-baseline",
         &krui_web::ua_css::build_ua_stylesheet(true),
@@ -59,6 +59,10 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
     let mut bridge =
         WebDomTreeBridge::with_waker(&mut tree, driver.event_queue(), driver.runtime().ui_waker());
     driver.mount_with_bridge(&mut bridge, &ctx);
+    let _ = tree.flush_dom_batch();
+    if tree.flush_dirty_canvases() || tree.has_pending_dom_batch() {
+        schedule_browser_raf_turn();
+    }
     remove_browser_element_by_id("krui-splash");
 
     let mounted = Rc::new(RefCell::new(MountedWasmApp { tree, driver, ctx }));
@@ -72,7 +76,13 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
                     driver.event_queue(),
                     driver.runtime().ui_waker(),
                 );
+                // [Domain Why]: Strict single-rAF phase order (`I11`):
+                // (1) UI turn diff -> (2) single DOM batch flush -> (3) dirty/token canvases.
                 let _ = driver.flush_turn_with_bridge(&mut bridge, ctx);
+                let _ = tree.flush_dom_batch();
+                if tree.flush_dirty_canvases() || tree.has_pending_dom_batch() {
+                    schedule_browser_raf_turn();
+                }
             }
             _ => {
                 schedule_browser_raf_turn();

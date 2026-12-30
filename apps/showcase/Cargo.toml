@@ -23,13 +23,12 @@ required-features = ["web-dom"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:krui", "krui/desktop"]
-web-dom = ["dep:krui", "krui/web-dom"]
-web-gpu-3d = ["web-dom"]
+desktop = ["krui/desktop"]
+web-dom = ["krui/web-dom"]
 
 [dependencies]
 ui = { workspace = true, default-features = false }
-krui = { workspace = true, default-features = false, optional = true }
+krui = { workspace = true, default-features = false }
 
 [dev-dependencies]
 ui = { workspace = true, default-features = false, features = ["test-harness"] }

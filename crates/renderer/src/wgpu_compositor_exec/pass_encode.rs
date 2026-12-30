@@ -15,7 +15,7 @@ pub(super) struct DrawPassCtx<'a> {
     pub(super) load_clear: Option<Color>,
     pub(super) target_is_srgb: bool,
     pub(super) vp_size: (u32, u32),
-    pub(super) pass_scissor: Option<[u32; 4]>,
+    pub(super) ignore_item_scissor: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -24,6 +24,15 @@ struct PassBufferSizes {
     sdf_bytes: u64,
     v_bytes: u64,
     i_bytes: u64,
+}
+
+#[derive(Default)]
+struct PassStateCache {
+    pipeline: Option<usize>,
+    bg1: Option<usize>,
+    vbuf: Option<(usize, u64)>,
+    ibuf_bound: bool,
+    scissor: Option<[u32; 4]>,
 }
 
 pub(super) fn encode_draw_pass(
@@ -61,10 +70,70 @@ pub(super) fn encode_draw_pass(
         v_bytes: (res.segment.canvas_verts.len() * std::mem::size_of::<GpuVertex>()) as u64,
         i_bytes: (res.segment.canvas_indices.len() * std::mem::size_of::<u32>()) as u64,
     };
+    crate::hot_path_counters::record_render_pass();
     let (vw, vh) = pass.vp_size;
     rpass.set_viewport(0.0, 0.0, vw as f32, vh as f32, 0.0, 1.0);
+    rpass.set_bind_group(0, pass.atlas_bg, &[]);
+    let mut state = PassStateCache::default();
     for item in items {
-        encode_pass_draw_item(&mut rpass, item, res, ctx, (&pass, sizes));
+        encode_pass_draw_item(&mut rpass, item, res, ctx, (&pass, sizes, &mut state));
+    }
+}
+
+fn bind_pipeline_cached<'a>(
+    rpass: &mut wgpu::RenderPass<'a>,
+    state: &mut PassStateCache,
+    pipe: &'a wgpu::RenderPipeline,
+) {
+    let key = std::ptr::from_ref(pipe) as usize;
+    if state.pipeline != Some(key) {
+        rpass.set_pipeline(pipe);
+        state.pipeline = Some(key);
+        crate::hot_path_counters::record_state_bind();
+    } else {
+        crate::hot_path_counters::record_state_bind_hit();
+    }
+}
+
+fn bind_bg1_cached<'a>(
+    rpass: &mut wgpu::RenderPass<'a>,
+    state: &mut PassStateCache,
+    bg: &'a wgpu::BindGroup,
+) {
+    let key = std::ptr::from_ref(bg) as usize;
+    if state.bg1 != Some(key) {
+        rpass.set_bind_group(1, bg, &[]);
+        state.bg1 = Some(key);
+        crate::hot_path_counters::record_state_bind();
+    } else {
+        crate::hot_path_counters::record_state_bind_hit();
+    }
+}
+
+fn bind_vbuf_cached<'a>(
+    rpass: &mut wgpu::RenderPass<'a>,
+    state: &mut PassStateCache,
+    buf: &'a wgpu::Buffer,
+    len_bytes: u64,
+) {
+    let key = (std::ptr::from_ref(buf) as usize, len_bytes);
+    if state.vbuf != Some(key) {
+        rpass.set_vertex_buffer(0, buf.slice(0..len_bytes));
+        state.vbuf = Some(key);
+        crate::hot_path_counters::record_state_bind();
+    } else {
+        crate::hot_path_counters::record_state_bind_hit();
+    }
+}
+
+fn bind_scissor_cached(
+    rpass: &mut wgpu::RenderPass<'_>,
+    state: &mut PassStateCache,
+    rect: [u32; 4],
+) {
+    if state.scissor != Some(rect) {
+        rpass.set_scissor_rect(rect[0], rect[1], rect[2], rect[3]);
+        state.scissor = Some(rect);
     }
 }
 
@@ -73,43 +142,49 @@ fn encode_pass_draw_item<'a>(
     item: &PassDrawItem,
     res: &'a WgpuFrameResources,
     ctx: &'a GpuContext,
-    (pass, sizes): (&DrawPassCtx<'a>, PassBufferSizes),
+    (pass, sizes, state): (&DrawPassCtx<'a>, PassBufferSizes, &mut PassStateCache),
 ) {
-    let (pipes, atlas_bg) = (pass.pipes, pass.atlas_bg);
+    let pipes = pass.pipes;
     let PassBufferSizes {
         lean_bytes,
         sdf_bytes,
         v_bytes,
         i_bytes,
     } = sizes;
-    let ((vw, vh), pass_scissor) = (pass.vp_size, pass.pass_scissor);
+    let (vw, vh) = pass.vp_size;
     match item {
-        PassDrawItem::LeanBatch { range } => {
-            let Some([sx, sy, sw, sh]) = clamp_scissor(pass_scissor, vw, vh) else {
+        PassDrawItem::LeanBatch { range, scissor } => {
+            let eff = scissor.filter(|_| !pass.ignore_item_scissor);
+            let Some(sc) = clamp_scissor(eff, vw, vh) else {
                 return;
             };
-            rpass.set_pipeline(&pipes.lean_pipeline);
-            rpass.set_bind_group(0, atlas_bg, &[]);
-            rpass.set_bind_group(1, &res.frame_uniform_bg, &[]);
-            rpass.set_vertex_buffer(0, res.lean_buf.slice(0..lean_bytes));
-            rpass.set_scissor_rect(sx, sy, sw, sh);
+            bind_pipeline_cached(rpass, state, &pipes.lean_pipeline);
+            bind_bg1_cached(rpass, state, &res.frame_uniform_bg);
+            bind_vbuf_cached(rpass, state, &res.lean_buf, lean_bytes);
+            bind_scissor_cached(rpass, state, sc);
+            crate::hot_path_counters::record_draw_call();
             rpass.draw(0..6, range.clone());
         }
-        PassDrawItem::SdfBatch { range, aux } => {
+        PassDrawItem::SdfBatch {
+            range,
+            aux,
+            scissor,
+        } => {
             let Some(sdf_buf) = res.sdf_buf.as_ref() else {
                 return;
             };
-            let Some([sx, sy, sw, sh]) = clamp_scissor(pass_scissor, vw, vh) else {
+            let eff = scissor.filter(|_| !pass.ignore_item_scissor);
+            let Some(sc) = clamp_scissor(eff, vw, vh) else {
                 return;
             };
             let aux_bg = resolve_aux_bg(res, ctx, *aux);
             let pipe =
                 pipes.effects_pipeline(ctx.device(), ctx.effects_shader(), ctx.pipeline_layout());
-            rpass.set_pipeline(pipe);
-            rpass.set_bind_group(0, atlas_bg, &[]);
-            rpass.set_bind_group(1, aux_bg, &[]);
-            rpass.set_vertex_buffer(0, sdf_buf.slice(0..sdf_bytes));
-            rpass.set_scissor_rect(sx, sy, sw, sh);
+            bind_pipeline_cached(rpass, state, pipe);
+            bind_bg1_cached(rpass, state, aux_bg);
+            bind_vbuf_cached(rpass, state, sdf_buf, sdf_bytes);
+            bind_scissor_cached(rpass, state, sc);
+            crate::hot_path_counters::record_draw_call();
             rpass.draw(0..6, range.clone());
         }
         PassDrawItem::Canvas {
@@ -121,23 +196,20 @@ fn encode_pass_draw_item<'a>(
             else {
                 return;
             };
-            let Some(root_clip) = clamp_scissor(pass_scissor, vw, vh) else {
-                return;
-            };
-            let Some(item_clip) = clamp_scissor(*scissor, vw, vh) else {
-                return;
-            };
-            let Some([sx, sy, sw, sh]) = intersect_scissors(item_clip, root_clip) else {
+            let Some(sc) = clamp_scissor(*scissor, vw, vh) else {
                 return;
             };
             let canvas_pipe =
                 pipes.canvas_pipeline(ctx.device(), ctx.shader(), ctx.pipeline_layout());
-            rpass.set_pipeline(canvas_pipe);
-            rpass.set_bind_group(0, atlas_bg, &[]);
-            rpass.set_bind_group(1, &ctx.dummy_aux_bg, &[]);
-            rpass.set_vertex_buffer(0, vbuf.slice(0..v_bytes));
-            rpass.set_index_buffer(ibuf.slice(0..i_bytes), wgpu::IndexFormat::Uint32);
-            rpass.set_scissor_rect(sx, sy, sw, sh);
+            bind_pipeline_cached(rpass, state, canvas_pipe);
+            bind_bg1_cached(rpass, state, &ctx.dummy_aux_bg);
+            bind_vbuf_cached(rpass, state, vbuf, v_bytes);
+            if !state.ibuf_bound {
+                rpass.set_index_buffer(ibuf.slice(0..i_bytes), wgpu::IndexFormat::Uint32);
+                state.ibuf_bound = true;
+            }
+            bind_scissor_cached(rpass, state, sc);
+            crate::hot_path_counters::record_draw_call();
             rpass.draw_indexed(index_range.clone(), *base_vertex, 0..1);
         }
     }
@@ -158,16 +230,6 @@ pub(super) fn resolve_aux_bg<'a>(
         AuxBinding::Layer(idx) => &res.layer_pool.layers[idx].aux_bg,
         AuxBinding::Custom(idx) => &res.segment.aux_bind_groups[idx],
     }
-}
-
-fn intersect_scissors(a: [u32; 4], b: [u32; 4]) -> Option<[u32; 4]> {
-    let x0 = a[0].max(b[0]);
-    let y0 = a[1].max(b[1]);
-    let x1 = a[0].saturating_add(a[2]).min(b[0].saturating_add(b[2]));
-    let y1 = a[1].saturating_add(a[3]).min(b[1].saturating_add(b[3]));
-    let w = x1.saturating_sub(x0);
-    let h = y1.saturating_sub(y0);
-    (w > 0 && h > 0).then_some([x0, y0, w, h])
 }
 
 fn srgb_ch_to_linear_f64(c: f64) -> f64 {
@@ -196,7 +258,8 @@ pub(super) fn premul_clear_color(c: Color, target_is_srgb: bool) -> wgpu::Color 
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_scissor, intersect_scissors};
+    use super::clamp_scissor;
+    use crate::wgpu_frame_resources::intersect_scissors;
 
     #[test]
     fn clamp_scissor_rejects_out_of_bounds_and_clamps_partial() {

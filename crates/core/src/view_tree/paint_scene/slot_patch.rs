@@ -2,8 +2,8 @@
 
 mod apply;
 mod reproject;
-pub(super) use self::apply::try_fast_patch_nodes;
 pub(crate) use self::apply::{ScrollSlotCapture, record_scroll_slot_and_thumb};
+pub(super) use self::apply::{SlotPatchScratch, try_fast_patch_nodes};
 
 use self::reproject::{shift_paint_slots, shift_scroll_slots};
 use crate::view_tree::NodeId;
@@ -12,7 +12,8 @@ use crate::view_tree::paint_scene::damage_tracker::bounds_of_primitives_px;
 use crate::view_tree::style_bridge::stacking_env::StackEnv;
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect, ScrollbarWidth};
+use krui_style::{Affine2, Color, ScrollbarWidth};
+use krui_ui_types::DamageRect;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Default)]
@@ -106,7 +107,8 @@ impl ScrollBgFlags {
         let has_grad = p.background_gradient.is_some()
             || p.radial_gradient.is_some()
             || p.conic_gradient.is_some();
-        let has_fb = p.backdrop_blur_px > 0.0 || !p.filter.is_identity();
+        let has_fb =
+            (p.backdrop_blur_px.is_finite() && p.backdrop_blur_px > 0.0) || !p.filter.is_identity();
         let opaque_solid_bg = p.background_color.a == 255
             && effective_opacity >= 0.999
             && !has_grad
@@ -345,7 +347,8 @@ impl PaintSlotTable {
 mod tests {
     use crate::view_tree::ViewTree;
     use krui_scene::PaintScene;
-    use krui_style::{Color, CompiledStyle, DamageTrackingMode, Dimension};
+    use krui_style::{Color, CompiledStyle, Dimension};
+    use krui_ui_types::DamageTrackingMode;
 
     fn make_input_style() -> CompiledStyle {
         let mut s = CompiledStyle::default();

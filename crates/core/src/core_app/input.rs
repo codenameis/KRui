@@ -25,16 +25,6 @@ pub(super) fn dispatch_host_input(app: &mut CoreApp, event: HostInputEvent) -> b
                 .session
                 .enter(|| app.tree.dispatch_pointer_drag(x, y))
         }
-        HostInputEvent::PointerDown { x, y } => {
-            if !x.is_finite() || !y.is_finite() {
-                return false;
-            }
-            app.left_mouse_down = true;
-            app.lifecycle
-                .session
-                .enter(|| app.tree.dispatch_pointer_down(x, y))
-        }
-        HostInputEvent::PointerUp { x, y } => handle_pointer_up(app, x, y),
         HostInputEvent::PointerButton {
             x,
             y,
@@ -85,18 +75,10 @@ pub(super) fn dispatch_host_input(app: &mut CoreApp, event: HostInputEvent) -> b
             .lifecycle
             .session
             .enter(|| app.tree.dispatch_text_input(&text)),
-        HostInputEvent::Backspace => app
-            .lifecycle
-            .session
-            .enter(|| app.tree.dispatch_backspace()),
         HostInputEvent::KeyActivate => app
             .lifecycle
             .session
             .enter(|| app.tree.dispatch_key_activate()),
-        HostInputEvent::KeySpace => app
-            .lifecycle
-            .session
-            .enter(|| app.tree.dispatch_key_space()),
         HostInputEvent::Ime(cmd) => dispatch_ime_command(app, cmd),
         HostInputEvent::FocusNode(node_id) => app
             .lifecycle
@@ -112,20 +94,6 @@ pub(super) fn dispatch_host_input(app: &mut CoreApp, event: HostInputEvent) -> b
             .session
             .enter(|| app.tree.set_caret_visible(visible)),
     }
-}
-
-fn handle_pointer_up(app: &mut CoreApp, x: Option<f32>, y: Option<f32>) -> bool {
-    app.left_mouse_down = false;
-    app.lifecycle.session.enter(|| {
-        let moved = match (x, y) {
-            (Some(px), Some(py)) if px.is_finite() && py.is_finite() => {
-                app.tree.dispatch_pointer_move(px, py)
-            }
-            _ => false,
-        };
-        let released = app.tree.dispatch_pointer_up();
-        moved || released
-    })
 }
 
 fn handle_pointer_button(
@@ -144,6 +112,9 @@ fn handle_pointer_button(
     }
     let ts_ms = now.as_micros() / 1_000;
     app.lifecycle.session.enter(|| {
+        if button == PointerButton::Primary && pressed {
+            let _ = app.tree.stop_scroll_inertia_at_point(pos.0, pos.1);
+        }
         let handled = app
             .tree
             .dispatch_pointer_button(pos, button, pressed, mods, ts_ms);

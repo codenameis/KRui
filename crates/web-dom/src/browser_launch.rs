@@ -134,6 +134,20 @@ pub fn spawn_abortable_local_future(
     })
 }
 
+/// Schedules a discrete UI turn flush on the current microtask queue before the next input (`I10`).
+pub fn schedule_browser_microtask_turn(on_flush: impl FnOnce() + 'static) {
+    wasm_bindgen_futures::spawn_local(async move {
+        on_flush();
+    });
+}
+
+/// Returns `true` when the unified browser `requestAnimationFrame` loop is active (`I11`).
+pub fn is_browser_raf_loop_active() -> bool {
+    RAF_SCHEDULER
+        .try_with(|cell| cell.borrow().is_some())
+        .unwrap_or(false)
+}
+
 /// Schedules a turn flush on the next browser `requestAnimationFrame` callback.
 pub fn schedule_browser_raf_turn() {
     if RAF_SCHEDULER

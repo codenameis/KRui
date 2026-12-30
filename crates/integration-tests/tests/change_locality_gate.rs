@@ -72,7 +72,7 @@ const LEGACY_HISTORY_TESTS: &[&str] = &[
 
 // Measured per-crate ceiling on prod files matching `DrawPrimitive` (ratchet downward over time).
 const DRAW_PRIMITIVE_MATCH_FILE_CEILINGS: &[(&str, usize)] =
-    &[("core", 4), ("renderer", 12), ("scene", 2)];
+    &[("core", 2), ("renderer", 3), ("scene", 2)];
 
 const EXTERNAL_LIB_OWNERS: &[(&str, &[&str])] = &[
     ("taffy", &["krui-css-engine"]),

@@ -5,10 +5,10 @@ use crate::drm_sink::{DrmPixelFormat, DrmPresentSink};
 use crate::evdev_input::{EvdevInputEvent, KioskInputRouter};
 use crate::flush_worker::{FlushWorker, FlushWorkerStats};
 use krui_a11y::AccessTree;
-use krui_host_api::{HostEnvPatch, HostedApp};
+use krui_host_api::{ColdBudget, FrameCommit, HostEnvPatch, HostedApp};
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{FrameRenderStats, GpuResourceLimits};
-use krui_style::{
+use krui_ui_types::{
     ColorDepthBits, DamageRect, DamageTrackingMode, DisplayShape, RootProfileAttrs, TierProfile,
 };
 use krui_ui_types::{FocusableCandidate, NodeId, Size, Timestamp};
@@ -57,6 +57,12 @@ pub struct KioskFrameReport {
     pub stats: FrameRenderStats,
 }
 
+enum KioskRenderMode {
+    CompositorAnim,
+    Damaged,
+    Full,
+}
+
 /// Self-contained embedded kiosk host pairing any [`HostedApp`] with `TinySkiaRenderer`,
 /// partial `DamageTracker`, `hx8357d` `DIRTYFB` commit planning, and background `FlushWorker`.
 pub struct KioskAppHost<A: HostedApp> {
@@ -66,8 +72,11 @@ pub struct KioskAppHost<A: HostedApp> {
     input: KioskInputRouter,
     config: KioskHostConfig,
     timings: BootStageTimings,
+    commit_slot: FrameCommit,
     first_frame_done: bool,
+    had_active_anims: bool,
     elapsed_us: u64,
+    last_presented_at: Timestamp,
     last_render_instant: Option<Instant>,
 }
 
@@ -120,8 +129,16 @@ impl<A: HostedApp> KioskAppHost<A> {
             input,
             config,
             timings,
+            commit_slot: FrameCommit::with_capacity(
+                config.width,
+                config.height,
+                krui_style::Color::TRANSPARENT,
+                256,
+            ),
             first_frame_done: false,
+            had_active_anims: false,
             elapsed_us: 0,
+            last_presented_at: Timestamp::default(),
             last_render_instant: None,
         })
     }
@@ -136,33 +153,110 @@ impl<A: HostedApp> KioskAppHost<A> {
             .map_or(0, |prev| (now - prev).as_micros().min(100_000) as u64);
         self.elapsed_us = self.elapsed_us.saturating_add(dt_us);
         let layout_t0 = Instant::now();
-        let frame = self.app.frame(Timestamp::from_micros(self.elapsed_us));
+        let now_ts = Timestamp::from_micros(self.elapsed_us);
+        self.app.commit(now_ts, &mut self.commit_slot);
         let layout_us = layout_t0.elapsed().as_micros() as u64;
-        let dirty_rects = &frame.damage.rects;
-        let force_full = frame.damage.full_repaint || !self.first_frame_done;
-        let shifts = if force_full {
-            &[][..]
-        } else {
-            frame.damage.scroll_shift.as_slice()
-        };
-        if !force_full && dirty_rects.is_empty() && shifts.is_empty() {
+        let has_tagged_anims =
+            !self.commit_slot.anims.is_empty() && !self.commit_slot.scene.prim_layer_ids.is_empty();
+        let active_anims = has_tagged_anims && self.commit_slot.anims.has_active(now_ts);
+        let use_anim_compose = has_tagged_anims && (active_anims || self.had_active_anims);
+        let dirty_rect_count = self.commit_slot.damage.rects.len();
+        let settling_cleared_anim = self.had_active_anims && !has_tagged_anims;
+        let force_full =
+            self.commit_slot.damage.full_repaint || !self.first_frame_done || settling_cleared_anim;
+        let shifts_empty = self.commit_slot.damage.scroll_shift.is_none();
+        let pending_glyphs = self.renderer.pending_glyphs();
+        if !force_full
+            && !use_anim_compose
+            && !pending_glyphs
+            && (self.commit_slot.scene_unchanged || (dirty_rect_count == 0 && shifts_empty))
+        {
+            if self.first_frame_done {
+                let _ = self.app.run_cold(ColdBudget::post_present_small());
+            }
             return KioskFrameReport {
                 flush_seq: 0,
-                did_relayout: frame.did_relayout,
+                did_relayout: self.commit_slot.did_relayout,
                 damage_rect_count: 0,
                 commit_count: 0,
                 stats: FrameRenderStats::default(),
             };
         }
 
-        let full_rect = [DamageRect::new(0, 0, self.config.width, self.config.height)];
-        let effective_dirty: &[DamageRect] = if force_full { &full_rect } else { dirty_rects };
+        let render_mode = if use_anim_compose {
+            KioskRenderMode::CompositorAnim
+        } else if force_full {
+            KioskRenderMode::Full
+        } else {
+            KioskRenderMode::Damaged
+        };
         let render_t0 = Instant::now();
-        let report = self.renderer.render_scene_damaged_with_shifts_report(
-            frame.scene,
+        let (stats, plan) = self.render_and_plan_frame(now_ts, render_mode);
+        let render_us = render_t0.elapsed().as_micros() as u64;
+
+        let flush_seq = if let Some(rgba8) = self.renderer.framebuffer_rgba() {
+            self.worker
+                .submit_frame(rgba8, self.config.width, self.config.height, &plan.commits)
+        } else {
+            0
+        };
+        if flush_seq > 0 {
+            self.last_presented_at = now_ts;
+            self.app.note_presented(now_ts);
+        }
+
+        let was_first_done = self.first_frame_done;
+        if !self.first_frame_done {
+            self.first_frame_done = true;
+            self.timings.first_layout_us = layout_us;
+            self.timings.first_render_us = render_us;
+        }
+        // [Perf Why]: Defer cold-lane application until after the first frame (<= 120ms warm boot).
+        if was_first_done {
+            let _ = self.app.run_cold(ColdBudget::post_present_small());
+        }
+        KioskFrameReport {
+            flush_seq,
+            did_relayout: self.commit_slot.did_relayout,
+            damage_rect_count: dirty_rect_count,
+            commit_count: plan.commits.len(),
+            stats,
+        }
+    }
+
+    fn render_and_plan_frame(
+        &mut self,
+        now_ts: Timestamp,
+        mode: KioskRenderMode,
+    ) -> (FrameRenderStats, crate::commit_planner::DrmCommitPlan) {
+        let full_rect = [DamageRect::new(0, 0, self.config.width, self.config.height)];
+        let force_full = matches!(
+            mode,
+            KioskRenderMode::CompositorAnim | KioskRenderMode::Full
+        );
+        let shifts = if force_full || self.commit_slot.scene_unchanged {
+            &[][..]
+        } else {
+            self.commit_slot.damage.scroll_shift.as_slice()
+        };
+        let effective_dirty: &[DamageRect] = if force_full {
+            &full_rect
+        } else if self.commit_slot.scene_unchanged {
+            &[][..]
+        } else {
+            &self.commit_slot.damage.rects
+        };
+        let (outcome, report) = self.renderer.render_composed_damaged_report(
+            krui_renderer::CompositorSceneInput {
+                scene: &self.commit_slot.scene,
+                layers: &self.commit_slot.layers,
+                anims: &self.commit_slot.anims,
+                now: now_ts,
+            },
             effective_dirty,
             shifts,
         );
+        self.had_active_anims = outcome.active_anims;
         let plan = if report.did_full_redraw {
             plan_dirtyfb_commits(
                 &full_rect,
@@ -188,28 +282,7 @@ impl<A: HostedApp> KioskAppHost<A> {
                 self.config.split_ratio_x10,
             )
         };
-        let stats = report.stats;
-        let render_us = render_t0.elapsed().as_micros() as u64;
-
-        let flush_seq = if let Some(rgba8) = self.renderer.framebuffer_rgba() {
-            self.worker
-                .submit_frame(rgba8, self.config.width, self.config.height, &plan.commits)
-        } else {
-            0
-        };
-
-        if !self.first_frame_done {
-            self.first_frame_done = true;
-            self.timings.first_layout_us = layout_us;
-            self.timings.first_render_us = render_us;
-        }
-        KioskFrameReport {
-            flush_seq,
-            did_relayout: frame.did_relayout,
-            damage_rect_count: dirty_rects.len(),
-            commit_count: plan.commits.len(),
-            stats,
-        }
+        (report.stats, plan)
     }
 
     /// Blocks until `flush_seq` finishes committing on the background worker.
@@ -236,6 +309,12 @@ impl<A: HostedApp> KioskAppHost<A> {
         self.worker.last_error()
     }
 
+    /// Returns `true` if the renderer left deferred glyphs pending rasterization (I1).
+    #[must_use]
+    pub fn pending_glyphs(&self) -> bool {
+        self.renderer.pending_glyphs()
+    }
+
     /// Dispatches one `evdev` hardware input event into the hosted [`HostedApp`].
     pub fn dispatch_evdev(
         &mut self,
@@ -243,6 +322,7 @@ impl<A: HostedApp> KioskAppHost<A> {
         focusables: &[FocusableCandidate],
         current_focus: Option<NodeId>,
     ) -> bool {
+        self.app.note_presented(self.last_presented_at);
         self.input
             .dispatch(&mut self.app, event, focusables, current_focus)
     }
@@ -428,16 +508,15 @@ mod tests {
         fn poll(&mut self, _now: Timestamp) -> krui_host_api::PollOutcome {
             krui_host_api::PollOutcome::default()
         }
-        fn frame(&mut self, _now: Timestamp) -> krui_host_api::Frame<'_> {
+        fn commit(&mut self, _now: Timestamp, slot: &mut krui_host_api::FrameCommit) {
             let idx = self.frame_idx;
             self.frame_idx = (self.frame_idx + 1).min(1);
-            krui_host_api::Frame {
-                scene: &self.scenes[idx],
-                damage: &self.damages[idx],
-                did_relayout: false,
-                next_frame: krui_host_api::NextFrame::Idle,
-                platform: krui_host_api::PlatformOutput::default(),
-            }
+            slot.scene.copy_from_reusing_capacity(&self.scenes[idx]);
+            slot.damage = self.damages[idx].clone();
+            slot.scene_unchanged = false;
+            slot.did_relayout = false;
+            slot.next_frame = krui_host_api::NextFrame::Idle;
+            slot.platform = krui_host_api::PlatformOutput::default();
         }
         fn set_waker(&mut self, _waker: std::sync::Arc<dyn krui_ui_types::UiWaker>) {}
         fn trim_idle_memory(&mut self) {}
@@ -470,14 +549,11 @@ mod tests {
             };
             s.primitives.push(DrawPrimitive::PushLayer {
                 bounds: vp,
-                clip: Some(vp),
-                clip_radius: 0.0,
-                clip_radii: [0.0; 4],
-                local_clip: None,
-                clip_path: None,
-                perspective: None,
+                clip: Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+                    vp, [0.0; 4],
+                ))),
                 opacity: 1.0,
-                filter: Default::default(),
+                extras: None,
             });
             let colors = [
                 Color::rgb(30, 41, 59),
@@ -494,21 +570,16 @@ mod tests {
                         width: 96.0,
                         height: 24.0,
                     },
-                    clip: Some(vp),
-                    clip_radius: 0.0,
-                    clip_radii: [0.0; 4],
+                    clip: Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+                        vp, [0.0; 4],
+                    ))),
                     transform: krui_style::Affine2::IDENTITY,
                     opacity: 1.0,
                     background_color: col,
-                    background_gradient: None,
-                    radial_gradient: None,
-                    conic_gradient: None,
                     border_color: Color::TRANSPARENT,
                     border_width: 0.0,
-                    border_radius: 0.0,
                     corner_radii: [0.0; 4],
-                    box_shadow: None,
-                    backdrop_blur_px: 0.0,
+                    effects: None,
                 });
             }
             s.primitives.push(DrawPrimitive::PopLayer);
@@ -654,27 +725,23 @@ mod tests {
                     height: 20.0,
                 },
                 clip: None,
-                clip_radius: 0.0,
-                clip_radii: [0.0; 4],
                 transform: Affine2::IDENTITY,
                 opacity: 1.0,
                 background_color: Color::rgb(60, 130, 246),
-                background_gradient: None,
-                radial_gradient: None,
-                conic_gradient: None,
                 border_color: Color::TRANSPARENT,
                 border_width: 0.0,
-                border_radius: 0.0,
                 corner_radii: [0.0; 4],
-                box_shadow: Some(BoxShadow {
-                    offset_x: 0.0,
-                    offset_y: 0.0,
-                    blur_radius: 10.0,
-                    spread_radius: 0.0,
-                    color: Color::rgba(0, 0, 0, 180),
-                    inset: false,
-                }),
-                backdrop_blur_px: 0.0,
+                effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                    box_shadow: Some(BoxShadow {
+                        offset_x: 0.0,
+                        offset_y: 0.0,
+                        blur_radius: 10.0,
+                        spread_radius: 0.0,
+                        color: Color::rgba(0, 0, 0, 180),
+                        inset: false,
+                    }),
+                    ..krui_scene::BoxEffects::default()
+                })),
             });
             s
         };

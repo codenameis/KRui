@@ -31,6 +31,7 @@ mod external_viewport;
 mod gpu_context;
 #[cfg(feature = "gpu")]
 mod gradient_lut_cache;
+mod hot_path_counters;
 #[cfg(feature = "gpu")]
 mod hybrid;
 #[cfg(feature = "gpu")]
@@ -87,7 +88,6 @@ mod wgpu_pipeline;
 mod wgpu_scroll_shift;
 
 use krui_scene::{ActiveBackendKind, FrameRenderStats, PaintScene};
-use std::collections::HashMap;
 #[cfg(feature = "gpu")]
 use std::sync::Arc;
 
@@ -104,18 +104,18 @@ pub use external_viewport::{
 };
 #[cfg(feature = "gpu")]
 pub use gpu_context::GpuContext;
+pub use hot_path_counters::{
+    RendererHotPathSnapshot, renderer_hot_path_counters, reset_renderer_hot_path_counters,
+};
 #[cfg(feature = "gpu")]
 pub use presenter::{SurfacePresenterConfig, WindowSurfacePresenter, select_present_mode};
 #[cfg(feature = "gpu")]
 pub use sdf_instance::SdfQuadInstance;
 #[cfg(feature = "gpu")]
-pub use tessellate::{
-    GpuDrawBatch, GpuVertex, tessellate_scene_for_surface, tessellate_scene_for_surface_batched,
-    tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh,
-    tessellate_scene_with_atlas,
-};
+pub use tessellate::GpuVertex;
 pub use tiny_skia_backend::{
-    DamagedRenderReport, TinySkiaRenderer, convert_rgba8_to_rgb565_le_dithered,
+    DamagedRenderReport, TinySkiaRenderer, convert_packed_rgba8_to_rgb565_le_dithered,
+    convert_rgba8_to_rgb565_le_dithered,
 };
 #[cfg(feature = "gpu")]
 pub use wgpu_backend::WgpuRenderer;
@@ -123,186 +123,118 @@ pub use wgpu_backend::WgpuRenderer;
 pub const ATLAS_SIZE: u32 = 1024;
 pub(crate) const MAX_LAYER_POOL_DEPTH: usize = 16;
 
-fn hash_glyph_mask(w: u32, h: u32, alpha_mask: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in &w.to_le_bytes() {
-        hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-    }
-    for &b in &h.to_le_bytes() {
-        hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-    }
-    for &b in alpha_mask {
-        hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
+/// Whether the renderer's pipelines and initial atlas pages need prewarming (I7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SurfaceReadiness {
+    #[default]
+    Ready,
+    NeedsPrewarm,
 }
 
-/// Persistent shelf-based `R8Unorm` (1 byte per pixel) texture atlas packer and glyph cache.
-///
-/// Reserves the top-left `4x4` region for opaque coverage (`255`) so solid vector geometry and
-/// textured glyphs can be drawn in a single unified `wgpu` render pass without pipeline switches.
-pub struct GlyphAtlasPacker {
-    pub pixels: Vec<u8>,
-    cursor_x: u32,
-    cursor_y: u32,
-    row_height: u32,
-    pub dirty_min_y: u32,
-    pub dirty_max_y: u32,
-    pub dirty_rows: u32,
-    pub uploaded_rows: u32,
-    pub overflow_pending: bool,
-    pub epoch: u64,
-    glyph_cache: HashMap<u64, [f32; 4]>,
-}
-
-impl Default for GlyphAtlasPacker {
-    fn default() -> Self {
-        Self::new()
+impl SurfaceReadiness {
+    #[inline]
+    #[must_use]
+    pub const fn needs_prewarm(self) -> bool {
+        matches!(self, Self::NeedsPrewarm)
     }
 }
 
-impl GlyphAtlasPacker {
-    pub fn new() -> Self {
-        let mut pixels = vec![0_u8; (ATLAS_SIZE * ATLAS_SIZE) as usize];
-        for y in 0..4 {
-            let row_start = (y * ATLAS_SIZE) as usize;
-            pixels[row_start..row_start + 4].fill(255);
-        }
-        Self {
-            pixels,
-            cursor_x: 6,
-            cursor_y: 0,
-            row_height: 6,
-            dirty_min_y: 0,
-            dirty_max_y: 6,
-            dirty_rows: 6,
-            uploaded_rows: 0,
-            overflow_pending: false,
-            epoch: 1,
-            glyph_cache: HashMap::with_capacity(512),
-        }
+/// Whether a compositor frame was actually presented to the display surface (I2, I7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentStatus {
+    #[default]
+    Presented,
+    Deferred,
+}
+
+/// Summary of the most recent render pass's damage scope for diagnostics and tests (I1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LastDamageSummary {
+    pub did_full_redraw: bool,
+    pub rendered_area_px: u64,
+}
+
+/// Outcome returned by a compositor frame pass for scheduling and recovery (I1, I2, I7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComposeOutcome {
+    pub presented_at: krui_ui_types::Timestamp,
+    pub pending_glyphs: bool,
+    pub active_anims: bool,
+    pub readiness: SurfaceReadiness,
+    pub status: PresentStatus,
+    pub stats: FrameRenderStats,
+}
+
+impl ComposeOutcome {
+    #[inline]
+    #[must_use]
+    pub const fn needs_prewarm(&self) -> bool {
+        self.readiness.needs_prewarm()
     }
 
-    /// Evicts all glyphs at a frame boundary if `overflow_pending` was triggered, incrementing `epoch`.
-    pub fn begin_frame(&mut self) {
-        if self.overflow_pending {
-            self.reset_frame();
-        }
+    #[inline]
+    #[must_use]
+    pub const fn was_presented(&self) -> bool {
+        matches!(self.status, PresentStatus::Presented)
     }
 
-    pub fn reset_frame(&mut self) {
-        let rows_to_clear = self.dirty_rows.max(self.uploaded_rows).min(ATLAS_SIZE);
-        let bytes_to_clear = (rows_to_clear * ATLAS_SIZE) as usize;
-        self.pixels[..bytes_to_clear].fill(0);
-        for y in 0..4 {
-            let row_start = (y * ATLAS_SIZE) as usize;
-            self.pixels[row_start..row_start + 4].fill(255);
-        }
-        self.cursor_x = 6;
-        self.cursor_y = 0;
-        self.row_height = 6;
-        self.dirty_min_y = 0;
-        self.dirty_max_y = 6;
-        self.dirty_rows = 6;
-        self.uploaded_rows = 0;
-        self.overflow_pending = false;
-        self.epoch = self.epoch.wrapping_add(1);
-        self.glyph_cache.clear();
+    #[inline]
+    #[must_use]
+    pub const fn needs_retry(&self) -> bool {
+        self.needs_prewarm() || !self.was_presented()
     }
+}
 
-    /// Returns the number of unique glyphs currently cached in the atlas.
-    pub fn cached_glyph_count(&self) -> usize {
-        self.glyph_cache.len()
+pub(crate) fn accumulate_pending_damage(
+    acc: &mut Vec<krui_ui_types::DamageRect>,
+    rect: krui_ui_types::DamageRect,
+) {
+    if rect.is_empty() {
+        return;
     }
+    let union_rect = |a: krui_ui_types::DamageRect, b: krui_ui_types::DamageRect| {
+        let x0 = a.x.min(b.x);
+        let y0 = a.y.min(b.y);
+        let x1 = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
+        let y1 =
+            a.y.saturating_add(a.height)
+                .max(b.y.saturating_add(b.height));
+        krui_ui_types::DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+    };
+    let is_full = acc.len() >= 64;
+    if let Some(last) = acc.last_mut() {
+        let u = union_rect(*last, rect);
+        let area_u = u64::from(u.width) * u64::from(u.height);
+        let area_sum = u64::from(last.width) * u64::from(last.height)
+            + u64::from(rect.width) * u64::from(rect.height);
+        if is_full || area_u <= area_sum.saturating_mul(2) {
+            *last = u;
+            return;
+        }
+    }
+    acc.push(rect);
+}
 
-    #[cfg(feature = "gpu")]
-    pub(crate) fn lookup_glyph_uv(&self, cache_key: u64) -> Option<[f32; 4]> {
-        (cache_key != 0)
-            .then(|| self.glyph_cache.get(&cache_key).copied())
-            .flatten()
+pub(crate) fn merge_pending_damage(
+    dirty: &[krui_ui_types::DamageRect],
+    pending: &[krui_ui_types::DamageRect],
+) -> Option<Vec<krui_ui_types::DamageRect>> {
+    if pending.is_empty() {
+        return None;
     }
+    let mut merged = Vec::with_capacity(dirty.len() + pending.len());
+    merged.extend_from_slice(dirty);
+    merged.extend_from_slice(pending);
+    Some(merged)
+}
 
-    /// Looks up or packs a glyph alpha mask by its stable `cache_key` (no per-byte hashing!).
-    ///
-    /// Never clears the atlas mid-frame so earlier glyph UVs emitted in the same frame remain valid.
-    pub fn pack_glyph_by_key(
-        &mut self,
-        cache_key: u64,
-        w: u32,
-        h: u32,
-        alpha_mask: &[u8],
-    ) -> Option<[f32; 4]> {
-        if w == 0 || h == 0 || w > ATLAS_SIZE.saturating_sub(4) || h > ATLAS_SIZE.saturating_sub(4)
-        {
-            return None;
-        }
-        let key = if cache_key != 0 {
-            cache_key
-        } else {
-            hash_glyph_mask(w, h, alpha_mask)
-        };
-        if let Some(&uv) = self.glyph_cache.get(&key) {
-            return Some(uv);
-        }
-        if self.cursor_x.saturating_add(w).saturating_add(2) > ATLAS_SIZE {
-            self.cursor_x = 0;
-            self.cursor_y = self
-                .cursor_y
-                .saturating_add(self.row_height)
-                .saturating_add(2);
-            self.row_height = 0;
-        }
-        if self.cursor_y.saturating_add(h).saturating_add(2) > ATLAS_SIZE {
-            self.overflow_pending = true;
-            return None;
-        }
-        let (gx, gy) = (self.cursor_x + 1, self.cursor_y + 1);
-        self.cursor_x += w + 2;
-        self.row_height = self.row_height.max(h);
-        self.record_dirty_shelf(gy, h);
-        self.blit_glyph_rows(gx, gy, w, h, alpha_mask);
-        let inv = 1.0 / ATLAS_SIZE as f32;
-        let uv = [
-            gx as f32 * inv,
-            gy as f32 * inv,
-            (gx + w) as f32 * inv,
-            (gy + h) as f32 * inv,
-        ];
-        self.glyph_cache.insert(key, uv);
-        Some(uv)
-    }
-
-    fn record_dirty_shelf(&mut self, gy: u32, h: u32) {
-        let new_bottom = (gy + h + 2).min(ATLAS_SIZE);
-        if self.dirty_max_y <= self.dirty_min_y {
-            self.dirty_min_y = gy;
-            self.dirty_max_y = new_bottom;
-        } else {
-            self.dirty_min_y = self.dirty_min_y.min(gy);
-            self.dirty_max_y = self.dirty_max_y.max(new_bottom);
-        }
-        self.dirty_rows = self.dirty_rows.max(new_bottom);
-    }
-
-    fn blit_glyph_rows(&mut self, gx: u32, gy: u32, w: u32, h: u32, alpha_mask: &[u8]) {
-        for row in 0..h {
-            let src_row = (row * w) as usize;
-            let dst_row = ((gy + row) * ATLAS_SIZE + gx) as usize;
-            let copy_len = (src_row + w as usize)
-                .min(alpha_mask.len())
-                .saturating_sub(src_row);
-            if copy_len > 0 {
-                self.pixels[dst_row..dst_row + copy_len]
-                    .copy_from_slice(&alpha_mask[src_row..src_row + copy_len]);
-            }
-        }
-    }
-
-    /// Looks up or packs a glyph alpha mask into the atlas and returns normalized `[u0, v0, u1, v1]`.
-    pub fn pack_glyph(&mut self, w: u32, h: u32, alpha_mask: &[u8]) -> Option<[f32; 4]> {
-        let key = hash_glyph_mask(w, h, alpha_mask);
-        self.pack_glyph_by_key(key, w, h, alpha_mask)
-    }
+/// Borrowed frame inputs for compositor animation evaluation without mutating the source scene.
+#[derive(Clone, Copy)]
+pub struct CompositorSceneInput<'a> {
+    pub scene: &'a PaintScene,
+    pub layers: &'a krui_scene::LayerPropsTable,
+    pub anims: &'a krui_scene::CompositorAnimBatch,
+    pub now: krui_ui_types::Timestamp,
 }
 
 /// Architectural boundary trait for KRui rendering backends (Section 3.5 & Section 12).
@@ -328,11 +260,53 @@ pub trait RendererBackend {
     fn render_scene_damaged(
         &mut self,
         scene: &PaintScene,
-        dirty: &[krui_style::DamageRect],
+        dirty: &[krui_ui_types::DamageRect],
         scroll_shifts: &[krui_scene::ScrollShiftHint],
     ) -> FrameRenderStats {
         let _ = (dirty, scroll_shifts);
         self.render_scene(scene)
+    }
+
+    /// Evaluates closed-form compositor animations at `now` and renders without mutating `scene`.
+    fn compose_scene_with_anims(
+        &mut self,
+        scene: &PaintScene,
+        layers: &krui_scene::LayerPropsTable,
+        anims: &krui_scene::CompositorAnimBatch,
+        now: krui_ui_types::Timestamp,
+    ) -> ComposeOutcome {
+        let _ = (layers, anims);
+        let stats = self.render_scene(scene);
+        ComposeOutcome {
+            presented_at: now,
+            pending_glyphs: false,
+            active_anims: false,
+            readiness: SurfaceReadiness::Ready,
+            status: PresentStatus::Presented,
+            stats,
+        }
+    }
+
+    /// Evaluates compositor animations at `input.now`, rendering full viewport while active
+    /// and incremental damaged rects once settled so settled layers never snap back.
+    fn compose_scene_with_anims_damaged(
+        &mut self,
+        input: CompositorSceneInput<'_>,
+        dirty: &[krui_ui_types::DamageRect],
+        scroll_shifts: &[krui_scene::ScrollShiftHint],
+    ) -> ComposeOutcome {
+        let _ = (dirty, scroll_shifts);
+        self.compose_scene_with_anims(input.scene, input.layers, input.anims, input.now)
+    }
+
+    /// Returns `true` if the most recent render pass left unrasterized deferred glyphs pending (I1).
+    fn pending_glyphs(&self) -> bool {
+        false
+    }
+
+    /// Returns damage coverage metadata for the most recent render pass (I1).
+    fn last_damage_summary(&self) -> LastDamageSummary {
+        LastDamageSummary::default()
     }
 
     /// Waits for all submitted GPU work on this backend to complete (no-op on CPU backends).

@@ -55,8 +55,12 @@ impl<'a> WebDomTreeBridge<'a> {
 fn push_and_wake(
     queue: &Rc<RefCell<Vec<DispatchedEvent>>>,
     waker: &Option<Arc<dyn UiWaker>>,
+    alive: &std::cell::Cell<bool>,
     event: DispatchedEvent,
 ) {
+    if !alive.get() {
+        return;
+    }
     queue.borrow_mut().push(event);
     if let Some(w) = waker {
         w.wake();
@@ -87,6 +91,19 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
             parent.map(to_dom_id),
             to_dom_id(anchor),
             &dom_nodes,
+        );
+    }
+
+    fn insert_before(
+        &mut self,
+        parent: Option<BridgeNodeId>,
+        node: BridgeNodeId,
+        reference: BridgeNodeId,
+    ) {
+        let _ = self.tree.insert_node_in_tree(
+            parent.map(to_dom_id),
+            to_dom_id(node),
+            Some(to_dom_id(reference)),
         );
     }
 
@@ -126,13 +143,23 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
         target: EventTargetId,
     ) {
         let dom_id = to_dom_id(node);
+        let alive = self
+            .tree
+            .inner
+            .borrow()
+            .nodes
+            .get(&dom_id)
+            .map(|m| Rc::clone(&m.alive))
+            .unwrap_or_else(|| Rc::new(std::cell::Cell::new(false)));
         let notify = |ev: EventKind| {
             let queue = Rc::clone(&self.events);
             let waker = self.waker.clone();
+            let alive = Rc::clone(&alive);
             move || {
                 push_and_wake(
                     &queue,
                     &waker,
+                    &alive,
                     DispatchedEvent {
                         target,
                         kind: ev.clone(),
@@ -143,10 +170,12 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
         let text = |mk: fn(String) -> EventKind| {
             let queue = Rc::clone(&self.events);
             let waker = self.waker.clone();
+            let alive = Rc::clone(&alive);
             move |val: String| {
                 push_and_wake(
                     &queue,
                     &waker,
+                    &alive,
                     DispatchedEvent {
                         target,
                         kind: mk(val),
@@ -173,6 +202,26 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
     fn drain_events(&mut self) -> Vec<DispatchedEvent> {
         let mut guard = self.events.borrow_mut();
         std::mem::take(&mut *guard)
+    }
+
+    fn bind_canvas(
+        &mut self,
+        node: BridgeNodeId,
+        mode: krui_ui_types::CanvasRedrawMode,
+        draw: krui_ui_types::CanvasDraw,
+    ) {
+        self.tree
+            .set_canvas_draw_with_mode(to_dom_id(node), mode, draw);
+    }
+
+    fn instantiate_static(
+        &mut self,
+        parent: Option<BridgeNodeId>,
+        template_id: &'static str,
+    ) -> Option<BridgeNodeId> {
+        self.tree
+            .instantiate_static(parent.map(to_dom_id), template_id)
+            .map(to_bridge_id)
     }
 }
 

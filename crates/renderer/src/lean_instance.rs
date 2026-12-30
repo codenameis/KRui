@@ -104,7 +104,7 @@ fn try_pack_fixed16(v: f32) -> Option<u32> {
         return None;
     }
     let q = (v * 16.0).round();
-    if (q / 16.0 - v).abs() > 1e-4 {
+    if (q / 16.0 - v).abs() > (1.0 / 32.0) + 1e-4 {
         return None;
     }
     Some(q as u32)
@@ -178,7 +178,7 @@ impl LeanQuadInstance {
     /// Returns the conservative expanded physical bounds matching `vs_lean`.
     pub(crate) fn expanded_bounds(&self, phys_w: f32, phys_h: f32) -> [f32; 4] {
         let kind = self.border_opacity_flags[1] & 0xFF;
-        let pad = if kind == KIND_STYLED_BOX { 3.5 } else { 2.5 };
+        let pad = if kind == KIND_STYLED_BOX { 1.5 } else { 1.0 };
         [
             (self.box_rect[0] - pad).floor().clamp(0.0, phys_w),
             (self.box_rect[1] - pad).floor().clamp(0.0, phys_h),
@@ -247,7 +247,7 @@ impl LeanQuadInstance {
         let x1 = (rect.x + rect.width) * s + tx;
         let y1 = (rect.y + rect.height) * s + ty;
         let box_rect = [x0, y0, x1, y1];
-        if !quad_visible_in_viewport(box_rect, 3.5, sf.phys_w, sf.phys_h) {
+        if !quad_visible_in_viewport(box_rect, 1.5, sf.phys_w, sf.phys_h) {
             return LeanEncodeResult::Empty;
         }
         let r4 = normalize_radii_4(
@@ -323,7 +323,7 @@ impl LeanQuadInstance {
         let x0 = ox_phys + (g.x * s).round();
         let y0 = oy_phys + (g.y * s).round();
         let box_rect = [x0, y0, x0 + gw, y0 + gh];
-        if !quad_visible_in_viewport(box_rect, 2.5, sf.phys_w, sf.phys_h) {
+        if !quad_visible_in_viewport(box_rect, 1.0, sf.phys_w, sf.phys_h) {
             return LeanEncodeResult::Empty;
         }
         let [u0, v0, u1, v1] = slot.texel_rect;
@@ -361,6 +361,59 @@ mod tests {
     fn lean_quad_instance_size_is_64_bytes() {
         assert_eq!(std::mem::size_of::<LeanQuadInstance>(), 64);
         assert_eq!(std::mem::size_of::<FrameUniform>(), 32);
+    }
+
+    #[test]
+    fn lean_packs_pill_radii_and_fractional_dpi_without_sdf_fallback() {
+        let pill_spec = BoxInstanceSpec {
+            rect: LayoutRect {
+                x: 10.0,
+                y: 10.0,
+                width: 120.0,
+                height: 36.0,
+            },
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::rgb(37, 99, 235),
+            background_gradient: None,
+            radial_gradient: None,
+            conic_gradient: None,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            border_radius: 9999.0,
+            corner_radii: [0.0; 4],
+        };
+        for scale in [1.0_f32, 1.2, 1.25, 1.333] {
+            let sf = SurfaceFrameTransform {
+                surface_scale: scale,
+                glyph_raster_scale: scale,
+                phys_w: 800.0,
+                phys_h: 600.0,
+            };
+            assert!(
+                matches!(
+                    LeanQuadInstance::try_from_styled_box(&pill_spec, sf),
+                    LeanEncodeResult::Lean(_)
+                ),
+                "pill box at scale={scale} must stay on 64B Lean path"
+            );
+            let frac_spec = BoxInstanceSpec {
+                border_radius: 6.0,
+                border_width: 1.0,
+                border_color: Color::WHITE,
+                ..pill_spec
+            };
+            assert!(
+                matches!(
+                    LeanQuadInstance::try_from_styled_box(&frac_spec, sf),
+                    LeanEncodeResult::Lean(_)
+                ),
+                "fractional DPI bordered box at scale={scale} must stay on 64B Lean path"
+            );
+        }
     }
 
     fn readback_rgba8(ctx: &GpuContext, tex: &wgpu::Texture, w: u32, h: u32) -> Vec<u8> {
@@ -613,6 +666,7 @@ mod tests {
             ctx,
             SubmitTarget {
                 view,
+                view_cache_key: None,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 vp_size: (w, h),
                 sampleable: true,

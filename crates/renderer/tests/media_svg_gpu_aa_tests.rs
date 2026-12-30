@@ -37,8 +37,6 @@ fn push_canvas_scene(
     scene.primitives.push(DrawPrimitive::CanvasBatch {
         viewport,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform,
         opacity: 1.0,
         commands: Arc::from(commands),
@@ -191,14 +189,14 @@ fn make_checkerboard_image(size: u32) -> DecodedImage {
 fn push_image(scene: &mut PaintScene, rect: LayoutRect, transform: Affine2, img: DecodedImage) {
     scene.primitives.push(DrawPrimitive::Image {
         rect,
-        uv_rect: [0.0, 0.0, 1.0, 1.0],
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform,
         opacity: 1.0,
-        border_radius: 0.0,
-        source: ImageSource::Decoded(img),
+        payload: Arc::new(krui_scene::ImagePayload {
+            source: ImageSource::Decoded(img),
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            border_radius: 0.0,
+        }),
     });
 }
 

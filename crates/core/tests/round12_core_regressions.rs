@@ -4,7 +4,6 @@ use krui_core::{ElementRoleFlags, ViewTree};
 use krui_scene::DrawPrimitive;
 use krui_signals::{Scope, Signal};
 use krui_style::Dimension;
-use krui_ui_types::NodeId;
 
 fn elem(
     tree: &mut ViewTree,
@@ -335,45 +334,6 @@ fn round13_close_dialog_closes_descendant_open_popovers() {
 }
 
 #[test]
-fn round13_router_direct_dead_anchor_unmount_leaks_zero_nodes() {
-    use krui_core::{Router, RouterOutlet, ViewFragment};
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    let mut tree = ViewTree::new();
-    let root = elem(&mut tree, None, "div");
-    let anchor_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
-    let anchor_clone = Rc::clone(&anchor_slot);
-    let router = Router::new("a", move |r: &&'static str| {
-        if *r == "b" {
-            let ac = Rc::clone(&anchor_clone);
-            ViewFragment::new(move |t: &mut ViewTree, parent: Option<NodeId>| {
-                let node = elem(t, parent, "div");
-                if let Some(a) = ac.get() {
-                    let _ = t.unmount(a);
-                }
-                vec![node]
-            })
-        } else {
-            ViewFragment::new(|t: &mut ViewTree, parent: Option<NodeId>| {
-                vec![elem(t, parent, "div")]
-            })
-        }
-    });
-    let ids = RouterOutlet::__krui_props_builder()
-        .router(router.clone())
-        .build_props()
-        .mount(&mut tree, Some(root));
-    anchor_slot.set(Some(ids[0]));
-    router.navigator().push("b");
-    assert_eq!(
-        tree.node_count(),
-        1,
-        "only root should remain after anchor unmount during route mount"
-    );
-}
-
-#[test]
 fn round14_dialog_open_attr_close_and_role_switch_secret_cleanup() {
     let mut tree = ViewTree::new();
     tree.set_unstyled(true);
@@ -432,6 +392,7 @@ fn round14_static_text_clears_ime_data_uri_case_and_paint_nan_guard() {
         "src",
         "DATA:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>",
     );
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     assert!(tree.node_media_error(img).is_none());
 
     let box_n = elem(&mut tree, None, "div");

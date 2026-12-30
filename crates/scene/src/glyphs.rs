@@ -48,10 +48,24 @@ pub struct DecodedGlyphBitmap {
     pub is_color: bool,
 }
 
+/// Default maximum uncached glyphs rasterized per compose frame (Invariant I1).
+pub const DEFAULT_GLYPH_RASTER_BUDGET: u32 = 256;
+
+/// Three-state glyph resolution distinguishing budget/async deferral from permanent absence (I1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GlyphResolve {
+    /// Decoded bitmap is ready for atlas packing / blitting.
+    Ready(DecodedGlyphBitmap),
+    /// Deferred until a subsequent compose pass (retry on next vsync without a UI turn).
+    Pending,
+    /// Glyph does not exist in the source and must not trigger retries.
+    Missing,
+}
+
 /// Run-scoped on-demand glyph bitmap provider attached once per `DrawPrimitive::TextGlyphs`.
 pub trait DeferredGlyphSource: Send + Sync + std::fmt::Debug {
     /// Resolves the decoded bitmap for glyph `glyph_index` matching `cache_key`.
-    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> Option<DecodedGlyphBitmap>;
+    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> GlyphResolve;
 }
 
 /// In-memory [`DeferredGlyphSource`] backed by a shared slice of `(cache_key, bitmap)` entries.
@@ -79,11 +93,13 @@ impl InlineGlyphSource {
 }
 
 impl DeferredGlyphSource for InlineGlyphSource {
-    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> Option<DecodedGlyphBitmap> {
+    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> GlyphResolve {
         self.entries
             .get(glyph_index)
             .filter(|(k, _)| *k == cache_key)
             .or_else(|| self.entries.iter().find(|(k, _)| *k == cache_key))
-            .map(|(_, bitmap)| bitmap.clone())
+            .map_or(GlyphResolve::Missing, |(_, bitmap)| {
+                GlyphResolve::Ready(bitmap.clone())
+            })
     }
 }

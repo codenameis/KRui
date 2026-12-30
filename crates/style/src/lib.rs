@@ -1,6 +1,6 @@
 //! # `krui-style`
 //!
-//! Pure CSS value representation types shared across `krui-stylo-bridge`, `krui-layout`,
+//! Pure CSS value representation types shared across `krui-css-engine`,
 //! `krui-text`, `krui-core`, and `krui-renderer` (`LayoutStyle`, `TextStyle`, `PaintStyle`,
 //! `KeyframesDef`, `FontFaceRule`, `HtmlTag`), plus BiDi text sanitization.
 
@@ -42,7 +42,6 @@ mod keyframes;
 mod layout_rect;
 mod origin_axis;
 mod paint_style;
-mod profile;
 mod rich_span;
 mod shadow_stack;
 mod standalone_transform;
@@ -103,10 +102,6 @@ pub use keyframes::{
 };
 pub use layout_rect::LayoutRect;
 pub use paint_style::{BoxShadow, LinearGradient, ObjectFit, PaintStyle, UserSelect};
-pub use profile::{
-    ColorDepthBits, DamageRect, DamageTrackingMode, DisplayShape, DynamicSlotId, FramePacingMode,
-    RootProfileAttrs, TierProfile,
-};
 pub use rich_span::{PseudoElementSpec, StyledTextSpan};
 pub use shadow_stack::{MAX_BOX_SHADOW_LAYERS, ShadowStack};
 pub use standalone_transform::{OriginAxis, StandaloneTransform, TranslateAxis};

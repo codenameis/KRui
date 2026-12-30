@@ -16,7 +16,8 @@ use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_scene::{DrawPrimitive, PaintScene, ResolvedConicGradient, ResolvedRadialGradient};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
+use krui_style::{Affine2, Color};
+use krui_ui_types::{DamageRect, DamageTrackingMode};
 
 /// Minimum highlight box height (logical px).
 pub const MIN_TEXT_HIGHLIGHT_HEIGHT_PX: f32 = 12.0;
@@ -63,7 +64,7 @@ fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
         text_engine,
         ..
     } = inner;
-    layout_engine.compute_if_dirty_with_stylo(style.stylo(), vw, vh, |ctx, max_w| {
+    let ran = layout_engine.compute_if_dirty_with_stylo(style.stylo(), vw, vh, |ctx, max_w| {
         let mw = if ctx.single_line { None } else { max_w };
         if let Some(spans) = ctx.rich_spans.as_deref().filter(|s| !s.is_empty()) {
             text_engine.measure_rich_text(spans, &ctx.text_style, mw)
@@ -72,7 +73,11 @@ fn run_layout_pass(inner: &mut ViewTreeInner, vw: f32, vh: f32) -> bool {
         } else {
             text_engine.measure_styled_text(&ctx.text, &ctx.text_style, mw)
         }
-    })
+    });
+    if ran {
+        crate::hot_path_counters::record_layout_visit();
+    }
+    ran
 }
 
 fn update_all_world_rects_timed(inner: &mut ViewTreeInner) -> u64 {
@@ -186,23 +191,17 @@ pub(crate) fn push_flat_box(scene: &mut PaintScene, spec: FlatBoxSpec) {
         color,
         border_radius,
     } = spec;
+    let clip_arc = scene.intern_clip(clip.rect, clip.radii);
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect,
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
+        clip: clip_arc,
         transform,
         opacity,
         background_color: color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius,
         corner_radii: [border_radius; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
 }
 
@@ -220,7 +219,7 @@ pub(super) fn paint_has_base_box_visuals(
         || p.box_shadow.is_some()
         || p.secondary_shadow.is_some()
         || p.shadow_stack.has_visible()
-        || p.backdrop_blur_px > 0.0
+        || (p.backdrop_blur_px.is_finite() && p.backdrop_blur_px > 0.0)
 }
 
 pub(crate) fn paint_has_box_visuals(
@@ -231,7 +230,7 @@ pub(crate) fn paint_has_box_visuals(
 }
 
 pub(super) fn node_needs_group_opacity(inner: &ViewTreeInner, f: &NodePaintFrame) -> bool {
-    if f.effective_paint.opacity >= 0.999 {
+    if f.effective_paint.opacity >= 0.999 && !inner.dirty.has_compositor_opacity_for(f.node_id) {
         return false;
     }
     if f.child_len > 0 {
@@ -342,28 +341,27 @@ pub(crate) struct NodePaintFrame {
 
 /// Emits backdrop blur onto parent framebuffer before entering an `opacity < 1.0` group layer.
 pub(super) fn emit_backdrop_blur_prelayer(f: &mut NodePaintFrame, scene: &mut PaintScene) {
-    if f.self_visible && f.effective_paint.backdrop_blur_px > 0.5 {
+    if f.self_visible
+        && f.effective_paint.backdrop_blur_px.is_finite()
+        && f.effective_paint.backdrop_blur_px > 0.5
+    {
         let corners = f
             .effective_paint
             .resolve_corner_radii(f.world_rect.width, f.world_rect.height);
-        let max_r = corners.into_iter().fold(0.0_f32, f32::max);
+        let clip_arc = scene.intern_clip(f.clip.rect, f.clip.radii);
         scene.primitives.push(DrawPrimitive::StyledBox {
             rect: f.world_rect,
-            clip: f.clip.rect,
-            clip_radius: f.clip.max_radius(),
-            clip_radii: f.clip.radii,
+            clip: clip_arc,
             transform: f.effective_transform,
             opacity: f.effective_opacity,
             background_color: Color::TRANSPARENT,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: max_r,
             corner_radii: corners,
-            box_shadow: None,
-            backdrop_blur_px: f.effective_paint.backdrop_blur_px,
+            effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                backdrop_blur_px: f.effective_paint.backdrop_blur_px,
+                ..krui_scene::BoxEffects::default()
+            })),
         });
         f.effective_paint.backdrop_blur_px = 0.0;
     }

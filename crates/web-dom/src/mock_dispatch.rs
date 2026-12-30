@@ -44,6 +44,11 @@ impl MockDomBackend {
         &self.stylesheets
     }
 
+    /// Returns the most recent submitted 2D [`CanvasCommand`] slice for `id`.
+    pub fn canvas_commands(&self, id: DomNodeId) -> Option<&[krui_ui_types::CanvasCommand]> {
+        self.nodes.get(&id).map(|n| n.canvas_commands.as_slice())
+    }
+
     /// Returns registered embedded font keys.
     pub fn font_keys(&self) -> Vec<&str> {
         self.fonts.keys().map(String::as_str).collect()
@@ -56,6 +61,18 @@ impl MockDomBackend {
             .filter(|((nid, _), (kind, _))| {
                 *nid == id && matches!(*kind, DomEventKind::Click | DomEventKind::ClickStop)
             })
+            .filter_map(|(_, (_, cb))| match cb {
+                DomEventCallback::Notify(f) => Some(f.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Returns registered `blur` handlers on `id` for tombstone/re-entrancy testing (`T7`).
+    pub fn blur_handlers(&self, id: DomNodeId) -> Vec<std::rc::Rc<dyn Fn()>> {
+        self.listeners
+            .iter()
+            .filter(|((nid, _), (kind, _))| *nid == id && *kind == DomEventKind::Blur)
             .filter_map(|(_, (_, cb))| match cb {
                 DomEventCallback::Notify(f) => Some(f.clone()),
                 _ => None,
@@ -142,22 +159,89 @@ impl MockDomBackend {
         }
     }
 
-    /// Dispatches a text `input` event on `id`, skipping callbacks if IME composing is active.
+    /// Dispatches a text `input` event on `id`, skipping callbacks if IME composing is active
+    /// and suppressing Safari/Firefox duplicate `input` right after `compositionend` (`E8`).
     pub fn dispatch_input(&mut self, id: DomNodeId, text: &str) {
-        let is_composing = self
-            .nodes
-            .get(&id)
-            .is_some_and(|n| n.ime_state == crate::mock_backend::MockImeState::Composing);
-        if let Some(node) = self.nodes.get_mut(&id) {
-            node.value = text.to_string();
-        }
-        if is_composing {
+        let (is_composing, sup_dup) = self.nodes.get_mut(&id).map_or((false, false), |n| {
+            let comp = n.ime_state == crate::mock_backend::MockImeState::Composing;
+            let dup = if n.ime_state == crate::mock_backend::MockImeState::JustEnded {
+                n.ime_state = crate::mock_backend::MockImeState::Idle;
+                true
+            } else {
+                false
+            };
+            n.value = text.to_string();
+            (comp, dup)
+        });
+        if is_composing || sup_dup {
             return;
         }
         self.fire_text_handlers(id, DomEventKind::Input, text);
     }
 
+    /// Dispatches a checkbox/radio `input` + `change` toggle using `"true"`/`"false"` payloads (`E3`).
+    pub fn dispatch_checked_input(&mut self, id: DomNodeId, checked: bool) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.checked = checked;
+        }
+        let payload = if checked { "true" } else { "false" };
+        self.fire_text_handlers(id, DomEventKind::Input, payload);
+        self.fire_text_handlers(id, DomEventKind::Change, payload);
+    }
+
+    /// Dispatches a `change` event on `id` with `value`.
+    pub fn dispatch_change(&mut self, id: DomNodeId, value: &str) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.value = value.to_string();
+        }
+        self.fire_text_handlers(id, DomEventKind::Change, value);
+    }
+
+    /// Dispatches a `<form>` `submit` event on `form_id`.
+    pub fn dispatch_submit(&self, form_id: DomNodeId) {
+        let handlers: Vec<_> = self
+            .listeners
+            .iter()
+            .filter(|((nid, _), (k, _))| *nid == form_id && *k == DomEventKind::Submit)
+            .map(|(_, (_, cb))| cb.clone())
+            .collect();
+        for cb in handlers {
+            if let DomEventCallback::Notify(f) = cb {
+                f();
+            }
+        }
+    }
+
+    /// Simulates `<form @reset>`: restores descendant controls to initial values/checked then fires `Reset` (`E5`).
+    pub fn dispatch_reset(&mut self, form_id: DomNodeId) {
+        let mut stack = vec![form_id];
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = self.nodes.get_mut(&nid) {
+                if let Some(init_v) = node.initial_value.clone() {
+                    node.value = init_v;
+                }
+                if let Some(init_c) = node.initial_checked {
+                    node.checked = init_c;
+                }
+                stack.extend(node.children.iter().copied());
+            }
+        }
+        let handlers: Vec<_> = self
+            .listeners
+            .iter()
+            .filter(|((nid, _), (k, _))| *nid == form_id && *k == DomEventKind::Reset)
+            .map(|(_, (_, cb))| cb.clone())
+            .collect();
+        for cb in handlers {
+            if let DomEventCallback::Notify(f) = cb {
+                f();
+            }
+        }
+    }
+
     /// Simulates IME `compositionstart` -> intermediate `input` (suppressed) -> `compositionend`.
+    /// Suppresses `@input` if cancelled (value unchanged from `compositionstart`) and applies any
+    /// stashed programmatic `pending_value` after composition ends (`E8`).
     pub fn dispatch_ime_composition_input(
         &mut self,
         id: DomNodeId,
@@ -166,34 +250,76 @@ impl MockDomBackend {
     ) {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.ime_state = crate::mock_backend::MockImeState::Composing;
+            node.comp_start_value = Some(node.value.clone());
             node.value = preedit.to_string();
         }
         self.dispatch_input(id, preedit);
-        if let Some(node) = self.nodes.get_mut(&id) {
-            node.ime_state = crate::mock_backend::MockImeState::Idle;
-            node.value = committed.to_string();
+        let emit_value = if let Some(node) = self.nodes.get_mut(&id) {
+            node.ime_state = crate::mock_backend::MockImeState::JustEnded;
+            let start = node.comp_start_value.take();
+            if let Some(pending) = node.pending_value.take() {
+                node.value = pending;
+                None
+            } else {
+                node.value = committed.to_string();
+                (start.as_deref() != Some(committed)).then(|| committed.to_string())
+            }
+        } else {
+            None
+        };
+        if let Some(val) = emit_value {
+            self.fire_text_handlers(id, DomEventKind::Input, &val);
         }
-        self.fire_text_handlers(id, DomEventKind::Input, committed);
     }
 
-    /// Dispatches a `keydown` event on `id`, returning `true` if `prevent_default_key()` fired.
+    /// Dispatches a `keydown` event on `id`, normalizing key names (`E1`) and bubbling to root (`E2`).
     pub fn dispatch_keydown(&self, id: DomNodeId, key: &str) -> bool {
-        let handlers: Vec<_> = self
-            .listeners
-            .iter()
-            .filter(|((nid, _), (k, _))| *nid == id && *k == DomEventKind::KeyDown)
-            .map(|(_, (_, cb))| cb.clone())
-            .collect();
+        let is_composing = self
+            .nodes
+            .get(&id)
+            .is_some_and(|n| n.ime_state == crate::mock_backend::MockImeState::Composing);
+        let just_ended = self
+            .nodes
+            .get(&id)
+            .is_some_and(|n| n.ime_state == crate::mock_backend::MockImeState::JustEnded);
+        if is_composing || (just_ended && key == "Enter") {
+            return false;
+        }
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(key) else {
+            return false;
+        };
         let mut prevented = false;
-        for cb in handlers {
-            if let DomEventCallback::Text(f) = cb {
-                let (_, flag_prevented) = scope_prevent_default_key(|| f(key.to_string()));
-                if flag_prevented {
-                    prevented = true;
+        let mut cursor = Some(id);
+        while let Some(cur) = cursor {
+            if self.nodes.get(&cur).is_some_and(|n| n.disabled) {
+                cursor = self.nodes.get(&cur).and_then(|n| n.parent);
+                continue;
+            }
+            let handlers: Vec<_> = self
+                .listeners
+                .iter()
+                .filter(|((nid, _), (k, _))| *nid == cur && *k == DomEventKind::KeyDown)
+                .map(|(_, (_, cb))| cb.clone())
+                .collect();
+            for cb in handlers {
+                if let DomEventCallback::Text(f) = cb {
+                    let (_, flag_prevented) = scope_prevent_default_key(|| f(norm_key.clone()));
+                    if flag_prevented {
+                        prevented = true;
+                    }
                 }
             }
+            cursor = self.nodes.get(&cur).and_then(|n| n.parent);
         }
         prevented
+    }
+
+    /// Dispatches an unfocused root `keydown` event symmetrically with Native (`E2`).
+    pub fn dispatch_unfocused_keydown(&self, key: &str) -> bool {
+        let Some(&root_id) = self.roots.first() else {
+            return false;
+        };
+        self.dispatch_keydown(root_id, key)
     }
 
     /// Dispatches a `pointerdown` / `pointermove` / `pointerup` event on `id`.

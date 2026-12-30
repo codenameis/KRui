@@ -20,7 +20,8 @@ use krui_a11y::SemanticRole;
 
 mod handlers;
 pub(crate) use handlers::{
-    ControlIndicatorCtx, apply_slider_pointer_at, emit_control_indicator_primitives,
+    ControlIndicatorCtx, SliderUpdateMode, apply_slider_pointer_at,
+    emit_control_indicator_primitives, take_slider_release_change,
 };
 
 /// Resolves the target control `NodeId` associated with a `<label>` node (via `for="..."` or first focusable descendant).
@@ -284,7 +285,7 @@ mod tests {
     use super::*;
     use crate::view_tree::ViewTree;
     use crate::view_tree::clip_shape::ClipState;
-    use krui_scene::{DrawPrimitive, PaintScene};
+    use krui_scene::PaintScene;
     use krui_style::LayoutRect;
     use krui_style::{Affine2, CompiledStyle};
     use krui_style::{Color, PaintStyle};
@@ -316,10 +317,11 @@ mod tests {
             &mut scene,
         );
         assert_eq!(scene.primitives.len(), 3);
-        let fill_w = match &scene.primitives[1] {
-            DrawPrimitive::StyledBox { rect, .. } => rect.width,
-            other => panic!("expected StyledBox fill primitive, got {other:?}"),
-        };
+        let fill_w = scene.primitives[1]
+            .styled_box_view()
+            .expect("expected StyledBox fill primitive")
+            .rect
+            .width;
         assert!(fill_w.is_finite() && fill_w > 10.0);
 
         let mut tree = ViewTree::new();

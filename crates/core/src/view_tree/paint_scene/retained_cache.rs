@@ -25,8 +25,6 @@ const FLAG_ANY_NEG_Z: u8 = 1 << 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SubtreeEnvKey {
     pub(crate) flags_bits: u8,
-    pub(crate) scroll_x_bits: u32,
-    pub(crate) scroll_y_bits: u32,
     pub(crate) clip_rect_bits: Option<[u32; 4]>,
     pub(crate) clip_radii_bits: [u32; 4],
     pub(crate) affine_bits: [u32; 6],
@@ -37,13 +35,23 @@ pub(crate) struct SubtreeEnvKey {
     pub(crate) propagated_canvas_idx: Option<u32>,
 }
 
+const IDENTITY_AFFINE_BITS: [u32; 6] = [
+    1.0_f32.to_bits(),
+    0.0_f32.to_bits(),
+    0.0_f32.to_bits(),
+    1.0_f32.to_bits(),
+    0.0_f32.to_bits(),
+    0.0_f32.to_bits(),
+];
+
 impl SubtreeEnvKey {
     pub(crate) fn from_env(
         inner: &ViewTreeInner,
         env: &StackEnv,
         is_sc_entry: bool,
     ) -> Option<Self> {
-        if !env.hoisted_clip.is_empty() || env.parent_3d.is_some() {
+        if !env.hoisted_clip.is_empty() || env.parent_3d.is_some() || env.compositor_layer.is_some()
+        {
             return None;
         }
         let vp = inner.dirty.current_paint_viewport();
@@ -62,8 +70,6 @@ impl SubtreeEnvKey {
         }
         Some(Self {
             flags_bits,
-            scroll_x_bits: env.scroll.0.to_bits(),
-            scroll_y_bits: env.scroll.1.to_bits(),
             clip_rect_bits: env.clip.rect.map(|r| {
                 [
                     r.x.to_bits(),
@@ -98,6 +104,8 @@ impl SubtreeEnvKey {
 
 struct CachedSubtreeEntry {
     env_key: SubtreeEnvKey,
+    scroll: (f32, f32),
+    scroll_relocatable: bool,
     primitives: Vec<DrawPrimitive>,
 }
 
@@ -124,6 +132,20 @@ impl Default for RetainedPaintCache {
             frame_scale_bits: 0,
             frame_clear: Color::TRANSPARENT,
             capture_reusable_stack: Vec::new(),
+        }
+    }
+}
+
+fn primitive_has_scroll_relocatable_transform(p: &DrawPrimitive) -> bool {
+    match p.bounds_kind() {
+        krui_scene::PrimBoundsKind::StyledBox { transform, .. }
+        | krui_scene::PrimBoundsKind::Image { transform, .. }
+        | krui_scene::PrimBoundsKind::TextGlyphs { transform, .. }
+        | krui_scene::PrimBoundsKind::CanvasBatch { transform, .. } => {
+            transform.a == 1.0 && transform.b == 0.0 && transform.c == 0.0 && transform.d == 1.0
+        }
+        krui_scene::PrimBoundsKind::PushLayer { .. } | krui_scene::PrimBoundsKind::PopLayer => {
+            false
         }
     }
 }
@@ -168,7 +190,8 @@ impl RetainedPaintCache {
     }
 
     pub(crate) fn trim_idle(&mut self) {
-        self.invalidate_all();
+        // [Perf Why]: Retain warm retained-paint entries across idle periods (I13) so the first
+        // interaction after 5s idle avoids full subtree rebuilds; reclaim only excess scratch cap.
         self.entries.shrink_to_fit();
         self.capture_reusable_stack.shrink_to_fit();
     }
@@ -196,12 +219,32 @@ impl RetainedPaintCache {
         self.capture_reusable_stack.pop().unwrap_or(false)
     }
 
-    pub(crate) fn try_get(&self, id: NodeId, env_key: &SubtreeEnvKey) -> Option<&[DrawPrimitive]> {
+    pub(crate) fn try_get(
+        &self,
+        id: NodeId,
+        env_key: &SubtreeEnvKey,
+        scroll: (f32, f32),
+    ) -> Option<(&[DrawPrimitive], (f32, f32))> {
         let entry = self.entries.get(&id)?;
-        (entry.env_key == *env_key).then_some(entry.primitives.as_slice())
+        if entry.env_key != *env_key {
+            return None;
+        }
+        let same_scroll = entry.scroll.0.to_bits() == scroll.0.to_bits()
+            && entry.scroll.1.to_bits() == scroll.1.to_bits();
+        if !same_scroll && !entry.scroll_relocatable {
+            return None;
+        }
+        Some((entry.primitives.as_slice(), entry.scroll))
     }
 
-    pub(crate) fn insert(&mut self, id: NodeId, env_key: SubtreeEnvKey, slice: &[DrawPrimitive]) {
+    pub(crate) fn insert(
+        &mut self,
+        id: NodeId,
+        env_key: SubtreeEnvKey,
+        scroll: (f32, f32),
+        slice: &[DrawPrimitive],
+        allow_scroll_relocate: bool,
+    ) {
         self.remove_node(id);
         if slice.len() > MAX_PRIMS_PER_SUBTREE
             || self.entries.len() >= self.max_entries
@@ -209,11 +252,29 @@ impl RetainedPaintCache {
         {
             return;
         }
+        let clip_rect_bits = env_key.clip_rect_bits;
+        let scroll_relocatable = allow_scroll_relocate
+            && env_key.affine_bits == IDENTITY_AFFINE_BITS
+            && slice.iter().all(|p| {
+                !p.is_layer_op()
+                    && primitive_has_scroll_relocatable_transform(p)
+                    && p.clip_rect().map(|r| {
+                        [
+                            r.x.to_bits(),
+                            r.y.to_bits(),
+                            r.width.to_bits(),
+                            r.height.to_bits(),
+                        ]
+                    }) == clip_rect_bits
+                    && p.clip_radii().map(f32::to_bits) == env_key.clip_radii_bits
+            });
         self.total_prims += slice.len();
         self.entries.insert(
             id,
             CachedSubtreeEntry {
                 env_key,
+                scroll,
+                scroll_relocatable,
                 primitives: slice.to_vec(),
             },
         );
@@ -225,7 +286,8 @@ mod tests {
     use super::*;
     use crate::view_tree::ViewTree;
     use krui_scene::PaintScene;
-    use krui_style::{Affine2, Color, CompiledStyle, DamageTrackingMode, Dimension};
+    use krui_style::{Affine2, Color, CompiledStyle, Dimension};
+    use krui_ui_types::DamageTrackingMode;
 
     fn test_box_style() -> CompiledStyle {
         let mut s = CompiledStyle::default();
@@ -284,6 +346,10 @@ mod tests {
             },
             parent_3d: None,
             in_layer_or_perspective: false,
+            compositor_layer: None,
+            non_scroll_compositor_layer: None,
+            hit_non_scroll_affine: Affine2::IDENTITY,
+            hit_non_scroll_parent_3d: None,
         };
         SubtreeEnvKey::from_env(&tree.inner.borrow(), &env, false).expect("sibling env key")
     }
@@ -305,7 +371,7 @@ mod tests {
             tree.inner
                 .borrow()
                 .dirty
-                .try_get_cached_subtree(card, &key)
+                .try_get_cached_subtree(card, &key, (0.0, 0.0))
                 .is_some()
         );
         tree.reset_perf_scene_stats();
@@ -315,7 +381,7 @@ mod tests {
             tree.inner
                 .borrow()
                 .dirty
-                .try_get_cached_subtree(card, &key)
+                .try_get_cached_subtree(card, &key, (0.0, 0.0))
                 .is_some()
         );
         assert!(tree.perf_scene_stats().slot_fast_patches >= 1);
@@ -412,8 +478,6 @@ mod tests {
         cache.set_memory_budget(krui_scene::ResolvedMemoryBudget::LOW_MEMORY);
         let dummy_key = SubtreeEnvKey {
             flags_bits: 0,
-            scroll_x_bits: 0,
-            scroll_y_bits: 0,
             clip_rect_bits: None,
             clip_radii_bits: [0; 4],
             affine_bits: [0; 6],
@@ -425,7 +489,7 @@ mod tests {
         };
         let batch = vec![DrawPrimitive::PopLayer; 256];
         for i in 0..32_u32 {
-            cache.insert(NodeId::new(i, 1), dummy_key, &batch);
+            cache.insert(NodeId::new(i, 1), dummy_key, (0.0, 0.0), &batch, true);
         }
         assert!(cache.total_prims <= LOW_MEM_MAX_TOTAL_CACHED_PRIMS);
         assert_eq!(cache.total_prims, LOW_MEM_MAX_TOTAL_CACHED_PRIMS);
@@ -451,5 +515,115 @@ mod tests {
         let inner = tree.inner.borrow();
         assert!(inner.dirty.paint_slot(child).is_none());
         assert!(inner.dirty.paint_slot(plain).is_some());
+    }
+
+    #[test]
+    fn scroll_shifted_retained_cache_replay_matches_fresh_rebuild() {
+        let mut tree = ViewTree::new();
+        tree.set_damage_tracking_mode(DamageTrackingMode::BoundingRects {
+            split_area_ratio_x10: 15,
+            max_rects_per_commit: 8,
+        });
+        tree.add_author_stylesheet(
+            ".vp { width: 200px; height: 120px; overflow-y: scroll; }
+             .row { width: 180px; height: 40px; }
+             .card { width: 160px; height: 32px; background-color: rgb(30, 90, 180); }",
+        );
+        let vp = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_element_classes(vp, &["vp"]);
+        for _ in 0..6 {
+            let row = tree.create_element_node(
+                Some(vp),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
+            tree.set_element_classes(row, &["row"]);
+            let card = tree.create_element_node(
+                Some(row),
+                "div",
+                None,
+                None,
+                crate::view_tree::ElementRoleFlags::NONE,
+            );
+            tree.set_element_classes(card, &["card"]);
+        }
+        let mut cached_scene = PaintScene::new(200, 120, Color::TRANSPARENT);
+        drop(tree.build_paint_scene_with_damage_into(200, 120, &mut cached_scene));
+        for scroll_y in [12.0_f32, 48.0, 96.0] {
+            let replays_before = tree.perf_scene_stats().cached_subtree_replays;
+            assert!(tree.set_scroll_offsets(vp, 0.0, scroll_y));
+            drop(tree.build_paint_scene_with_damage_into(200, 120, &mut cached_scene));
+            let replays_after = tree.perf_scene_stats().cached_subtree_replays;
+            assert!(
+                replays_after > replays_before,
+                "expected scroll-relative replay for scroll_y={scroll_y}"
+            );
+            let mut fresh = PaintScene::new(200, 120, Color::TRANSPARENT);
+            tree.inner.borrow_mut().dirty.mark_full_dirty();
+            drop(tree.build_paint_scene_with_damage_into(200, 120, &mut fresh));
+            assert_eq!(
+                cached_scene.primitives, fresh.primitives,
+                "scroll_y={scroll_y}"
+            );
+        }
+        let last_row_y = 200.0 - 96.0;
+        assert!(
+            cached_scene.primitives.iter().any(|p| matches!(
+                p,
+                DrawPrimitive::StyledBox { rect, background_color, .. }
+                    if *background_color == Color::rgb(30, 90, 180)
+                        && (rect.y - last_row_y).abs() < 0.5
+            )),
+            "partially culled scroll container must expose newly visible rows on scroll"
+        );
+    }
+
+    #[test]
+    fn rotated_descendant_is_never_replayed_with_stale_pivot_on_scroll() {
+        let mut tree = ViewTree::new();
+        let vp = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(vp, "width: 200px; height: 100px; overflow-y: scroll;");
+        let card = tree.create_element_node(
+            Some(vp),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(card, "width: 120px; height: 240px;");
+        let rot = tree.create_element_node(
+            Some(card),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(
+            rot,
+            "width: 40px; height: 20px; margin-top: 50px; margin-left: 10px; background: #e04040; transform: rotate(90deg);",
+        );
+        let mut cached = PaintScene::new(200, 100, Color::TRANSPARENT);
+        drop(tree.build_paint_scene_with_damage_into(200, 100, &mut cached));
+        assert!(tree.set_scroll_offsets(vp, 0.0, 100.0));
+        drop(tree.build_paint_scene_with_damage_into(200, 100, &mut cached));
+
+        let mut fresh = PaintScene::new(200, 100, Color::TRANSPARENT);
+        tree.inner.borrow_mut().dirty.mark_full_dirty();
+        drop(tree.build_paint_scene_with_damage_into(200, 100, &mut fresh));
+        assert_eq!(cached.primitives, fresh.primitives);
     }
 }

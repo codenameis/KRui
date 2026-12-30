@@ -58,6 +58,7 @@ pub(crate) struct CanvasData {
     pub(crate) canvas_mode: CanvasRedrawMode,
     pub(crate) canvas_commands: Arc<[CanvasCommand]>,
     pub(crate) canvas_dirty: bool,
+    pub(crate) last_token_gen: u64,
     pub(crate) canvas_watcher: Option<Effect>,
 }
 
@@ -68,6 +69,7 @@ impl Default for CanvasData {
             canvas_mode: CanvasRedrawMode::Reactive,
             canvas_commands: Arc::from([]),
             canvas_dirty: false,
+            last_token_gen: 0,
             canvas_watcher: None,
         }
     }

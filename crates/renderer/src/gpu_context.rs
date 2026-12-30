@@ -5,7 +5,7 @@ mod backend_select;
 
 use crate::blur_pass::BlurPipelineShared;
 use crate::dual_atlas::{DUAL_ATLAS_SIZE, DualGlyphAtlas};
-use crate::image_cache::{ExternalTextureRegistry, ImageGpuCache};
+use crate::image_cache::{ExternalTextureRegistry, ImageGpuCache, MipmapBlitter};
 use crate::wgpu_pipeline::{
     AtlasTextureViewSpec, FormatPipelines, compile_format_pipelines,
     create_atlas_bind_group_layout, create_aux_bind_group_layout, create_color_atlas_texture,
@@ -48,6 +48,7 @@ pub struct GpuContext {
     pub(crate) dummy_aux_bg: wgpu::BindGroup,
     pub(crate) blur_uniform_align: u32,
     blur: OnceLock<BlurPipelineShared>,
+    mipmap_blitter: OnceLock<MipmapBlitter>,
     pub(crate) atlas: Mutex<SharedGpuAtlas>,
     pub(crate) image_cache: Mutex<ImageGpuCache>,
     pub(crate) external_textures: Mutex<ExternalTextureRegistry>,
@@ -279,6 +280,7 @@ impl GpuContext {
             dummy_aux_bg: dummy_bg,
             blur_uniform_align,
             blur: OnceLock::new(),
+            mipmap_blitter: OnceLock::new(),
             atlas: Mutex::new(SharedGpuAtlas {
                 packer,
                 mask_tex,
@@ -346,6 +348,11 @@ impl GpuContext {
             .get_or_init(|| BlurPipelineShared::new(&self.device))
     }
 
+    pub(crate) fn mipmap_blitter(&self) -> &MipmapBlitter {
+        self.mipmap_blitter
+            .get_or_init(|| MipmapBlitter::new(&self.device))
+    }
+
     /// Returns `(cached_glyph_count, eviction_count)` from the shared `DualGlyphAtlas`.
     pub fn atlas_stats(&self) -> (usize, u64) {
         let guard = lock_unpoisoned(&self.atlas);
@@ -369,6 +376,25 @@ impl GpuContext {
         compiled
     }
 
+    /// Compiles all shader modules, blur pipelines, and format pipelines (for both
+    /// `surface_format` and offscreen `Rgba8Unorm`) ahead of the hot path (H3, I7).
+    pub fn prewarm(&self, surface_format: wgpu::TextureFormat) {
+        let fx_shader = self.effects_shader();
+        let _ = self.blur();
+        let _ = self.mipmap_blitter();
+        for fmt in [surface_format, wgpu::TextureFormat::Rgba8Unorm] {
+            let pipes = self.pipelines_for(fmt);
+            let _ = pipes.effects_pipeline(&self.device, fx_shader, &self.pipeline_layout);
+            let _ = pipes.canvas_pipeline(&self.device, fx_shader, &self.pipeline_layout);
+            let _ = pipes.stencil_pipelines(&self.device, fx_shader, &self.pipeline_layout);
+        }
+        drop(lock_unpoisoned(&self.atlas).sync_and_upload(
+            &self.device,
+            &self.queue,
+            &self.atlas_bgl,
+        ));
+    }
+
     /// Registers an external host `wgpu::TextureView`, returning `false` when the registry cap is reached.
     pub fn try_register_external_texture(
         &self,
@@ -381,6 +407,25 @@ impl GpuContext {
     /// Registers an external host `wgpu::TextureView` for [`ExternalTextureId`] slots (`<img>`/`ExternalTexture`).
     pub fn register_external_texture(&self, id: ExternalTextureId, view: &wgpu::TextureView) {
         let _ = self.try_register_external_texture(id, view);
+    }
+
+    pub(crate) fn register_external_texture_with_uv(
+        &self,
+        id: ExternalTextureId,
+        view: &wgpu::TextureView,
+        uv_rect: [f32; 4],
+    ) {
+        let _ = lock_unpoisoned(&self.external_textures).register_with_uv(
+            &self.device,
+            &self.aux_bgl,
+            id,
+            view,
+            uv_rect,
+        );
+    }
+
+    pub(crate) fn set_external_texture_uv(&self, id: ExternalTextureId, uv_rect: [f32; 4]) {
+        lock_unpoisoned(&self.external_textures).set_uv_rect(id, uv_rect);
     }
 
     /// Returns `(registered_count, rejected_count)` for external host textures.
@@ -416,9 +461,9 @@ impl GpuContext {
         desired_max_dim: u32,
     ) -> Arc<wgpu::BindGroup> {
         lock_unpoisoned(&self.image_cache).get_or_upload(
-            &self.device,
-            &self.queue,
+            (&self.device, &self.queue),
             &self.aux_bgl,
+            self.mipmap_blitter(),
             img,
             desired_max_dim,
         )
@@ -427,7 +472,7 @@ impl GpuContext {
     pub(crate) fn resolve_external_aux_bg(
         &self,
         id: ExternalTextureId,
-    ) -> Option<Arc<wgpu::BindGroup>> {
+    ) -> Option<(Arc<wgpu::BindGroup>, [f32; 4])> {
         lock_unpoisoned(&self.external_textures).get(id)
     }
 }

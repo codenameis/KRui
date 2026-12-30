@@ -1,0 +1,1 @@
+<viewport class="krui-bevy-viewport" :texture="texture" :viewport-size="viewport_size" />

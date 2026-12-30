@@ -158,23 +158,17 @@ fn push_selection_highlight_box(scene: &mut PaintScene, rect: LayoutRect, ctx: T
     } else {
         (UA_SELECTION_BORDER_COLOR, 1.0)
     };
+    let clip_arc = scene.intern_clip(ctx.clip_bounds, ctx.clip_radii);
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect,
-        clip: ctx.clip_bounds,
-        clip_radius: ctx.clip_radius,
-        clip_radii: ctx.clip_radii,
+        clip: clip_arc,
         transform: ctx.transform,
         opacity: ctx.opacity,
         background_color: ctx.selection_bg,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color,
         border_width,
-        border_radius: 3.0,
         corner_radii: [3.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
 }
 

@@ -1,7 +1,7 @@
 //! # `krui-ui-reactive`
 //!
 //! Reactive binding adapters connecting pure host-neutral contracts in `krui-ui-types`
-//! with `krui-signals` (`control_flow`, `for_reconcile`, signal event targets,
+//! with `krui-signals` (`for_reconcile`, signal event targets,
 //! `FrameClock` fast-path transform animations, and `UiWaker` session wiring).
 
 #![forbid(unsafe_code)]
@@ -18,13 +18,12 @@
     )
 )]
 
-pub mod control_flow;
 mod fast_path_anim;
 pub mod for_reconcile;
 mod targets;
 mod waker_bridge;
 
-pub use fast_path_anim::{nudge_transform, shake_transform};
+pub use fast_path_anim::shake_transform;
 pub use targets::{
     ClickBinding, ClickTarget, InputTarget, LongPressTarget, PinchTarget, PointerTarget,
     SwipeTarget, WheelTarget,

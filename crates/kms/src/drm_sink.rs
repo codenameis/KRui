@@ -1,7 +1,9 @@
 //! DRM dumb-buffer pixel encoding (`RGB565` Bayer dither vs `XRGB8888`) and sink traits.
 
-use krui_renderer::convert_rgba8_to_rgb565_le_dithered;
-use krui_style::DamageRect;
+use krui_renderer::{
+    convert_packed_rgba8_to_rgb565_le_dithered, convert_rgba8_to_rgb565_le_dithered,
+};
+use krui_ui_types::DamageRect;
 use std::sync::{Arc, Mutex};
 
 /// Pixel format backed by the DRM dumb buffer or `hx8357d` kernel conversion path.
@@ -94,9 +96,74 @@ pub fn encode_damage_rect(
     }
 }
 
+/// Encodes tightly packed tile RGBA8 pixels (`rect.width * rect.height * 4`) in `format` into `out`.
+pub fn encode_packed_damage_rect(
+    tile_rgba8: &[u8],
+    rect: DamageRect,
+    format: DrmPixelFormat,
+    out: &mut Vec<u8>,
+) -> usize {
+    if rect.is_empty() {
+        out.clear();
+        return 0;
+    }
+    let Some(px_count) = (rect.width as usize).checked_mul(rect.height as usize) else {
+        out.clear();
+        return 0;
+    };
+    let Some(src_bytes) = px_count.checked_mul(4) else {
+        out.clear();
+        return 0;
+    };
+    if tile_rgba8.len() < src_bytes {
+        out.clear();
+        return 0;
+    }
+    let bpp = match format {
+        DrmPixelFormat::Rgb565 => 2_usize,
+        DrmPixelFormat::Xrgb8888 => 4_usize,
+    };
+    let Some(needed) = px_count.checked_mul(bpp) else {
+        out.clear();
+        return 0;
+    };
+    out.resize(needed, 0);
+    match format {
+        DrmPixelFormat::Rgb565 => {
+            convert_packed_rgba8_to_rgb565_le_dithered(tile_rgba8, rect, true, out)
+        }
+        DrmPixelFormat::Xrgb8888 => encode_xrgb8888_slice(&tile_rgba8[..src_bytes], out),
+    }
+}
+
+fn encode_xrgb8888_slice(src_row: &[u8], dst_row: &mut [u8]) -> usize {
+    let px_count = (src_row.len() / 4).min(dst_row.len() / 4);
+    let src = &src_row[..px_count * 4];
+    let dst = &mut dst_row[..px_count * 4];
+    let (src_chunks, src_rem) = src.as_chunks::<16>();
+    let (dst_chunks, dst_rem) = dst.as_chunks_mut::<16>();
+    for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
+        // DRM XRGB8888 little-endian byte order: [B, G, R, X]
+        *d = [
+            s[2], s[1], s[0], 0xFF, s[6], s[5], s[4], 0xFF, s[10], s[9], s[8], 0xFF, s[14], s[13],
+            s[12], 0xFF,
+        ];
+    }
+    for (s, d) in src_rem
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dst_rem.as_chunks_mut::<4>().0.iter_mut())
+    {
+        *d = [s[2], s[1], s[0], 0xFF];
+    }
+    px_count * 4
+}
+
 fn encode_rect_xrgb8888(rgba8: &[u8], fb_w: u32, rect: DamageRect, out: &mut [u8]) -> usize {
     let mut written = 0_usize;
     let fb_w_usize = fb_w as usize;
+    let row_bytes = rect.width as usize * 4;
     for row in 0..rect.height {
         let Some(src_row_px) = (rect.y as usize)
             .checked_add(row as usize)
@@ -105,17 +172,14 @@ fn encode_rect_xrgb8888(rgba8: &[u8], fb_w: u32, rect: DamageRect, out: &mut [u8
         else {
             break;
         };
-        for col in 0..rect.width as usize {
-            let s = src_row_px.saturating_add(col).saturating_mul(4);
-            if s + 3 < rgba8.len() && written + 3 < out.len() {
-                // DRM XRGB8888 little-endian byte order: [B, G, R, X]
-                out[written] = rgba8[s + 2];
-                out[written + 1] = rgba8[s + 1];
-                out[written + 2] = rgba8[s];
-                out[written + 3] = 0xFF;
-                written += 4;
-            }
+        let s = src_row_px.saturating_mul(4);
+        if s + row_bytes > rgba8.len() || written + row_bytes > out.len() {
+            break;
         }
+        written += encode_xrgb8888_slice(
+            &rgba8[s..s + row_bytes],
+            &mut out[written..written + row_bytes],
+        );
     }
     written
 }

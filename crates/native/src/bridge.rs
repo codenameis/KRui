@@ -46,6 +46,16 @@ impl RetainedTreeBridge for ViewTreeBridge<'_> {
         self.tree.place_nodes_before_anchor(parent, anchor, nodes);
     }
 
+    fn insert_before(
+        &mut self,
+        parent: Option<BridgeNodeId>,
+        node: BridgeNodeId,
+        reference: BridgeNodeId,
+    ) {
+        self.tree
+            .place_nodes_before_anchor(parent, reference, &[node]);
+    }
+
     fn unmount(&mut self, node: BridgeNodeId) {
         let _ = self.tree.unmount(node);
     }
@@ -140,6 +150,25 @@ impl RetainedTreeBridge for ViewTreeBridge<'_> {
     fn drain_events(&mut self) -> Vec<DispatchedEvent> {
         let mut guard = self.events.borrow_mut();
         std::mem::take(&mut *guard)
+    }
+
+    fn bind_canvas(
+        &mut self,
+        node: BridgeNodeId,
+        mode: krui_ui_types::CanvasRedrawMode,
+        draw: krui_ui_types::CanvasDraw,
+    ) {
+        self.tree.set_canvas_draw_with_mode(node, mode, draw);
+    }
+
+    fn bind_external_texture(
+        &mut self,
+        node: BridgeNodeId,
+        id: krui_ui_types::ExternalTextureId,
+        width: u32,
+        height: u32,
+    ) {
+        self.tree.mount_external_texture(node, id, width, height);
     }
 }
 

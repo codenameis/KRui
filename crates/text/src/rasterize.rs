@@ -226,7 +226,6 @@ pub(crate) fn shape_cosmic_runs_inner(
         &mut visited,
         &mut out,
     );
-    ctx.maybe_reset_swash_cache();
     CosmicShapeRuns {
         out,
         strut_meta,

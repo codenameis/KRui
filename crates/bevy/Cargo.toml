@@ -16,6 +16,7 @@ krui-host-api = { workspace = true, optional = true }
 krui-renderer = { workspace = true, features = ["gpu"], optional = true }
 krui-signals = { workspace = true }
 krui-ui-types = { workspace = true }
+ui = { workspace = true, default-features = false }
 wgpu = { workspace = true, optional = true }
 bevy_ecs = { version = "0.15", optional = true }
 bevy_app = { version = "0.15", optional = true }

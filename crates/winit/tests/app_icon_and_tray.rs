@@ -3,13 +3,14 @@
 
 #![forbid(unsafe_code)]
 
+use krui_ui_types::FramePacingMode;
 use krui_winit::{
-    AnimationActivity, AppIcon, AppIconError, CloseBehavior, InputFocusState, MAX_ICON_DIMENSION,
-    TrayClickButton, TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem, TrayWindowVisibility,
-    WindowCommand, WindowFocusState, WindowOptions, WindowSpec,
-    compute_tray_aware_idle_control_flow, resolve_close_request_command,
+    AnimationActivity, AppIcon, AppIconError, CaretBlinkState, CloseBehavior, IdlePacingInput,
+    MAX_ICON_DIMENSION, TrayClickButton, TrayConfig, TrayEvent, TrayMenuItem, WindowCommand,
+    WindowOptions, WindowSpec, compute_paced_idle_control_flow, monitor_refresh_interval,
+    resolve_close_request_command,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use winit::event_loop::ControlFlow;
 
 const BRAND_PNG: &[u8] = include_bytes!("../../../assets/krui_icon.png");
@@ -90,32 +91,29 @@ fn close_request_policy_only_hides_when_tray_is_active() {
 #[test]
 fn hidden_to_tray_window_enforces_zero_cpu_wait_control_flow() {
     let now = Instant::now();
-    let hidden_flow = compute_tray_aware_idle_control_flow(
-        TrayIdleState {
-            visibility: TrayWindowVisibility::HiddenToTray,
-            animation: AnimationActivity::Active,
-            input_focus: InputFocusState::Focused,
-            window_focus: WindowFocusState::Focused,
-            idle_since_input: Duration::from_millis(50),
-        },
+    let interval = monitor_refresh_interval(Some(60_000));
+    let hidden_flow = compute_paced_idle_control_flow(IdlePacingInput {
+        is_visible_active: false,
+        animation: AnimationActivity::Active,
+        caret: CaretBlinkState::Blinking,
+        pacing: FramePacingMode::DisplayNative,
+        monitor_interval: interval,
         now,
-    );
+    });
     assert_eq!(
         hidden_flow,
         ControlFlow::Wait,
         "hidden background tray window must sleep with ControlFlow::Wait (0% idle CPU)"
     );
 
-    let visible_anim_flow = compute_tray_aware_idle_control_flow(
-        TrayIdleState {
-            visibility: TrayWindowVisibility::Visible,
-            animation: AnimationActivity::Active,
-            input_focus: InputFocusState::Unfocused,
-            window_focus: WindowFocusState::Focused,
-            idle_since_input: Duration::from_secs(1),
-        },
+    let visible_anim_flow = compute_paced_idle_control_flow(IdlePacingInput {
+        is_visible_active: true,
+        animation: AnimationActivity::Active,
+        caret: CaretBlinkState::Steady,
+        pacing: FramePacingMode::DisplayNative,
+        monitor_interval: interval,
         now,
-    );
+    });
     assert!(matches!(visible_anim_flow, ControlFlow::WaitUntil(_)));
 }
 

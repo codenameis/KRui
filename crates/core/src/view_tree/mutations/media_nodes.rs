@@ -6,7 +6,7 @@ mod links;
 use crate::view_tree::dom::dom_store::components::BytesImageCacheKey;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use image_load::{MAX_IMAGE_FILE_BYTES, schedule_dynamic_image_load};
+use image_load::schedule_dynamic_image_load;
 pub(crate) use image_load::{
     cancel_pending_image_load as cancel_img_load, cancel_pending_svg_load as cancel_svg_load,
 };
@@ -63,119 +63,47 @@ impl ViewTree {
         dispose_opt_scope(prev_scope);
     }
 
-    /// Decodes encoded PNG/JPEG/WebP bytes and binds the resulting image to `node_id`.
+    /// Schedules decoding of encoded PNG/JPEG/WebP bytes via the cold lane (zero sync decode on
+    /// hot path; cache hits bind immediately). Call `run_cold` outside the frame to apply misses.
     pub fn set_node_image_bytes(
         &mut self,
         node_id: NodeId,
         encoded_bytes: &[u8],
     ) -> Result<(), String> {
-        if self.inner.borrow().node(node_id).is_none() {
-            return Err("Node is no longer alive".to_string());
-        }
         let key = BytesImageCacheKey::from_bytes(encoded_bytes);
-        let cached = self.inner.borrow().style.image_dedup().get_bytes_hit(&key);
+        let cached = {
+            let inner = self.inner.borrow();
+            if inner.node(node_id).is_none() {
+                return Err("Node is no longer alive".to_string());
+            }
+            inner.style.image_dedup().get_bytes_hit(&key)
+        };
         if let Some(cached) = cached {
             self.set_node_decoded_image(node_id, cached);
             return Ok(());
         }
-        let decoded = match DecodedImage::from_encoded_bytes(encoded_bytes) {
-            Ok(img) => img,
-            Err(err) => {
-                self.clear_node_image_source(node_id);
-                record_media_err(&mut self.inner.borrow_mut(), node_id, err.clone());
-                return Err(err);
-            }
+        let prev_scope = {
+            let mut inner = self.inner.borrow_mut();
+            let prev_scope = cancel_img_load(&mut inner, node_id);
+            let media = inner.ensure_media(node_id);
+            let req_seq = media.load_request_seq;
+            inner.enqueue_cold(
+                crate::view_tree::cold_queue::ColdKey::ImageBytes(key),
+                crate::view_tree::cold_queue::ColdPriority::Visible,
+                crate::view_tree::cold_queue::ColdPayload::ImageBytes {
+                    targets: vec![crate::view_tree::cold_queue::ColdMediaTarget {
+                        node_id,
+                        req_seq,
+                        seq_kind: crate::view_tree::cold_queue::MediaSeqKind::ImageLoad,
+                        cancelled: None,
+                    }],
+                    key,
+                    bytes: encoded_bytes.to_vec(),
+                },
+            );
+            prev_scope
         };
-        self.inner
-            .borrow_mut()
-            .style
-            .image_dedup_mut()
-            .insert_bytes(key, &decoded);
-        self.set_node_decoded_image(node_id, decoded);
-        Ok(())
-    }
-
-    /// Loads and decodes a raster image from `path` via the host-injected [`krui_ui_types::AssetLoader`].
-    pub fn set_node_image_file(
-        &mut self,
-        node_id: NodeId,
-        path: impl AsRef<Path>,
-    ) -> Result<(), String> {
-        if self.inner.borrow().node(node_id).is_none() {
-            return Err("Node is no longer alive".to_string());
-        }
-        let path_ref = path.as_ref();
-        let Some(path_str) = path_ref.to_str() else {
-            let err = format!("Image path `{}` is not valid UTF-8", path_ref.display());
-            self.clear_node_image_source(node_id);
-            record_media_err(&mut self.inner.borrow_mut(), node_id, err.clone());
-            return Err(err);
-        };
-        if krui_ui_types::is_remote_url(path_str) {
-            let err = format!("Remote image URL `{path_str}` cannot be opened as a local file");
-            self.clear_node_image_source(node_id);
-            record_media_err(&mut self.inner.borrow_mut(), node_id, err.clone());
-            return Err(err);
-        }
-        let cached = self
-            .inner
-            .borrow()
-            .style
-            .image_dedup()
-            .get_live_by_uri(path_str);
-        let decoded = match cached {
-            Some(img) => img,
-            None => {
-                let Some(loader) = self.inner.borrow().style.asset_loader() else {
-                    let err = format!("Local image path `{path_str}` requires an AssetLoader");
-                    self.clear_node_image_source(node_id);
-                    record_media_err(&mut self.inner.borrow_mut(), node_id, err.clone());
-                    return Err(err);
-                };
-                let bytes = match loader.load_bytes(path_str) {
-                    Ok(b) if b.len() <= MAX_IMAGE_FILE_BYTES => b,
-                    Ok(b) => {
-                        let err = format!(
-                            "Image `{path_str}` ({} bytes) exceeds {} MiB limit",
-                            b.len(),
-                            MAX_IMAGE_FILE_BYTES / (1024 * 1024)
-                        );
-                        self.clear_node_image_source(node_id);
-                        record_media_err(&mut self.inner.borrow_mut(), node_id, err.clone());
-                        return Err(err);
-                    }
-                    Err(err) => {
-                        self.clear_node_image_source(node_id);
-                        record_media_err(&mut self.inner.borrow_mut(), node_id, err.clone());
-                        return Err(err);
-                    }
-                };
-                match DecodedImage::from_encoded_bytes(&bytes) {
-                    Ok(img) => self
-                        .inner
-                        .borrow_mut()
-                        .style
-                        .image_dedup_mut()
-                        .intern_uri(path_str.to_owned(), img),
-                    Err(err) => {
-                        self.clear_node_image_source(node_id);
-                        record_media_err(&mut self.inner.borrow_mut(), node_id, err.clone());
-                        return Err(err);
-                    }
-                }
-            }
-        };
-        self.set_node_decoded_image(node_id, decoded);
-        if let Some(m) = self
-            .inner
-            .borrow_mut()
-            .dom
-            .sparse_mut()
-            .media
-            .get_mut(&node_id)
-        {
-            m.host_mounted_image = false;
-        }
+        dispose_opt_scope(prev_scope);
         Ok(())
     }
 
@@ -263,26 +191,6 @@ impl ViewTree {
             let media = inner.ensure_media(node_id);
             media.svg_template = Some(template);
             media.svg_cached = None;
-            if let Some(n) = inner.node_mut(node_id) {
-                n.set_text_dirty(true);
-            }
-            sync_node_text_context(&mut inner, node_id);
-            inner.mark_dirty();
-            prev_scope
-        };
-        dispose_opt_scope(prev_scope);
-    }
-
-    fn clear_node_image_source(&mut self, node_id: NodeId) {
-        let prev_scope = {
-            let mut inner = self.inner.borrow_mut();
-            let prev_scope = cancel_img_load(&mut inner, node_id);
-            if let Some(media) = inner.dom.sparse_mut().media.get_mut(&node_id) {
-                media.image_source = None;
-                media.svg_template = None;
-                media.svg_cached = None;
-                media.host_mounted_image = false;
-            }
             if let Some(n) = inner.node_mut(node_id) {
                 n.set_text_dirty(true);
             }

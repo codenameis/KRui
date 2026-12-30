@@ -137,14 +137,18 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
                 self.handle_coalesced_resize(size.width, size.height);
             }
             WindowEvent::Moved(_) => {
-                let interval = self.platform.active_monitor_interval();
-                self.pacing.set_monitor_interval(interval);
+                if self.platform.has_reported_refresh_rate() {
+                    let interval = self.platform.active_monitor_interval();
+                    self.pacing.set_monitor_interval(interval);
+                }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.flush_pending_pointer_input();
                 self.ime_focus.invalidate_ime_cursor_area();
-                let interval = self.platform.active_monitor_interval();
-                self.pacing.set_monitor_interval(interval);
+                if self.platform.has_reported_refresh_rate() {
+                    let interval = self.platform.active_monitor_interval();
+                    self.pacing.set_monitor_interval(interval);
+                }
                 if let Some(size) = self.platform.inner_size() {
                     self.session
                         .set_physical_size(size.width, size.height, scale_factor);
@@ -156,6 +160,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
                 self.sync_and_redraw();
             }
             WindowEvent::ModifiersChanged(mods) => {
+                self.flush_pending_pointer_input();
                 self.pointer.mods = mods_from_winit(&mods);
             }
             WindowEvent::CursorMoved { position, .. } => self.queue_cursor_moved(position),

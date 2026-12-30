@@ -110,14 +110,9 @@ fn rounded_corners_are_antialiased_and_borders_stay_strictly_inset() {
             height: 80.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::WHITE,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color {
             r: 240,
             g: 40,
@@ -125,10 +120,8 @@ fn rounded_corners_are_antialiased_and_borders_stay_strictly_inset() {
             a: 255,
         },
         border_width: 6.0,
-        border_radius: 18.0,
-        corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        corner_radii: [18.0; 4],
+        effects: None,
     });
     let verified = render_on_both_backends(&scene, assert_rounded_box_pixels);
     let expected_backends = if require_gpu_in_tests() { 2 } else { 1 };
@@ -140,12 +133,15 @@ fn rounded_corners_are_antialiased_and_borders_stay_strictly_inset() {
 
 #[test]
 fn rounded_clip_and_cached_tiny_skia_mask_work_without_per_primitive_alloc() {
-    let clip_rect = Some(LayoutRect {
-        x: 20.0,
-        y: 20.0,
-        width: 80.0,
-        height: 80.0,
-    });
+    let clip = Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+        LayoutRect {
+            x: 20.0,
+            y: 20.0,
+            width: 80.0,
+            height: 80.0,
+        },
+        [24.0; 4],
+    )));
     let mut scene = PaintScene::new(120, 120, Color::BLACK);
     for _ in 0..3 {
         scene.primitives.push(DrawPrimitive::StyledBox {
@@ -155,9 +151,7 @@ fn rounded_clip_and_cached_tiny_skia_mask_work_without_per_primitive_alloc() {
                 width: 120.0,
                 height: 120.0,
             },
-            clip: clip_rect,
-            clip_radius: 24.0,
-            clip_radii: [0.0; 4],
+            clip: clip.clone(),
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color {
@@ -166,15 +160,10 @@ fn rounded_clip_and_cached_tiny_skia_mask_work_without_per_primitive_alloc() {
                 b: 120,
                 a: 255,
             },
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         });
     }
 
@@ -214,31 +203,28 @@ fn build_shadow_and_gradient_scene() -> PaintScene {
             height: 50.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: clr(30, 30, 30, 255),
-        background_gradient: Some(LinearGradient::two_stop(
-            90.0,
-            clr(250, 20, 20, 255),
-            clr(20, 40, 250, 255),
-        )),
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 8.0,
-        corner_radii: [0.0; 4],
-        box_shadow: Some(BoxShadow {
-            offset_x: 0.0,
-            offset_y: 8.0,
-            blur_radius: 12.0,
-            spread_radius: 0.0,
-            color: clr(0, 220, 255, 220),
-            inset: false,
-        }),
-        backdrop_blur_px: 0.0,
+        corner_radii: [8.0; 4],
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            background_gradient: Some(LinearGradient::two_stop(
+                90.0,
+                clr(250, 20, 20, 255),
+                clr(20, 40, 250, 255),
+            )),
+            box_shadow: Some(BoxShadow {
+                offset_x: 0.0,
+                offset_y: 8.0,
+                blur_radius: 12.0,
+                spread_radius: 0.0,
+                color: clr(0, 220, 255, 220),
+                inset: false,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect: LayoutRect {
@@ -248,27 +234,23 @@ fn build_shadow_and_gradient_scene() -> PaintScene {
             height: 60.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::WHITE,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: clr(20, 200, 60, 255),
         border_width: 4.0,
-        border_radius: 10.0,
-        corner_radii: [0.0; 4],
-        box_shadow: Some(BoxShadow {
-            offset_x: 0.0,
-            offset_y: 6.0,
-            blur_radius: 10.0,
-            spread_radius: 2.0,
-            color: clr(0, 0, 0, 220),
-            inset: true,
-        }),
-        backdrop_blur_px: 0.0,
+        corner_radii: [10.0; 4],
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            box_shadow: Some(BoxShadow {
+                offset_x: 0.0,
+                offset_y: 6.0,
+                blur_radius: 10.0,
+                spread_radius: 2.0,
+                color: clr(0, 0, 0, 220),
+                inset: true,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     scene
 }

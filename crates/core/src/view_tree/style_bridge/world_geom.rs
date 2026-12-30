@@ -5,50 +5,82 @@ use super::clip_shape::{
 };
 use super::content_visibility::is_node_cv_skipped;
 use super::semantic_visibility::is_node_semantically_hidden;
-use super::stacking_env::is_top_layer_node;
+use super::stacking_env::{compute_top_layer_env, is_top_layer_node};
 use super::sticky_pos::resolve_sticky_world_rect;
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::LayoutRect;
 use krui_style::{Affine2, DisplayMode, PositionMode};
 
-fn collect_ancestor_chain(inner: &ViewTreeInner, node_id: NodeId) -> Vec<NodeId> {
-    let mut chain = Vec::with_capacity(8);
+const STACK_ANCESTOR_CAP: usize = 32;
+
+fn collect_ancestor_chain<'a>(
+    inner: &ViewTreeInner,
+    node_id: NodeId,
+    stack: &'a mut [NodeId; STACK_ANCESTOR_CAP],
+    heap: &'a mut Vec<NodeId>,
+) -> &'a [NodeId] {
+    let mut len = 0_usize;
     let mut cur = Some(node_id);
     while let Some(cid) = cur {
         let Some(n) = inner.node(cid) else {
             break;
         };
-        chain.push(cid);
-        cur = n.parent;
+        if len < STACK_ANCESTOR_CAP {
+            stack[len] = cid;
+            len += 1;
+            cur = n.parent;
+        } else {
+            heap.reserve(STACK_ANCESTOR_CAP * 2);
+            heap.extend_from_slice(&stack[..len]);
+            heap.push(cid);
+            let mut next = n.parent;
+            while let Some(nid) = next {
+                let Some(an) = inner.node(nid) else {
+                    break;
+                };
+                heap.push(nid);
+                next = an.parent;
+            }
+            heap.reverse();
+            return heap.as_slice();
+        }
     }
-    chain.reverse();
-    chain
+    stack[..len].reverse();
+    &stack[..len]
 }
 
 pub(crate) fn effective_node_world_matrix_rect_and_clip_state(
     inner: &ViewTreeInner,
     node_id: NodeId,
 ) -> (Affine2, LayoutRect, ClipState) {
-    let chain = collect_ancestor_chain(inner, node_id);
+    let mut stack = [node_id; STACK_ANCESTOR_CAP];
+    let mut heap = Vec::new();
+    let chain = collect_ancestor_chain(inner, node_id, &mut stack, &mut heap);
     let (mut scroll_offset_x, mut scroll_offset_y) = (0.0, 0.0);
     let mut accum_affine = Affine2::IDENTITY;
+    let mut non_scroll_affine = Affine2::IDENTITY;
     let mut current_rect = LayoutRect::default();
     let mut clip_state = ClipState::NONE;
     let mut current_node_clip = ClipState::NONE;
 
-    for cid in chain {
+    for &cid in chain {
         let Some(n) = inner.node(cid) else {
             break;
         };
         if n.style.layout.display == DisplayMode::Contents {
             continue;
         }
-        if n.style.layout.position == PositionMode::Fixed {
+        if is_top_layer_node(inner, cid) {
+            let (sc, aff) = compute_top_layer_env(inner, cid);
+            (scroll_offset_x, scroll_offset_y) = sc;
+            accum_affine = aff;
+            non_scroll_affine = aff;
+            clip_state = ClipState::NONE;
+        } else if n.style.layout.position == PositionMode::Fixed {
             scroll_offset_x = 0.0;
             scroll_offset_y = 0.0;
             clip_state = ClipState::NONE;
-        } else if is_top_layer_node(inner, cid) {
-            clip_state = ClipState::NONE;
+            accum_affine = non_scroll_affine;
         }
         current_node_clip = clip_state;
         let eff_paint = inner.active_transition_paint(cid, n.style.paint);
@@ -59,8 +91,8 @@ pub(crate) fn effective_node_world_matrix_rect_and_clip_state(
             resolve_sticky_world_rect(inner, cid, (scroll_offset_x, scroll_offset_y), rect);
         scroll_offset_x -= sticky_d.0;
         scroll_offset_y -= sticky_d.1;
-        accum_affine = accum_affine
-            * eff_paint.effective_affine_for_rect(rect.x, rect.y, rect.width, rect.height);
+        accum_affine = inner.compose_node_affine(accum_affine, cid, &eff_paint, rect);
+        non_scroll_affine = inner.compose_node_affine(non_scroll_affine, cid, &eff_paint, rect);
         current_rect = rect;
 
         let is_scroll = n.style.layout.is_scroll_container();
@@ -69,9 +101,11 @@ pub(crate) fn effective_node_world_matrix_rect_and_clip_state(
             let transformed_clip = transform_rect_aabb(accum_affine, pad_rect);
             clip_state = intersect_clip_states(clip_state, transformed_clip, pad_radii);
         }
-        if is_scroll && let Some(sc) = inner.scroll(cid) {
-            scroll_offset_x += sc.scroll_x;
-            scroll_offset_y += sc.scroll_y;
+        if is_scroll {
+            let (sx, sy) = inner.effective_scroll_offset(cid);
+            scroll_offset_x += sx;
+            scroll_offset_y += sy;
+            accum_affine = inner.apply_interactive_compositor_scroll_affine(cid, accum_affine);
         }
     }
 

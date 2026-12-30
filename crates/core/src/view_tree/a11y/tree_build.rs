@@ -103,6 +103,7 @@ fn build_node_a11y_descriptor(inner: &ViewTreeInner, node: &ElementNode) -> A11y
     let has_focus_listener = inner
         .listeners(node.id)
         .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
+    let has_tabindex = inner.control(node.id).is_some_and(|c| c.tabindex.is_some());
     A11yNodeDescriptor {
         id: A11yId::from(node.id).0,
         role: node.role,
@@ -117,7 +118,7 @@ fn build_node_a11y_descriptor(inner: &ViewTreeInner, node: &ElementNode) -> A11y
         },
         is_secret: node.is_secret(),
         is_disabled: node.is_disabled(),
-        focusability: if node.role.is_focusable() || has_focus_listener {
+        focusability: if node.role.is_focusable() || has_tabindex || has_focus_listener {
             krui_a11y::Focusability::Focusable
         } else {
             krui_a11y::Focusability::NotFocusable

@@ -95,6 +95,7 @@ fn svg_data_uri_replace_invalidates_cache_and_errors_clear_stale_svg() {
     let blue_svg = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='%230000ff'/></svg>";
 
     tree.set_node_attr(img, "src", red_svg);
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     let (s1, _) = tree.build_paint_scene(100, 100);
     assert!(s1.primitives.iter().any(|p| match p {
         DrawPrimitive::CanvasBatch { commands, .. } => commands.iter().any(|c| matches!(
@@ -105,6 +106,7 @@ fn svg_data_uri_replace_invalidates_cache_and_errors_clear_stale_svg() {
     }));
 
     tree.set_node_attr(img, "src", blue_svg);
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     let (s2, _) = tree.build_paint_scene(100, 100);
     assert!(s2.primitives.iter().any(|p| match p {
         DrawPrimitive::CanvasBatch { commands, .. } => commands.iter().any(|c| matches!(
@@ -123,18 +125,15 @@ fn svg_data_uri_replace_invalidates_cache_and_errors_clear_stale_svg() {
     );
     assert!(s3.primitives.iter().any(|p| matches!(
         p,
-        DrawPrimitive::Image {
-            source: ImageSource::External {
-                id: ExternalTextureId(7),
-                ..
-            },
-            ..
-        }
+        DrawPrimitive::Image { payload, .. }
+            if matches!(payload.source, ImageSource::External { id: ExternalTextureId(7), .. })
     )));
 
     tree.set_node_attr(img, "src", blue_svg);
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     drop(tree.build_paint_scene(100, 100));
     tree.set_node_attr(img, "src", "data:text/plain,not-an-image");
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     let (s4, _) = tree.build_paint_scene(100, 100);
     assert!(
         !s4.primitives
@@ -143,8 +142,11 @@ fn svg_data_uri_replace_invalidates_cache_and_errors_clear_stale_svg() {
     );
 
     tree.set_node_attr(img, "src", blue_svg);
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     drop(tree.build_paint_scene(100, 100));
-    assert!(tree.set_node_image_bytes(img, b"not-an-image").is_err());
+    assert!(tree.set_node_image_bytes(img, b"not-an-image").is_ok());
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
+    assert!(tree.node_media_error(img).is_some());
     let (s5, _) = tree.build_paint_scene(100, 100);
     assert!(
         !s5.primitives
@@ -153,6 +155,7 @@ fn svg_data_uri_replace_invalidates_cache_and_errors_clear_stale_svg() {
     );
 
     tree.set_node_attr(img, "src", blue_svg);
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     drop(tree.build_paint_scene(100, 100));
     tree.load_node_image_src_async(img, "");
     let (s6, _) = tree.build_paint_scene(100, 100);
@@ -231,9 +234,9 @@ fn deferred_sc_local_clip_wraps_own_content_inside_push_layer() {
     let mut in_local_clip = false;
     for p in &scene.primitives {
         match p {
-            DrawPrimitive::PushLayer { local_clip, .. } => {
+            DrawPrimitive::PushLayer { extras, .. } => {
                 depth += 1;
-                if local_clip.is_some() {
+                if extras.as_ref().is_some_and(|e| e.local_clip.is_some()) {
                     in_local_clip = true;
                 }
             }
@@ -287,7 +290,7 @@ fn over_constrained_sticky_opposing_insets_prefer_top_and_left() {
 #[test]
 fn root_node_background_transition_uses_paint_slot_fast_patch() {
     let mut tree = ViewTree::new();
-    tree.set_damage_tracking_mode(krui_style::DamageTrackingMode::BoundingRects {
+    tree.set_damage_tracking_mode(krui_ui_types::DamageTrackingMode::BoundingRects {
         split_area_ratio_x10: 15,
         max_rects_per_commit: 32,
     });

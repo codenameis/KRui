@@ -6,9 +6,9 @@
 
 use krui_a11y::accesskit;
 use krui_core::{ElementRoleFlags, ViewTree};
-use krui_signals::{Effect, Signal};
+use krui_signals::Signal;
 use krui_ui_types::{A11yId, ImeEvent, Mods, ViewportInsets};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 fn elem(
@@ -153,54 +153,6 @@ fn diagonal_wheel_fires_on_scroll_once_per_container() {
     drop(tree.build_paint_scene(200, 200));
     assert!(tree.dispatch_wheel(20.0, 20.0, -30.0, -30.0, Mods::default()));
     assert_eq!(calls.get(), 1);
-}
-
-#[test]
-fn non_repeatable_keep_alive_route_disposes_previous_route_scope_on_back() {
-    let mut tree = ViewTree::new();
-    let _root = elem(&mut tree, None, "div");
-    let drops = Rc::new(RefCell::new(0_u32));
-    let mount_drops = Rc::new(RefCell::new(0_u32));
-    let mounts = Rc::new(RefCell::new(0_u32));
-    let drops_c = Rc::clone(&drops);
-    let mount_drops_c = Rc::clone(&mount_drops);
-    let mounts_c = Rc::clone(&mounts);
-    let router = krui_core::create_router("a".to_string(), move |route: &String| {
-        if route == "a" {
-            *mounts_c.borrow_mut() += 1;
-            let d = Rc::clone(&drops_c);
-            let _eff = Effect::new(|| {});
-            krui_signals::Scope::current().on_cleanup(move || *d.borrow_mut() += 1);
-            let md = Rc::clone(&mount_drops_c);
-            return krui_core::ViewFragment::new(move |t, p| {
-                let md_inner = Rc::clone(&md);
-                krui_signals::Scope::current().on_cleanup(move || *md_inner.borrow_mut() += 1);
-                vec![elem(t, p, "div")]
-            });
-        }
-        krui_core::ViewFragment::new(move |t, p| vec![elem(t, p, "div")])
-    });
-    let outlet = krui_core::RouterOutlet::__krui_props_builder()
-        .router(router.clone())
-        .build_props();
-    drop(tree.mount(outlet));
-    assert_eq!(*mounts.borrow(), 1);
-    router.navigator().push("b".to_string());
-    assert_eq!(*mount_drops.borrow(), 1);
-    router.navigator().back();
-    assert_eq!(*mounts.borrow(), 2);
-    assert_eq!(*drops.borrow(), 1);
-    assert_eq!(
-        *mount_drops.borrow(),
-        1,
-        "remounted fragment scope must stay alive after back()"
-    );
-    router.navigator().push("c".to_string());
-    assert_eq!(
-        *mount_drops.borrow(),
-        2,
-        "remounted fragment scope must dispose on next navigation"
-    );
 }
 
 #[test]
@@ -710,34 +662,4 @@ fn round11_non_finite_insets_and_router_dead_anchor_reentrancy() {
         200.0,
     );
     assert_eq!(tree.viewport_insets().ime_bottom, 120.0);
-
-    // RouterOutlet dead-anchor reentrancy guard skips invoking factory after unmount.
-    let session = krui_signals::ReactiveSession::new();
-    session.enter(|| {
-        let calls = Rc::new(Cell::new(0_u32));
-        let cl = Rc::clone(&calls);
-        let root = elem(&mut tree, None, "div");
-        let tree_ref = tree.clone();
-        let router = krui_core::create_router("a".to_string(), move |r| {
-            if r == "a" {
-                let calls_inner = Rc::clone(&cl);
-                let mut tr = tree_ref.clone();
-                return krui_core::ViewFragment::new(move |t, p| {
-                    calls_inner.set(calls_inner.get() + 1);
-                    krui_signals::Scope::current().on_cleanup(move || {
-                        let _ = tr.unmount(root);
-                    });
-                    vec![elem(t, p, "div")]
-                });
-            }
-            krui_core::ViewFragment::new(|t, p| vec![elem(t, p, "div")])
-        });
-        let outlet = krui_core::RouterOutlet::__krui_props_builder()
-            .router(router.clone())
-            .build_props();
-        drop(outlet.mount(&mut tree, Some(root)));
-        router.navigator().push("b".to_string());
-        router.navigator().back();
-        assert_eq!(calls.get(), 1);
-    });
 }

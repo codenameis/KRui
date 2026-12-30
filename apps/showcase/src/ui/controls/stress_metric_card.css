@@ -1,0 +1,20 @@
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--stress-border, #334155);
+  background: var(--stress-surface, #1e293b);
+}
+
+.metric-label {
+  font-size: 11px;
+  color: var(--stress-muted, #94a3b8);
+}
+
+.metric-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--stress-accent, #38bdf8);
+}

@@ -1,0 +1,13 @@
+<section class="list-root">
+  <button type="button" class="seed-btn" @click="on_seed_1000">seed</button>
+  <button type="button" class="append-btn" @click="on_append">append</button>
+  <button type="button" class="mutate-btn" @click="on_mutate_stride">mutate</button>
+  <button type="button" class="reverse-btn" @click="on_reverse">reverse</button>
+  <div class="list-body">
+    <template each="row in rows" key="row.id">
+      <parity-list-row :id="row.id" :label="row.label" @remove="on_remove($value)" @blurred="on_blur($value)" />
+    </template>
+  </div>
+  <output class="removed-out">{{ removed_text }}</output>
+  <output class="blur-out">{{ blur_text }}</output>
+</section>

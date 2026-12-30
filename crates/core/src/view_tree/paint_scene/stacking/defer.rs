@@ -5,7 +5,9 @@ use super::{
     emit_stacking_context, emit_with_hoisted_clip, is_flex_or_grid, is_top_layer_node,
     node_is_scroll_and_clip,
 };
-use crate::view_tree::clip_shape::{ClipState, LocalClipLayer, compute_child_clip_layer};
+use crate::view_tree::clip_shape::{
+    ClipLayerMode, ClipState, LocalClipLayer, compute_child_clip_layer,
+};
 use crate::view_tree::paint::{
     NodePaintFrame, ScrollbarThumbSpec, emit_node_self_box_primitives,
     emit_node_self_content_primitives, emit_scrollbar_thumb, prepare_node_paint_frame,
@@ -25,7 +27,7 @@ struct HoistedSc {
 
 enum Step5Item {
     Sc(Box<HoistedSc>),
-    PositionedNonSc(usize),
+    PositionedNonSc(usize, Option<krui_scene::LayerId>, Box<HoistedClipStack>),
 }
 
 enum InFlowOp {
@@ -39,6 +41,8 @@ enum InFlowOp {
         local_clip: LocalClipLayer,
     },
     PopClipLayer,
+    BeginCompositorTag(krui_scene::LayerId),
+    EndCompositorTag(krui_scene::LayerId),
     Scrollbar {
         world_rect: LayoutRect,
         scroll_y: f32,
@@ -66,17 +70,27 @@ pub(super) fn emit_sc_body_deferred(
     inner: &mut ViewTreeInner,
     frame: &NodePaintFrame,
     child_env: StackEnv,
+    sc_inflow_clip: Option<HoistedClipWrap>,
     scene: &mut PaintScene,
 ) {
     let mut parts = ScParticipants::default();
     collect_sc_children(inner, frame.node_id, child_env, true, &mut parts, None);
-    emit_sc_participants(inner, frame, &mut parts, scene);
+    emit_sc_participants(
+        inner,
+        frame,
+        &mut parts,
+        child_env.compositor_layer,
+        sc_inflow_clip,
+        scene,
+    );
 }
 
 fn emit_sc_participants(
     inner: &mut ViewTreeInner,
     sc_frame: &NodePaintFrame,
     parts: &mut ScParticipants,
+    inflow_layer: Option<krui_scene::LayerId>,
+    sc_inflow_clip: Option<HoistedClipWrap>,
     scene: &mut PaintScene,
 ) {
     parts.neg_contexts.sort_by_key(|c| c.z_index);
@@ -89,7 +103,16 @@ fn emit_sc_participants(
             emit_stacking_context(inner, child.node_id, env, false, s);
         });
     }
-    emit_inflow_ops(inner, Some(sc_frame), &parts.frames, &parts.inflow, scene);
+    let inflow_wrap = sc_inflow_clip.map_or(HoistedClipStack::EMPTY, |w| {
+        HoistedClipStack::EMPTY.with_pushed(w)
+    });
+    emit_with_hoisted_clip(inflow_wrap, scene, |s| {
+        let in_start = s.primitives.len();
+        emit_inflow_ops(inner, Some(sc_frame), &parts.frames, &parts.inflow, s);
+        inner
+            .dirty
+            .tag_compositor_layer_range(inflow_layer, in_start, s);
+    });
     for item in &parts.zero_or_positioned {
         match item {
             Step5Item::Sc(child) => {
@@ -101,14 +124,20 @@ fn emit_sc_participants(
                     emit_stacking_context(inner, child.node_id, env, false, s);
                 });
             }
-            Step5Item::PositionedNonSc(ops_idx) => {
-                emit_inflow_ops(
-                    inner,
-                    None,
-                    &parts.frames,
-                    &parts.pos_non_sc_ops[*ops_idx],
-                    scene,
-                );
+            Step5Item::PositionedNonSc(ops_idx, comp_layer, hoisted_clip) => {
+                emit_with_hoisted_clip(**hoisted_clip, scene, |s| {
+                    let p_start = s.primitives.len();
+                    emit_inflow_ops(
+                        inner,
+                        None,
+                        &parts.frames,
+                        &parts.pos_non_sc_ops[*ops_idx],
+                        s,
+                    );
+                    inner
+                        .dirty
+                        .tag_compositor_layer_range(*comp_layer, p_start, s);
+                });
             }
         }
     }
@@ -131,8 +160,21 @@ fn emit_inflow_ops(
     ops: &[InFlowOp],
     scene: &mut PaintScene,
 ) {
+    let mut tag_stack: Vec<(krui_scene::LayerId, usize)> = Vec::new();
     for op in ops {
         match *op {
+            InFlowOp::BeginCompositorTag(lid) => {
+                tag_stack.push((lid, scene.primitives.len()));
+            }
+            InFlowOp::EndCompositorTag(lid) => {
+                if let Some((tid, start)) = tag_stack.pop()
+                    && tid == lid
+                {
+                    inner
+                        .dirty
+                        .tag_compositor_layer_range(Some(tid), start, scene);
+                }
+            }
             InFlowOp::ScSelfContent => {
                 if let Some(f) = sc_frame.filter(|f| f.self_visible) {
                     emit_node_self_content_primitives(inner, f, scene);
@@ -161,17 +203,18 @@ fn emit_inflow_ops(
                 bounds,
                 outer_clip,
                 local_clip,
-            } => scene.primitives.push(DrawPrimitive::PushLayer {
-                bounds,
-                clip: outer_clip.rect,
-                clip_radius: outer_clip.max_radius(),
-                clip_radii: outer_clip.radii,
-                local_clip: Some(local_clip),
-                clip_path: None,
-                perspective: None,
-                opacity: 1.0,
-                filter: krui_style::CssFilterEffect::IDENTITY,
-            }),
+            } => {
+                let clip_arc = scene.intern_clip(outer_clip.rect, outer_clip.radii);
+                scene.primitives.push(DrawPrimitive::PushLayer {
+                    bounds,
+                    clip: clip_arc,
+                    opacity: 1.0,
+                    extras: Some(std::sync::Arc::new(krui_scene::LayerExtras {
+                        local_clip: Some(local_clip),
+                        ..krui_scene::LayerExtras::default()
+                    })),
+                });
+            }
             InFlowOp::PopClipLayer => scene.primitives.push(DrawPrimitive::PopLayer),
             InFlowOp::Scrollbar {
                 world_rect,
@@ -244,6 +287,10 @@ fn visit_child_paint_node(
     if is_top_layer_node(inner, nid) || is_node_semantically_hidden(inner, nid) {
         return;
     }
+    if crate::view_tree::paint_scene::retained_cache::subtree_culled_by_viewport(inner, nid, &env) {
+        inner.dirty.record_culled_subtree();
+        return;
+    }
     let Some((is_contents, has_kids)) = inner.node(nid).map(|n| {
         (
             !n.is_anchor() && n.style.layout.display == DisplayMode::Contents,
@@ -262,15 +309,21 @@ fn visit_child_paint_node(
         return;
     };
     let Some(n) = inner.node(nid) else { return };
-    if creates_stacking_context(
-        n,
-        &frame.effective_paint,
-        StackingNodeRole::for_child(env.parent_is_flex_or_grid),
-    ) {
+    let mut node_env = env;
+    if n.style.layout.position == PositionMode::Fixed {
+        super::apply_fixed_compositor_env(&mut node_env);
+    }
+    if inner.dirty.has_compositor_opacity_for(nid)
+        || creates_stacking_context(
+            n,
+            &frame.effective_paint,
+            StackingNodeRole::for_child(env.parent_is_flex_or_grid),
+        )
+    {
         let entry = HoistedSc {
             node_id: nid,
             z_index: n.style.layout.z_index,
-            env,
+            env: node_env,
         };
         if n.style.layout.has_z_index && entry.z_index < 0 {
             parts.neg_contexts.push(entry);
@@ -284,33 +337,24 @@ fn visit_child_paint_node(
     } else if n.style.layout.position != PositionMode::Static {
         let new_idx = parts.pos_non_sc_ops.len();
         parts.pos_non_sc_ops.push(Vec::new());
-        parts
-            .zero_or_positioned
-            .push(Step5Item::PositionedNonSc(new_idx));
-        let pushed = env.hoisted_clip.len();
-        for w in env.hoisted_clip.iter_outer_to_inner() {
-            push_op_to_target(
-                parts,
-                Some(new_idx),
-                InFlowOp::PushClipLayer {
-                    bounds: w.bounds,
-                    outer_clip: w.outer_clip,
-                    local_clip: w.local_clip,
-                },
-            );
-        }
-        collect_non_sc_subtree(inner, frame, env, parts, Some(new_idx));
-        for _ in 0..pushed {
-            push_op_to_target(parts, Some(new_idx), InFlowOp::PopClipLayer);
-        }
+        parts.zero_or_positioned.push(Step5Item::PositionedNonSc(
+            new_idx,
+            node_env.compositor_layer,
+            Box::new(node_env.hoisted_clip),
+        ));
+        collect_non_sc_subtree(inner, frame, node_env, parts, Some(new_idx));
     } else {
-        collect_non_sc_subtree(inner, frame, env, parts, pos_idx);
+        collect_non_sc_subtree(inner, frame, node_env, parts, pos_idx);
     }
 }
 
 type DeferredChildEnv = (StackEnv, Option<LocalClipLayer>, Option<LayoutRect>, bool);
 
-fn build_non_sc_child_env(frame: &NodePaintFrame, parent_env: StackEnv) -> DeferredChildEnv {
+fn build_non_sc_child_env(
+    inner: &ViewTreeInner,
+    frame: &NodePaintFrame,
+    parent_env: StackEnv,
+) -> DeferredChildEnv {
     let inherited_hoisted = parent_env.hoisted_clip;
     let (is_scroll, clips_self) = node_is_scroll_and_clip(&frame.layout);
     let next_scroll = if is_scroll {
@@ -321,19 +365,45 @@ fn build_non_sc_child_env(frame: &NodePaintFrame, parent_env: StackEnv) -> Defer
     } else {
         frame.scroll.inherited
     };
+    let next_non_scroll = if inner.dirty.has_compositor_non_scroll_for(frame.node_id) {
+        Some(krui_scene::LayerId(frame.node_id.index))
+    } else {
+        parent_env.non_scroll_compositor_layer
+    };
+    let compositor_layer = if inner.dirty.has_compositor_scroll_for(frame.node_id) {
+        Some(krui_scene::LayerId::scroll_content(frame.node_id.index))
+    } else if inner.dirty.has_compositor_non_scroll_for(frame.node_id) {
+        Some(krui_scene::LayerId(frame.node_id.index))
+    } else {
+        parent_env.compositor_layer
+    };
+    let promote_for_compositor = next_non_scroll.is_some() || parent_env.compositor_layer.is_some();
+    let clip_mode = if !clips_self {
+        ClipLayerMode::PassThrough
+    } else if promote_for_compositor {
+        ClipLayerMode::ForcePromote
+    } else {
+        ClipLayerMode::FlatOrPromote
+    };
     let (next_clip, local_clip, clip_bounds) = compute_child_clip_layer(
-        clips_self,
+        clip_mode,
         frame.world_rect,
         &frame.effective_paint,
         &frame.layout,
         frame.effective_transform,
         frame.clip,
     );
+    let owner_layer = if inner.dirty.has_compositor_non_scroll_for(frame.node_id) {
+        Some(krui_scene::LayerId(frame.node_id.index))
+    } else {
+        parent_env.compositor_layer
+    };
     let hoisted_clip = local_clip.map_or(inherited_hoisted, |lc| {
         inherited_hoisted.with_pushed(HoistedClipWrap {
             bounds: clip_bounds.unwrap_or(frame.draw_rect),
             outer_clip: frame.clip,
             local_clip: lc,
+            owner_layer,
         })
     });
     let child_env = StackEnv {
@@ -341,12 +411,16 @@ fn build_non_sc_child_env(frame: &NodePaintFrame, parent_env: StackEnv) -> Defer
         clip: next_clip,
         hoisted_clip,
         affine: frame.effective_transform,
+        hit_non_scroll_affine: Affine2::IDENTITY,
+        hit_non_scroll_parent_3d: None,
         opacity: frame.effective_opacity,
         inherited_color: frame.next_inherited_text_color,
         parent_is_flex_or_grid: is_flex_or_grid(frame.layout.display),
         scene_flags: parent_env.scene_flags,
         parent_3d: parent_env.parent_3d,
         in_layer_or_perspective: parent_env.in_layer_or_perspective || local_clip.is_some(),
+        compositor_layer,
+        non_scroll_compositor_layer: next_non_scroll,
     };
     (child_env, local_clip, clip_bounds, is_scroll)
 }
@@ -358,16 +432,31 @@ fn collect_non_sc_subtree(
     parts: &mut ScParticipants,
     pos_idx: Option<usize>,
 ) {
+    inner.dirty.record_compositor_base_affine(
+        frame.node_id,
+        frame.effective_transform,
+        frame.scroll.inherited,
+    );
     let (child_env, local_clip, clip_bounds, is_scroll) =
-        build_non_sc_child_env(&frame, parent_env);
+        build_non_sc_child_env(inner, &frame, parent_env);
+    let node_id = frame.node_id;
+    let tag_self = inner.dirty.has_compositor_non_scroll_for(node_id);
+    let tag_scroll = inner.dirty.has_compositor_scroll_for(node_id);
+    if tag_self {
+        push_op_to_target(
+            parts,
+            pos_idx,
+            InFlowOp::BeginCompositorTag(krui_scene::LayerId(node_id.index)),
+        );
+    }
     let frame_idx = parts.frames.len();
     parts.frames.push(frame);
     let child_len = frame.child_len;
     let leading_before = inner
-        .node(frame.node_id)
+        .node(node_id)
         .and_then(|n| n.children.first().copied())
         .is_some_and(|c| is_pseudo_before_node(inner, c));
-    let defer_content = leading_before || local_clip.is_some();
+    let defer_content = leading_before || local_clip.is_some() || tag_scroll;
     push_op_to_target(
         parts,
         pos_idx,
@@ -387,21 +476,35 @@ fn collect_non_sc_subtree(
                 local_clip: lc,
             },
         );
+        if !leading_before && !tag_scroll {
+            push_op_to_target(parts, pos_idx, InFlowOp::NodeContentOnly(frame_idx));
+        }
+    }
+    if tag_scroll {
+        push_op_to_target(
+            parts,
+            pos_idx,
+            InFlowOp::BeginCompositorTag(krui_scene::LayerId::scroll_content(node_id.index)),
+        );
         if !leading_before {
             push_op_to_target(parts, pos_idx, InFlowOp::NodeContentOnly(frame_idx));
         }
     }
     for i in 0..child_len {
-        let Some(cid) = inner
-            .node(frame.node_id)
-            .and_then(|n| n.children.get(i).copied())
-        else {
+        let Some(cid) = inner.node(node_id).and_then(|n| n.children.get(i).copied()) else {
             break;
         };
         visit_child_paint_node(inner, cid, child_env, parts, pos_idx);
         if leading_before && i == 0 {
             push_op_to_target(parts, pos_idx, InFlowOp::NodeContentOnly(frame_idx));
         }
+    }
+    if tag_scroll {
+        push_op_to_target(
+            parts,
+            pos_idx,
+            InFlowOp::EndCompositorTag(krui_scene::LayerId::scroll_content(node_id.index)),
+        );
     }
     if local_clip.is_some() {
         push_op_to_target(parts, pos_idx, InFlowOp::PopClipLayer);
@@ -420,6 +523,13 @@ fn collect_non_sc_subtree(
                 scrollbar_width: frame.layout.scrollbar_width,
                 scrollbar_color: frame.effective_paint.scrollbar_color,
             },
+        );
+    }
+    if tag_self {
+        push_op_to_target(
+            parts,
+            pos_idx,
+            InFlowOp::EndCompositorTag(krui_scene::LayerId(node_id.index)),
         );
     }
 }

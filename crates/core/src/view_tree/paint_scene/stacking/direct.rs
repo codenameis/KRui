@@ -31,26 +31,36 @@ pub(super) fn emit_sc_body_direct(
     inner: &mut ViewTreeInner,
     sc_frame: &NodePaintFrame,
     child_env: StackEnv,
+    sc_inflow_clip: Option<super::HoistedClipWrap>,
     scene: &mut PaintScene,
 ) {
     let mut queues = DirectStepQueues::default();
-    emit_direct_children(
-        inner,
-        sc_frame.node_id,
-        child_env,
-        DirectChildPass::InFlow {
-            sc_self: Some(sc_frame),
-        },
-        &mut queues,
-        scene,
-    );
+    let inflow_wrap = sc_inflow_clip.map_or(super::HoistedClipStack::EMPTY, |w| {
+        super::HoistedClipStack::EMPTY.with_pushed(w)
+    });
+    emit_with_hoisted_clip(inflow_wrap, scene, |s| {
+        emit_direct_children(
+            inner,
+            sc_frame.node_id,
+            child_env,
+            DirectChildPass::InFlow {
+                sc_self: Some(sc_frame),
+            },
+            &mut queues,
+            s,
+        );
+    });
     for (nid, mut env, is_sc) in queues.zero_pos {
         let wrap = std::mem::replace(&mut env.hoisted_clip, super::HoistedClipStack::EMPTY);
         emit_with_hoisted_clip(wrap, scene, |s| {
             if is_sc {
                 emit_stacking_context(inner, nid, env, false, s);
             } else {
+                let p_start = s.primitives.len();
                 emit_positioned_non_sc_direct(inner, nid, env, s);
+                inner
+                    .dirty
+                    .tag_compositor_layer_range(env.compositor_layer, p_start, s);
             }
         });
     }
@@ -89,14 +99,22 @@ pub(super) fn emit_direct_children(
         };
         if !emitted_self && !is_pseudo_before_node(inner, cid) {
             if let Some(f) = sc_self.filter(|f| f.self_visible) {
+                let c_start = scene.primitives.len();
                 emit_node_self_content_primitives(inner, f, scene);
+                inner
+                    .dirty
+                    .tag_compositor_layer_range(env.compositor_layer, c_start, scene);
             }
             emitted_self = true;
         }
         visit_direct_child(inner, cid, env, queues, scene, emit_inflow);
     }
     if !emitted_self && let Some(f) = sc_self.filter(|f| f.self_visible) {
+        let c_start = scene.primitives.len();
         emit_node_self_content_primitives(inner, f, scene);
+        inner
+            .dirty
+            .tag_compositor_layer_range(env.compositor_layer, c_start, scene);
     }
 }
 
@@ -144,19 +162,25 @@ fn visit_direct_child(
         return;
     };
     let Some(n) = inner.node(nid) else { return };
-    if creates_stacking_context(
-        n,
-        &frame.effective_paint,
-        StackingNodeRole::for_child(env.parent_is_flex_or_grid),
-    ) {
+    let mut node_env = env;
+    if n.style.layout.position == PositionMode::Fixed {
+        super::apply_fixed_compositor_env(&mut node_env);
+    }
+    if inner.dirty.has_compositor_opacity_for(nid)
+        || creates_stacking_context(
+            n,
+            &frame.effective_paint,
+            StackingNodeRole::for_child(env.parent_is_flex_or_grid),
+        )
+    {
         if n.style.layout.has_z_index && n.style.layout.z_index > 0 {
-            queues.pos.push((nid, n.style.layout.z_index, env));
+            queues.pos.push((nid, n.style.layout.z_index, node_env));
         } else {
-            queues.zero_pos.push((nid, env, true));
+            queues.zero_pos.push((nid, node_env, true));
         }
     } else if n.style.layout.position != PositionMode::Static {
-        queues.zero_pos.push((nid, env, false));
-        let next_env = next_env_for_frame(&frame, env).0;
+        queues.zero_pos.push((nid, node_env, false));
+        let next_env = next_env_for_frame(inner, &frame, node_env).0;
         if frame.child_len > 0 {
             emit_direct_children(
                 inner,
@@ -168,7 +192,7 @@ fn visit_direct_child(
             );
         }
     } else {
-        emit_direct_non_sc_subtree(inner, &frame, env, queues, scene, emit_inflow);
+        emit_direct_non_sc_subtree(inner, &frame, node_env, queues, scene, emit_inflow);
     }
 }
 
@@ -208,6 +232,7 @@ fn is_transparent_passthrough_wrapper(
     if inner.a11y_engine.focused_id() == Some(crate::view_tree::A11yId::from(nid).0)
         || sparse.active_transitions.contains_key(&nid)
         || inner.style.has_keyframe_node(nid)
+        || inner.dirty.has_compositor_anim_for(nid)
         || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, nid)
         || sparse.media.contains_key(&nid)
         || sparse.canvases.contains_key(&nid)
@@ -222,7 +247,7 @@ fn is_transparent_passthrough_wrapper(
         || p.standalone_transform.perspective_px.is_some()
         || p.standalone_transform.preserve_3d
         || p.clip_path.is_some()
-        || p.backdrop_blur_px > 0.0
+        || (p.backdrop_blur_px.is_finite() && p.backdrop_blur_px > 0.0)
         || !p.filter.is_identity()
         || crate::view_tree::paint::paint_has_box_visuals(p, l)
     {

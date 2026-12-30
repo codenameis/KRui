@@ -472,12 +472,17 @@ impl SdfQuadInstance {
             return None;
         }
         let s = sf.surface_scale;
+        const MAX_SHADOW_COORD: f32 = 1e30;
         if !(s.is_finite()
             && s > 0.0
             && shadow.offset_x.is_finite()
+            && shadow.offset_x.abs() <= MAX_SHADOW_COORD
             && shadow.offset_y.is_finite()
+            && shadow.offset_y.abs() <= MAX_SHADOW_COORD
             && shadow.blur_radius.is_finite()
-            && shadow.spread_radius.is_finite())
+            && shadow.blur_radius.abs() <= MAX_SHADOW_COORD
+            && shadow.spread_radius.is_finite()
+            && shadow.spread_radius.abs() <= MAX_SHADOW_COORD)
         {
             return None;
         }
@@ -488,6 +493,14 @@ impl SdfQuadInstance {
             (KIND_INSET_SHADOW, (0.0, 0.0), (1.5, 1.5))
         } else {
             let p = spread.max(0.0) + blur * 2.2 + 2.5;
+            if !(ox.is_finite()
+                && oy.is_finite()
+                && blur.is_finite()
+                && spread.is_finite()
+                && p.is_finite())
+            {
+                return None;
+            }
             (KIND_OUTER_SHADOW, (ox, oy), (p, p))
         };
         let c = prepare_box_common(spec, sf, offset, pad)?;
@@ -625,5 +638,14 @@ mod tests {
         assert!(inst.extra_params.iter().all(|v| v.is_finite()));
         assert_eq!(inst.extra_params[0], 1.0);
         assert_eq!(inst.extra_params[2], 0.0);
+        let ov_shadow = BoxShadow {
+            offset_x: 0.0,
+            offset_y: 0.0,
+            blur_radius: 2e38,
+            spread_radius: 0.0,
+            color: Color::WHITE,
+            inset: false,
+        };
+        assert!(SdfQuadInstance::box_shadow(&finite_opacity_spec, ov_shadow, sf).is_none());
     }
 }

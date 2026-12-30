@@ -78,6 +78,11 @@ fn collect_hit_sc_child(
     } else {
         (env.scroll, env.clip)
     };
+    let parent_affine = if n.style.layout.position == PositionMode::Fixed {
+        env.hit_non_scroll_affine
+    } else {
+        env.affine
+    };
     let Some((eff_op, eff_tf, w_rect, eff_paint, _)) = compute_node_hit_geometry(
         inner,
         n,
@@ -85,17 +90,19 @@ fn collect_hit_sc_child(
         HitTransformState {
             scroll_offset: eff_scroll,
             clip_bounds: eff_clip.rect,
-            parent_affine: env.affine,
+            parent_affine,
             parent_opacity: env.opacity,
         },
     ) else {
         return;
     };
-    if creates_stacking_context(
-        n,
-        &eff_paint,
-        StackingNodeRole::for_child(env.parent_is_flex_or_grid),
-    ) {
+    if inner.dirty.has_compositor_opacity_for(cid)
+        || creates_stacking_context(
+            n,
+            &eff_paint,
+            StackingNodeRole::for_child(env.parent_is_flex_or_grid),
+        )
+    {
         push_hit_sc_entry(n, cid, env, parts);
         return;
     }
@@ -113,6 +120,13 @@ fn collect_hit_sc_child(
             clip_state: eff_clip,
         },
     );
+    let non_scroll_eff_tf =
+        inner.compose_node_affine(env.hit_non_scroll_affine, cid, &eff_paint, w_rect);
+    let next_aff = if is_scroll {
+        inner.apply_interactive_compositor_scroll_affine(cid, eff_tf)
+    } else {
+        eff_tf
+    };
     let next_env = StackEnv {
         scroll: if is_scroll {
             (eff_scroll.0 + self_scroll.0, eff_scroll.1 + self_scroll.1)
@@ -120,7 +134,8 @@ fn collect_hit_sc_child(
             eff_scroll
         },
         clip: next_clip,
-        affine: eff_tf,
+        affine: next_aff,
+        hit_non_scroll_affine: non_scroll_eff_tf,
         opacity: eff_op,
         inherited_color: None,
         parent_is_flex_or_grid: is_flex_or_grid(n.style.layout.display),
@@ -159,11 +174,13 @@ pub(super) fn hit_test_non_sc_inflow_child(
         return None;
     }
     let eff_paint = inner.active_transition_paint(nid, n.style.paint);
-    if creates_stacking_context(
-        n,
-        &eff_paint,
-        StackingNodeRole::for_child(env.parent_is_flex_or_grid),
-    ) {
+    if inner.dirty.has_compositor_opacity_for(nid)
+        || creates_stacking_context(
+            n,
+            &eff_paint,
+            StackingNodeRole::for_child(env.parent_is_flex_or_grid),
+        )
+    {
         return None;
     }
     hit_test_non_sc_inflow_node(inner, nid, env, pt, filter)
@@ -198,14 +215,24 @@ pub(super) fn hit_test_non_sc_inflow_node(
         return None;
     }
     let n = inner.node(nid)?;
+    let (eff_scroll, eff_clip) = if n.style.layout.position == PositionMode::Fixed {
+        ((0.0, 0.0), ClipState::NONE)
+    } else {
+        (env.scroll, env.clip)
+    };
+    let parent_affine = if n.style.layout.position == PositionMode::Fixed {
+        env.hit_non_scroll_affine
+    } else {
+        env.affine
+    };
     let (eff_op, eff_tf, w_rect, eff_paint, is_shielding) = compute_node_hit_geometry(
         inner,
         n,
         nid,
         HitTransformState {
-            scroll_offset: env.scroll,
-            clip_bounds: env.clip.rect,
-            parent_affine: env.affine,
+            scroll_offset: eff_scroll,
+            clip_bounds: eff_clip.rect,
+            parent_affine,
             parent_opacity: env.opacity,
         },
     )?;
@@ -217,7 +244,7 @@ pub(super) fn hit_test_non_sc_inflow_node(
             world_rect: w_rect,
             eff_paint: &eff_paint,
             eff_transform: eff_tf,
-            clip_state: env.clip,
+            clip_state: eff_clip,
         },
     );
     let in_child_clip = compute_sc_in_child_clip(
@@ -227,17 +254,25 @@ pub(super) fn hit_test_non_sc_inflow_node(
             world_rect: w_rect,
             eff_paint: &eff_paint,
             eff_transform: eff_tf,
-            clip_state: env.clip,
+            clip_state: eff_clip,
         },
         is_scroll,
     );
     let cv_skipped =
         crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, nid);
     let child_occ = if in_child_clip && !cv_skipped {
+        let non_scroll_eff_tf =
+            inner.compose_node_affine(env.hit_non_scroll_affine, nid, &eff_paint, w_rect);
+        let next_aff = if is_scroll {
+            inner.apply_interactive_compositor_scroll_affine(nid, eff_tf)
+        } else {
+            eff_tf
+        };
         let next_env = StackEnv {
-            scroll: (env.scroll.0 + self_scroll.0, env.scroll.1 + self_scroll.1),
+            scroll: (eff_scroll.0 + self_scroll.0, eff_scroll.1 + self_scroll.1),
             clip: next_clip,
-            affine: eff_tf,
+            affine: next_aff,
+            hit_non_scroll_affine: non_scroll_eff_tf,
             opacity: eff_op,
             inherited_color: None,
             parent_is_flex_or_grid: is_flex_or_grid(n.style.layout.display),
@@ -266,7 +301,7 @@ pub(super) fn hit_test_non_sc_inflow_node(
             world_rect: w_rect,
             eff_paint: &eff_paint,
             eff_transform: eff_tf,
-            clip_state: env.clip,
+            clip_state: eff_clip,
         },
     )
 }

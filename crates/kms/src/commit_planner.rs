@@ -4,7 +4,7 @@
 //! one enclosing bounding box over SPI, nearby damage rects are merged while distant small rects
 //! are split into separate `DIRTYFB` commits whenever union area exceeds `1.5x` the sum of areas.
 
-use krui_style::DamageRect;
+use krui_ui_types::DamageRect;
 
 /// Union-bounding-box bloat threshold (`15` => `1.5x` individual rect area sum).
 pub const UNION_BLOAT_SPLIT_RATIO_X10: u64 = 15;

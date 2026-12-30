@@ -22,18 +22,19 @@ struct ShapedGlyphSource {
 }
 
 impl krui_scene::DeferredGlyphSource for ShapedGlyphSource {
-    fn resolve_glyph(
-        &self,
-        glyph_index: usize,
-        cache_key: u64,
-    ) -> Option<krui_scene::DecodedGlyphBitmap> {
-        let g = self
+    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> krui_scene::GlyphResolve {
+        let Some(g) = self
             .glyphs
             .get(glyph_index)
             .filter(|g| g.cache_key == cache_key)
-            .or_else(|| self.glyphs.iter().find(|g| g.cache_key == cache_key))?;
-        let decoded = krui_text::rasterize_deferred_glyph(g)?;
-        Some(krui_scene::DecodedGlyphBitmap {
+            .or_else(|| self.glyphs.iter().find(|g| g.cache_key == cache_key))
+        else {
+            return krui_scene::GlyphResolve::Missing;
+        };
+        let Some(decoded) = krui_text::rasterize_deferred_glyph(g) else {
+            return krui_scene::GlyphResolve::Missing;
+        };
+        krui_scene::GlyphResolve::Ready(krui_scene::DecodedGlyphBitmap {
             alpha_mask: decoded.alpha_mask,
             color_rgba: decoded.color_rgba,
             is_color: decoded.is_color,
@@ -404,11 +405,6 @@ impl ElementNode {
     #[inline]
     pub(crate) const fn animate_flip(&self) -> bool {
         self.flags.contains(NodeFlags::ANIMATE_FLIP)
-    }
-
-    #[inline]
-    pub(crate) fn set_animate_flip(&mut self, v: bool) {
-        self.flags.set(NodeFlags::ANIMATE_FLIP, v);
     }
 
     #[inline]

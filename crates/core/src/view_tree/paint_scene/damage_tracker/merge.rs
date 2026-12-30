@@ -1,8 +1,9 @@
 //! Glyph bounds, transform clamping, snapshot diffing, and damage rect coalescing.
 
 use super::{PRIMITIVE_AA_PAD_PX, TrackedPrimSnap};
+use krui_style::Affine2;
 use krui_style::LayoutRect;
-use krui_style::{Affine2, DamageRect};
+use krui_ui_types::DamageRect;
 
 pub(super) fn glyph_run_world_rect(
     origin_x: f32,
@@ -26,6 +27,9 @@ pub(super) fn glyph_run_world_rect(
     for g in glyphs {
         let gx = origin_x + g.x;
         let gy = origin_y + g.y;
+        if !gx.is_finite() || !gy.is_finite() {
+            continue;
+        }
         min_x = min_x.min(gx);
         min_y = min_y.min(gy);
         max_x = max_x.max(gx + g.width as f32 * inv_scale);

@@ -20,6 +20,27 @@ fn px_at(fb: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     [fb[idx], fb[idx + 1], fb[idx + 2], fb[idx + 3]]
 }
 
+fn render_on_both_backends_unbudgeted(
+    scene: &PaintScene,
+    mut verify: impl FnMut(&str, &[u8], u32, u32),
+) {
+    let mut cpu = TinySkiaRenderer::new(scene.width, scene.height, GpuResourceLimits::default());
+    cpu.set_glyph_raster_budget(u32::MAX);
+    cpu.render_scene(scene);
+    let (cw, ch) = (cpu.physical_width(), cpu.physical_height());
+    let cpu_fb = cpu.framebuffer_rgba().expect("cpu framebuffer").to_vec();
+    verify("TinySkia", &cpu_fb, cw, ch);
+
+    let _guard = GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gpu = WgpuRenderer::try_new(scene.width, scene.height, GpuResourceLimits::default())
+        .expect("wgpu adapter required for GPU regression test");
+    gpu.set_glyph_raster_budget(u32::MAX);
+    gpu.render_scene(scene);
+    let (gw, gh) = gpu.target_size();
+    let gpu_fb = gpu.framebuffer_rgba().expect("wgpu framebuffer").to_vec();
+    verify("Wgpu", &gpu_fb, gw, gh);
+}
+
 fn render_on_both_backends(scene: &PaintScene, mut verify: impl FnMut(&str, &[u8], u32, u32)) {
     let mut cpu = TinySkiaRenderer::new(scene.width, scene.height, GpuResourceLimits::default());
     cpu.render_scene(scene);
@@ -49,20 +70,13 @@ fn build_checkerboard_blur_scene(blur_px: f32) -> PaintScene {
                         height: 8.0,
                     },
                     clip: None,
-                    clip_radius: 0.0,
-                    clip_radii: [0.0; 4],
                     transform: Affine2::IDENTITY,
                     opacity: 1.0,
                     background_color: Color::WHITE,
-                    background_gradient: None,
-                    radial_gradient: None,
-                    conic_gradient: None,
                     border_color: Color::TRANSPARENT,
                     border_width: 0.0,
-                    border_radius: 0.0,
                     corner_radii: [0.0; 4],
-                    box_shadow: None,
-                    backdrop_blur_px: 0.0,
+                    effects: None,
                 });
             }
         }
@@ -75,8 +89,6 @@ fn build_checkerboard_blur_scene(blur_px: f32) -> PaintScene {
             height: 64.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color {
@@ -85,15 +97,15 @@ fn build_checkerboard_blur_scene(blur_px: f32) -> PaintScene {
             b: 255,
             a: 32,
         },
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 14.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: blur_px,
+        effects: (blur_px > 0.0).then(|| {
+            Arc::new(krui_scene::BoxEffects {
+                backdrop_blur_px: blur_px,
+                ..krui_scene::BoxEffects::default()
+            })
+        }),
     });
     scene
 }
@@ -196,8 +208,6 @@ fn color_emoji_and_multi_page_atlas_eviction_never_drop_a_single_glyph() {
         origin_x: 8.0,
         origin_y: 8.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
@@ -258,8 +268,6 @@ fn verify_atlas_stress_zero_dropped_glyphs() {
         origin_x: 4.0,
         origin_y: 4.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
@@ -267,7 +275,7 @@ fn verify_atlas_stress_zero_dropped_glyphs() {
         glyph_source: Some(Arc::new(InlineGlyphSource::from_entries(entries))),
     });
 
-    render_on_both_backends(&scene, |label, fb, w, _| {
+    render_on_both_backends_unbudgeted(&scene, |label, fb, w, _| {
         for idx in 0..glyph_count {
             let px = 4 + ((idx % cols) * 4) as u32;
             let py = 4 + ((idx / cols) * 4) as u32;
@@ -292,13 +300,8 @@ fn group_opacity_push_pop_layer_eliminates_double_alpha_bleed_and_shares_gpu_con
     scene.primitives.push(DrawPrimitive::PushLayer {
         bounds,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
-        local_clip: None,
-        clip_path: None,
-        perspective: None,
         opacity: 0.5,
-        filter: krui_style::CssFilterEffect::IDENTITY,
+        extras: None,
     });
     for (x, y) in [(20.0, 20.0), (50.0, 50.0)] {
         scene.primitives.push(DrawPrimitive::StyledBox {
@@ -309,20 +312,13 @@ fn group_opacity_push_pop_layer_eliminates_double_alpha_bleed_and_shares_gpu_con
                 height: 80.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::WHITE,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         });
     }
     scene.primitives.push(DrawPrimitive::PopLayer);
@@ -378,8 +374,6 @@ fn verify_shared_gpu_context_and_canvas_cache() {
             height: 64.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: cmds,

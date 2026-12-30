@@ -19,10 +19,11 @@
 )]
 
 use krui_a11y::{A11yActionRequest, AccessTree};
-use krui_scene::{DynamicSlotOverride, FrameDamageOutput, PaintScene};
-use krui_style::{
-    ColorScheme, CursorStyle, DamageTrackingMode, DynamicSlotId, LayoutRect, RootProfileAttrs,
+use krui_scene::{
+    CompositorAnimBatch, DynamicSlotOverride, FrameDamageOutput, LayerPropsTable, PaintScene,
 };
+use krui_style::{ColorScheme, CursorStyle, LayoutRect};
+use krui_ui_types::{DamageTrackingMode, DynamicSlotId, RootProfileAttrs};
 use krui_ui_types::{
     EditingState, EditorActionKind, ExternalTextureId, ImeEvent, InputKind, KeyInfo, Mods, NodeId,
     PointerButton, Size, Timestamp, TouchPhaseKind, UiWaker, ViewportInsets, WidgetHotspot,
@@ -30,13 +31,13 @@ use krui_ui_types::{
 };
 use std::sync::Arc;
 
-/// Scheduling hint returned by [`HostedApp::poll`] and [`HostedApp::frame`].
+/// Scheduling hint returned by [`HostedApp::poll`] and [`HostedApp::commit`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NextFrame {
     #[default]
     Idle,
-    Immediate,
+    Active,
     WakeAt(Timestamp),
 }
 
@@ -164,14 +165,6 @@ pub enum HostInputEvent {
         y: f32,
         mods: Mods,
     },
-    PointerDown {
-        x: f32,
-        y: f32,
-    },
-    PointerUp {
-        x: Option<f32>,
-        y: Option<f32>,
-    },
     PointerButton {
         x: f32,
         y: f32,
@@ -207,9 +200,7 @@ pub enum HostInputEvent {
     },
     ClipboardPaste(String),
     TextInput(String),
-    Backspace,
     KeyActivate,
-    KeySpace,
     Ime(HostImeCommand),
     FocusNode(NodeId),
     A11yAction(A11yActionRequest),
@@ -243,13 +234,108 @@ pub struct PollOutcome {
     pub platform: PlatformOutput,
 }
 
-/// Frame snapshot borrowed from [`HostedApp::frame`].
-pub struct Frame<'a> {
-    pub scene: &'a PaintScene,
-    pub damage: &'a FrameDamageOutput,
+/// Owned frame commit swapped into a shell-owned slot via [`HostedApp::commit`] (H6, I3).
+#[derive(Clone, Debug)]
+pub struct FrameCommit {
+    pub scene: PaintScene,
+    pub damage: FrameDamageOutput,
+    pub layers: LayerPropsTable,
+    pub anims: CompositorAnimBatch,
+    pub scene_unchanged: bool,
+    pub scene_gen: u64,
     pub did_relayout: bool,
     pub next_frame: NextFrame,
     pub platform: PlatformOutput,
+}
+
+impl Default for FrameCommit {
+    fn default() -> Self {
+        Self {
+            scene: PaintScene::new(1, 1, krui_style::Color::TRANSPARENT),
+            damage: FrameDamageOutput::default(),
+            layers: LayerPropsTable::default(),
+            anims: CompositorAnimBatch::default(),
+            scene_unchanged: false,
+            scene_gen: 0,
+            did_relayout: false,
+            next_frame: NextFrame::Idle,
+            platform: PlatformOutput::default(),
+        }
+    }
+}
+
+impl FrameCommit {
+    /// Creates a reusable [`FrameCommit`] pre-sized for `prim_cap` primitives.
+    #[must_use]
+    pub fn with_capacity(
+        width: u32,
+        height: u32,
+        clear_color: krui_style::Color,
+        prim_cap: usize,
+    ) -> Self {
+        let mut scene = PaintScene::new(width.max(1), height.max(1), clear_color);
+        scene.primitives.reserve(prim_cap);
+        Self {
+            scene,
+            ..Self::default()
+        }
+    }
+
+    /// Clears per-frame metadata while preserving heap capacities for zero-alloc reuse.
+    pub fn clear_for_reuse(&mut self) {
+        self.damage.rects.clear();
+        self.damage.scroll_shift = None;
+        self.damage.full_repaint = false;
+        self.layers.clear();
+        self.anims.clear();
+        self.scene_unchanged = false;
+        self.scene_gen = 0;
+        self.did_relayout = false;
+        self.next_frame = NextFrame::Idle;
+        self.platform = PlatformOutput::default();
+    }
+}
+
+/// Unit-based cold-lane execution budget (zero wall-clock reads inside Sans-IO core).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColdBudget {
+    pub font_loads: u16,
+    pub glyph_rasters: u32,
+    pub decode_applies: u16,
+    pub gpu_upload_bytes: u32,
+}
+
+impl ColdBudget {
+    /// Small budget executed after every present so continuously animating apps never starve (I6).
+    #[must_use]
+    pub const fn post_present_small() -> Self {
+        Self {
+            font_loads: 1,
+            glyph_rasters: 32,
+            decode_applies: 1,
+            gpu_upload_bytes: 256 * 1024,
+        }
+    }
+
+    /// Full idle budget executed when no UI turn or animation is active.
+    #[must_use]
+    pub const fn idle() -> Self {
+        Self {
+            font_loads: 8,
+            glyph_rasters: 256,
+            decode_applies: 16,
+            gpu_upload_bytes: 4 * 1024 * 1024,
+        }
+    }
+}
+
+/// Summary of cold-lane work performed during [`HostedApp::run_cold`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColdOutcome {
+    pub fonts_loaded: u16,
+    pub decodes_applied: u16,
+    pub needs_frame: bool,
+    pub has_pending: bool,
 }
 
 /// Core contract shared by all KRui host shells (`winit`, `kms`, `engine-host`, `android-ffi`).
@@ -261,7 +347,14 @@ pub trait HostedApp {
     fn trim_idle_memory(&mut self);
     fn poll(&mut self, now: Timestamp) -> PollOutcome;
     fn input(&mut self, event: HostInputEvent) -> InputOutcome;
-    fn frame(&mut self, now: Timestamp) -> Frame<'_>;
+    /// HOT: executes a UI turn when needed and writes an owned frame snapshot into `slot`.
+    fn commit(&mut self, now: Timestamp, slot: &mut FrameCommit);
+    /// Applies bounded cold-lane work (deferred fonts, decoded media) outside the hot frame.
+    fn run_cold(&mut self, _budget: ColdBudget) -> ColdOutcome {
+        ColdOutcome::default()
+    }
+    /// Reports the timestamp of the last frame presented to the user (Invariant I2).
+    fn note_presented(&mut self, _at: Timestamp) {}
     fn semantics(&mut self) -> AccessTree;
     fn ime_output(&self) -> ImeOutput;
 }
@@ -295,8 +388,16 @@ impl HostedApp for Box<dyn HostedApp> {
         (**self).input(event)
     }
 
-    fn frame(&mut self, now: Timestamp) -> Frame<'_> {
-        (**self).frame(now)
+    fn commit(&mut self, now: Timestamp, slot: &mut FrameCommit) {
+        (**self).commit(now, slot);
+    }
+
+    fn run_cold(&mut self, budget: ColdBudget) -> ColdOutcome {
+        (**self).run_cold(budget)
+    }
+
+    fn note_presented(&mut self, at: Timestamp) {
+        (**self).note_presented(at);
     }
 
     fn semantics(&mut self) -> AccessTree {

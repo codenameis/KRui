@@ -4,7 +4,8 @@
 use krui_renderer::{RendererBackend, WgpuRenderer};
 use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene, ScrollShiftHint};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, BoxShadow, Color, DamageRect};
+use krui_style::{Affine2, BoxShadow, Color};
+use krui_ui_types::DamageRect;
 use krui_ui_types::{ExternalTextureId, ImageSource};
 use std::sync::Mutex;
 
@@ -13,21 +14,14 @@ static GPU_TEST_LOCK: Mutex<()> = Mutex::new(());
 fn styled_rect(rect: LayoutRect, clip: Option<LayoutRect>, color: Color) -> DrawPrimitive {
     DrawPrimitive::StyledBox {
         rect,
-        clip,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
+        clip: clip.map(|r| std::sync::Arc::new(krui_scene::ClipEntry::new(r, [0.0; 4]))),
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     }
 }
 
@@ -67,27 +61,23 @@ fn make_shadow_and_backdrop_scene(button_color: Color, overlay_tint: Color) -> P
             height: 44.0,
         },
         clip: None,
-        clip_radius: 8.0,
-        clip_radii: [8.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: button_color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 8.0,
         corner_radii: [8.0; 4],
-        box_shadow: Some(BoxShadow {
-            offset_x: 2.0,
-            offset_y: 4.0,
-            blur_radius: 10.0,
-            spread_radius: 4.0,
-            color: Color::rgba(0, 0, 0, 180),
-            inset: false,
-        }),
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            box_shadow: Some(BoxShadow {
+                offset_x: 2.0,
+                offset_y: 4.0,
+                blur_radius: 10.0,
+                spread_radius: 4.0,
+                color: Color::rgba(0, 0, 0, 180),
+                inset: false,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     scene.primitives.push(styled_rect(
         LayoutRect {
@@ -107,20 +97,16 @@ fn make_shadow_and_backdrop_scene(button_color: Color, overlay_tint: Color) -> P
             height: 72.0,
         },
         clip: None,
-        clip_radius: 6.0,
-        clip_radii: [6.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: overlay_tint,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::rgba(255, 255, 255, 160),
         border_width: 1.0,
-        border_radius: 6.0,
         corner_radii: [6.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 12.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            backdrop_blur_px: 12.0,
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     scene
 }
@@ -178,6 +164,7 @@ fn wgpu_damage_parity_noop_shadow_and_backdrop() {
 
     let noop_stats = gpu.render_scene_damaged(&s0, &[], &[]);
     assert_eq!(noop_stats.draw_primitives_submitted, 0);
+    assert_eq!(gpu.last_frame_submit_count(), 0);
     assert_eq!(
         max_channel_diff(gpu.framebuffer_rgba().expect("fb0 noop"), &ref0),
         0,
@@ -325,18 +312,18 @@ fn make_external_128_scene(ext_id: ExternalTextureId) -> PaintScene {
             width: 64.0,
             height: 64.0,
         },
-        uv_rect: [0.0, 0.0, 1.0, 1.0],
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
-        border_radius: 0.0,
-        source: ImageSource::External {
-            id: ext_id,
-            width: 64,
-            height: 64,
-        },
+        payload: std::sync::Arc::new(krui_scene::ImagePayload {
+            source: ImageSource::External {
+                id: ext_id,
+                width: 64,
+                height: 64,
+            },
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            border_radius: 0.0,
+        }),
     });
     scene
 }

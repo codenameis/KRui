@@ -3,10 +3,31 @@
 use crate::component::ComponentInstance;
 use crate::runtime_handle::RuntimeHandle;
 use krui_ui_types::{BridgeNodeId, DispatchedEvent, RetainedTreeBridge};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const MAX_EMIT_DRAIN_PASSES: usize = 32;
+
+thread_local! {
+    static TURN_DIFF_VISITS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Returns the cumulative number of component `reconcile` bodies visited since the last reset (`I5`/`W3`).
+#[must_use]
+pub fn turn_diff_visits() -> u64 {
+    TURN_DIFF_VISITS.with(Cell::get)
+}
+
+/// Resets the thread-local `turn_diff_visits` counter (`I5`/`W3`).
+pub fn reset_turn_diff_visits() {
+    TURN_DIFF_VISITS.with(|c| c.set(0));
+}
+
+/// Increments `turn_diff_visits` from macro-generated `reconcile` entry points.
+#[doc(hidden)]
+pub fn __record_turn_diff_visit() {
+    TURN_DIFF_VISITS.with(|c| c.set(c.get().saturating_add(1)));
+}
 
 /// Outcome returned by checked [`UiTurnDriver::try_flush_turn_with_bridge`] when emit draining settles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

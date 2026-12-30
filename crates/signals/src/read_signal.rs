@@ -98,10 +98,6 @@ impl<T: 'static> ReadSignal<T> {
         self.inner.is_frame_driven()
     }
 
-    pub(crate) const fn debug_value(self) -> crate::DebugSignalAdapter<T> {
-        self.inner.debug_value()
-    }
-
     /// Borrows a live signal's value without cloning, returning `None` if disposed or
     /// exclusively borrowed during an in-place update.
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {

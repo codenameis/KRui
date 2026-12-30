@@ -18,6 +18,7 @@ pub(crate) enum SegmentSubmitPhase {
 #[derive(Clone, Copy)]
 pub(crate) struct SubmitTarget<'a> {
     pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) view_cache_key: Option<u64>,
     pub(crate) format: wgpu::TextureFormat,
     pub(crate) vp_size: (u32, u32),
     pub(crate) sampleable: bool,
@@ -44,6 +45,7 @@ pub(crate) fn submit_recorded_segment_with_pending_scroll(
     let is_final_segment = phase == SegmentSubmitPhase::Final;
     let SubmitTarget {
         view: out_view,
+        view_cache_key,
         format: out_format,
         vp_size: (vw, vh),
         sampleable: out_is_sampleable,
@@ -67,6 +69,7 @@ pub(crate) fn submit_recorded_segment_with_pending_scroll(
         ctx,
         BlurOutputSpec {
             view: out_view,
+            view_cache_key,
             size: (vw, vh),
             use_swapchain_scene,
             sampleable: out_is_sampleable,
@@ -97,7 +100,9 @@ pub(crate) fn submit_recorded_segment_with_pending_scroll(
     );
     ctx.queue().submit(std::iter::once(encoder.finish()));
     res.current_frame_submits = res.current_frame_submits.saturating_add(1);
-    res.root_blur_src_bg = None;
+    if view_cache_key.is_none() {
+        res.root_blur_src_bg = None;
+    }
 }
 
 /// Encodes all currently recorded ops (plus optional swapchain blit) into an existing encoder.
@@ -111,6 +116,7 @@ pub(crate) fn encode_segment_ops_into_encoder(
 ) {
     let SubmitTarget {
         view: out_view,
+        view_cache_key: _,
         format: out_format,
         vp_size: (vw, vh),
         sampleable: _,
@@ -202,6 +208,8 @@ pub(crate) fn encode_aux_blit_to_view(encoder: &mut wgpu::CommandEncoder, spec: 
     rpass.set_bind_group(0, spec.atlas_bg, &[]);
     rpass.set_bind_group(1, spec.aux_bg, &[]);
     rpass.set_vertex_buffer(0, sdf_buf.slice(0..sdf_bytes));
+    crate::hot_path_counters::record_render_pass();
+    crate::hot_path_counters::record_draw_call();
     rpass.draw(0..6, spec.blit_idx..spec.blit_idx + 1);
 }
 

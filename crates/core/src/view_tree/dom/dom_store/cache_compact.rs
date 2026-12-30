@@ -19,6 +19,18 @@ impl DomStore {
         }
     }
 
+    pub(crate) fn mark_unbounded_visual_for_index(&mut self, index: u32) {
+        let Some(id) = self
+            .nodes
+            .get(index as usize)
+            .filter(|n| n.alive())
+            .map(|n| n.id)
+        else {
+            return;
+        };
+        self.mark_unbounded_visual_upward(id);
+    }
+
     pub(crate) fn sync_node_stacking_flags(&mut self, id: NodeId) -> StackingCounterDelta {
         let idx = id.index as usize;
         let Some(n) = self.nodes.get_mut(idx) else {
@@ -134,11 +146,14 @@ impl DomStore {
     }
 
     pub(crate) fn trim_idle_caches(&mut self) {
+        // [Perf Why]: Generational idle trim (I13) preserves recently visible text layouts so
+        // the first interaction after idle never re-shapes the active viewport.
         for n in &mut self.nodes {
-            if n.cached_text_layout.take().is_some() {
+            if n.text_cache_recent() {
+                n.set_text_cache_recent(false);
+            } else if n.cached_text_layout.take().is_some() {
                 self.cached_text_layout_entries = self.cached_text_layout_entries.saturating_sub(1);
             }
-            n.set_text_cache_recent(false);
         }
         self.text_layout_evict_cursor = 0;
         let _ = self.maybe_compact_after_unmount();

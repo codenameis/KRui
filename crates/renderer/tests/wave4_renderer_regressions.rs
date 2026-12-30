@@ -2,12 +2,13 @@
 
 #![forbid(unsafe_code)]
 
-use krui_renderer::{GlyphAtlasPacker, RendererBackend, TinySkiaRenderer};
+use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{
     DrawPrimitive, GpuResourceLimits, PaintScene, ResolvedRadialGradient, ScrollShiftHint,
 };
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect};
+use krui_style::{Affine2, Color};
+use krui_ui_types::DamageRect;
 
 fn solid_box(x: f32, y: f32, w: f32, h: f32, bg: Color) -> DrawPrimitive {
     DrawPrimitive::StyledBox {
@@ -18,20 +19,13 @@ fn solid_box(x: f32, y: f32, w: f32, h: f32, bg: Color) -> DrawPrimitive {
             height: h,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: bg,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     }
 }
 
@@ -153,31 +147,27 @@ fn tiny_skia_radial_gradient_nan_inner_stop_renders_without_panic() {
             height: 60.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::TRANSPARENT,
-        background_gradient: None,
-        radial_gradient: Some(ResolvedRadialGradient {
-            center_dx: 0.0,
-            center_dy: 0.0,
-            radius_x: 30.0,
-            radius_y: 30.0,
-            inner_color: Color::rgb(255, 80, 0),
-            outer_color: Color::rgb(0, 80, 255),
-            inner_stop: f32::NAN,
-            outer_stop: 1.0,
-            extra_stops: Default::default(),
-            repeating: false,
-        }),
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            radial_gradient: Some(ResolvedRadialGradient {
+                center_dx: 0.0,
+                center_dy: 0.0,
+                radius_x: 30.0,
+                radius_y: 30.0,
+                inner_color: Color::rgb(255, 80, 0),
+                outer_color: Color::rgb(0, 80, 255),
+                inner_stop: f32::NAN,
+                outer_stop: 1.0,
+                extra_stops: Default::default(),
+                repeating: false,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
 
     let mut renderer = TinySkiaRenderer::new(80, 80, GpuResourceLimits::default());
@@ -185,12 +175,6 @@ fn tiny_skia_radial_gradient_nan_inner_stop_renders_without_panic() {
     let px = renderer.framebuffer_rgba().expect("radial rgba");
     let center = (40 * 80 + 40) * 4;
     assert_ne!(&px[center..center + 3], &[clear.r, clear.g, clear.b]);
-}
-
-#[test]
-fn glyph_atlas_packer_rejects_overflowing_width() {
-    let mut packer = GlyphAtlasPacker::new();
-    assert_eq!(packer.pack_glyph_by_key(1, u32::MAX - 2, 16, &[]), None);
 }
 
 #[cfg(feature = "gpu")]

@@ -18,6 +18,7 @@ use swash::scale::ScaleContext;
 
 pub(super) const MAX_MISSING_CHAR_CACHE: usize = 1_024;
 pub(super) const MAX_SWASH_RASTERIZE_OPS_BEFORE_RESET: u32 = 4_096;
+pub(super) const REMAINING_SYSTEM_FONTS_TOKEN: &str = "*";
 
 const FLAG_MISSING_OVERFLOWED: u8 = 1 << 0;
 const FLAG_STRUT_FALLBACK: u8 = 1 << 1;
@@ -241,7 +242,7 @@ impl FontContext {
         added
     }
 
-    fn from_font_system_with_flag(
+    pub(crate) fn from_font_system_with_flag(
         mut font_system: FontSystem,
         remaining_system_fonts_loaded: bool,
         deferred_font_paths: Vec<PathBuf>,
@@ -267,6 +268,9 @@ impl FontContext {
             deferred_font_paths,
             #[cfg(feature = "system-fonts")]
             checked_deferred_families: HashSet::new(),
+            #[cfg(feature = "system-fonts")]
+            checked_deferred_order: std::collections::VecDeque::new(),
+            pending_cold_families: Vec::new(),
             missing_chars: HashSet::new(),
             epoch_tracker: DeferredEpochTracker::default(),
             swash_rasterize_ops: 0,
@@ -279,7 +283,7 @@ impl FontContext {
         }
     }
 
-    pub(crate) fn maybe_reset_swash_cache(&mut self) {
+    pub(crate) fn maybe_reset_swash_cache_cold(&mut self, _permit: &crate::ColdPermit) {
         if self.swash_rasterize_ops >= MAX_SWASH_RASTERIZE_OPS_BEFORE_RESET {
             self.swash_cache = SwashCache::new();
             self.swash_rasterize_ops = 0;
@@ -348,10 +352,45 @@ impl FontContext {
                 }
             }
             self.bump_font_face_epoch(false);
+        } else if !self.remaining_system_fonts_loaded
+            && !self.deferred_font_paths.is_empty()
+            && missing_snapshot.iter().any(|c| !c.is_ascii())
+        {
+            self.queue_cold_family(REMAINING_SYSTEM_FONTS_TOKEN);
         }
     }
 
-    pub(super) fn try_load_deferred_family(&mut self, family_name: &str) -> bool {
+    pub(super) fn has_deferred_font_paths(&self) -> bool {
+        #[cfg(feature = "system-fonts")]
+        {
+            !self.deferred_font_paths.is_empty()
+        }
+        #[cfg(not(feature = "system-fonts"))]
+        {
+            false
+        }
+    }
+
+    pub(super) fn has_matching_deferred_family(&self, family_name: &str) -> bool {
+        #[cfg(feature = "system-fonts")]
+        {
+            crate::font_presets::has_matching_deferred_family_file(
+                &self.deferred_font_paths,
+                family_name,
+            )
+        }
+        #[cfg(not(feature = "system-fonts"))]
+        {
+            let _ = family_name;
+            false
+        }
+    }
+
+    pub(crate) fn try_load_deferred_family(
+        &mut self,
+        family_name: &str,
+        _permit: &crate::ColdPermit,
+    ) -> bool {
         #[cfg(not(feature = "system-fonts"))]
         {
             let _ = family_name;
@@ -359,6 +398,9 @@ impl FontContext {
         }
         #[cfg(feature = "system-fonts")]
         {
+            if family_name == REMAINING_SYSTEM_FONTS_TOKEN {
+                return self.ensure_remaining_system_fonts(_permit);
+            }
             if self.remaining_system_fonts_loaded || self.deferred_font_paths.is_empty() {
                 return false;
             }
@@ -367,9 +409,14 @@ impl FontContext {
                 return false;
             }
             if self.checked_deferred_families.len() >= 512 {
-                self.checked_deferred_families.clear();
+                for _ in 0..256 {
+                    if let Some(old) = self.checked_deferred_order.pop_front() {
+                        self.checked_deferred_families.remove(&old);
+                    }
+                }
             }
             self.checked_deferred_families.insert(low.clone());
+            self.checked_deferred_order.push_back(low.clone());
             let prev_faces: HashSet<cosmic_text::fontdb::ID> =
                 self.font_system.db().faces().map(|f| f.id).collect();
             let loaded = load_matching_deferred_family_files(
@@ -379,16 +426,30 @@ impl FontContext {
             );
             if loaded {
                 purge_symbol_and_dingbat_faces(&mut self.font_system);
-                self.system_families = index_system_families(&self.font_system);
-                self.finalize_deferred_family_load(&prev_faces);
-            } else {
-                self.epoch_tracker.record_failed_family(low);
+                let added = self
+                    .font_system
+                    .db()
+                    .faces()
+                    .any(|f| !prev_faces.contains(&f.id));
+                if added {
+                    crate::hot_path_counters::record_font_load();
+                    self.system_families = index_system_families(&self.font_system);
+                    self.finalize_deferred_family_load(&prev_faces);
+                    return true;
+                }
             }
-            loaded
+            self.epoch_tracker.record_failed_family(low);
+            if !self.remaining_system_fonts_loaded
+                && !self.deferred_font_paths.is_empty()
+                && self.missing_chars.iter().any(|c| !c.is_ascii())
+            {
+                let _ = self.queue_cold_family(REMAINING_SYSTEM_FONTS_TOKEN);
+            }
+            false
         }
     }
 
-    pub(crate) fn ensure_remaining_system_fonts(&mut self) -> bool {
+    pub(crate) fn ensure_remaining_system_fonts(&mut self, _permit: &crate::ColdPermit) -> bool {
         #[cfg(not(feature = "system-fonts"))]
         {
             false
@@ -400,19 +461,26 @@ impl FontContext {
             }
             self.remaining_system_fonts_loaded = true;
             self.checked_deferred_families.clear();
+            self.checked_deferred_order.clear();
             self.missing_chars.clear();
             self.epoch_tracker.clear_all();
             let pending = std::mem::take(&mut self.deferred_font_paths);
-            if !pending.is_empty() {
-                let db = self.font_system.db_mut();
-                for path in pending {
-                    drop(db.load_font_file(&path));
-                }
-                purge_symbol_and_dingbat_faces(&mut self.font_system);
+            if pending.is_empty() {
+                return false;
+            }
+            let before_faces = self.font_system.db().faces().count();
+            crate::hot_path_counters::record_font_load();
+            let db = self.font_system.db_mut();
+            for path in pending {
+                drop(db.load_font_file(&path));
+            }
+            purge_symbol_and_dingbat_faces(&mut self.font_system);
+            let added = self.font_system.db().faces().count() > before_faces;
+            if added {
                 self.system_families = index_system_families(&self.font_system);
                 self.bump_font_face_epoch(false);
             }
-            true
+            added
         }
     }
 
@@ -420,6 +488,7 @@ impl FontContext {
         &mut self,
         rules: &[FontFaceRule],
         is_shared: bool,
+        policy: crate::FontLoadPolicy<'_>,
     ) -> bool {
         if rules.is_empty() {
             return false;
@@ -427,7 +496,14 @@ impl FontContext {
         for rule in rules {
             for src in &rule.sources {
                 if let krui_style::FontFaceSource::Local(name) = src {
-                    let _ = self.try_load_deferred_family(name);
+                    match policy {
+                        crate::FontLoadPolicy::NoLoad => {
+                            let _ = self.queue_cold_family(name);
+                        }
+                        crate::FontLoadPolicy::Load(permit) => {
+                            let _ = self.try_load_deferred_family(name, permit);
+                        }
+                    }
                 }
             }
         }
@@ -461,15 +537,27 @@ mod tests {
         );
         let candidates = crate::font_presets::expand_stack_candidates(FontFamilyStack::FluentUI);
         assert!(
-            ctx.resolve_char_face(&candidates, '\u{E999}', 400, false)
-                .is_none()
+            ctx.resolve_char_face(
+                &candidates,
+                '\u{E999}',
+                400,
+                false,
+                crate::FontLoadPolicy::NoLoad
+            )
+            .is_none()
         );
         assert!(!ctx.remaining_system_fonts_loaded);
         assert_eq!(ctx.deferred_font_paths.len(), 1);
         assert!(ctx.missing_chars.contains(&'\u{E999}'));
         assert!(
-            ctx.resolve_char_face(&candidates, '\u{E999}', 400, false)
-                .is_none()
+            ctx.resolve_char_face(
+                &candidates,
+                '\u{E999}',
+                400,
+                false,
+                crate::FontLoadPolicy::NoLoad
+            )
+            .is_none()
         );
     }
 
@@ -489,7 +577,7 @@ mod tests {
         let mut ctx = FontContext::new();
         let none_stack = ["NoSuchFontFamilyForTest"];
         assert!(
-            ctx.resolve_char_face(&none_stack, 'A', 400, false)
+            ctx.resolve_char_face(&none_stack, 'A', 400, false, crate::FontLoadPolicy::NoLoad)
                 .is_none()
         );
         assert!(ctx.missing_chars.contains(&'A'));
@@ -501,7 +589,13 @@ mod tests {
             "Noto Sans",
             "Arial",
         ];
-        let found = ctx.resolve_char_face(&segoe_or_dejavu, 'A', 400, false);
+        let found = ctx.resolve_char_face(
+            &segoe_or_dejavu,
+            'A',
+            400,
+            false,
+            crate::FontLoadPolicy::NoLoad,
+        );
         assert!(
             found.is_some(),
             "explicit candidate fonts must still resolve `'A'` even after `missing_chars` recorded it from a narrower stack"
@@ -640,11 +734,18 @@ mod tests {
         );
         assert!(
             missing_ctx
-                .resolve_char_face(&["NoSuchFamily"], 'A', 400, false)
+                .resolve_char_face(
+                    &["NoSuchFamily"],
+                    'A',
+                    400,
+                    false,
+                    crate::FontLoadPolicy::NoLoad
+                )
                 .is_none()
         );
         assert!(missing_ctx.missing_chars.contains(&'A'));
-        assert!(missing_ctx.try_load_deferred_family(&fam));
+        let permit = crate::ColdPermit::new_internal();
+        assert!(missing_ctx.try_load_deferred_family(&fam, &permit));
         assert_eq!(missing_ctx.font_face_epoch, 1);
         assert!(missing_ctx.missing_chars.is_empty());
 
@@ -653,7 +754,7 @@ mod tests {
             false,
             vec![path],
         );
-        assert!(clean_ctx.try_load_deferred_family(&fam));
+        assert!(clean_ctx.try_load_deferred_family(&fam, &permit));
         assert_eq!(clean_ctx.font_face_epoch, 0);
     }
 }

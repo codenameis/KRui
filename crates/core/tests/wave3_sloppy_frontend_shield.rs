@@ -7,10 +7,8 @@ use krui_style::{Color, Dimension};
 use krui_ui_types::{ImageId, ImageSource, Mods, NodeId, TouchPhaseKind};
 use std::cell::Cell;
 use std::io::Cursor;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const TEST_WHITE: Color = Color {
     r: 255,
@@ -19,31 +17,12 @@ const TEST_WHITE: Color = Color {
     a: 255,
 };
 
-struct TempFileGuard(PathBuf);
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        drop(std::fs::remove_file(&self.0));
-    }
-}
-
 fn make_test_png_bytes(r: u8, g: u8, b: u8) -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([r, g, b, 255]));
     let mut out = Vec::new();
     img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
         .expect("encode test png");
     out
-}
-
-static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(1);
-
-fn unique_temp_png_path(label: &str) -> TempFileGuard {
-    let seq = NEXT_TMP_ID.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "krui_wave3_{label}_{}_{seq}.png",
-        std::process::id()
-    ));
-    TempFileGuard(path)
 }
 
 fn assert_all_share_image(imgs: &[(ImageId, Arc<[u8]>)]) -> ImageId {
@@ -78,29 +57,28 @@ fn collect_image_sources(scene: &PaintScene) -> Vec<(ImageId, Arc<[u8]>)> {
         .primitives
         .iter()
         .filter_map(|p| match p {
-            DrawPrimitive::Image {
-                source: ImageSource::Decoded(img),
-                ..
-            } => Some((img.id, Arc::clone(&img.rgba8))),
+            DrawPrimitive::Image { payload, .. } => match &payload.source {
+                ImageSource::Decoded(img) => Some((img.id, Arc::clone(&img.rgba8))),
+                _ => None,
+            },
             _ => None,
         })
         .collect()
 }
 
 #[test]
-fn duplicate_img_file_and_bytes_share_single_decoded_image_and_free_on_unmount() {
-    let file_png = make_test_png_bytes(20, 120, 220);
+fn duplicate_img_bytes_share_single_decoded_image_and_free_on_unmount() {
+    let first_png = make_test_png_bytes(20, 120, 220);
     let mem_png = make_test_png_bytes(220, 80, 40);
-    let tmp = unique_temp_png_path("dedup");
-    std::fs::write(&tmp.0, &file_png).expect("write temp png");
 
     let mut tree = ViewTree::new();
-    tree.set_asset_loader(Arc::new(krui_assets::FsAssetLoader::new()));
     let root = tree.create_element_node(None, "div", None, None, krui_core::ElementRoleFlags::NONE);
     tree.set_inline_style(root, "display: flex; flex-wrap: wrap; width: 640px;");
     mount_20_imgs_with_loader(&mut tree, root, |t, img| {
-        t.set_node_image_file(img, &tmp.0).expect("load file image");
+        t.set_node_image_bytes(img, &first_png)
+            .expect("load first bytes image");
     });
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     let (file_scene, _) = tree.build_paint_scene(800, 600);
     let file_imgs = collect_image_sources(&file_scene);
     assert_eq!(file_imgs.len(), 20);
@@ -110,6 +88,7 @@ fn duplicate_img_file_and_bytes_share_single_decoded_image_and_free_on_unmount()
         t.set_node_image_bytes(img, &mem_png)
             .expect("load bytes image");
     });
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     let (both_scene, _) = tree.build_paint_scene(800, 600);
     let all_imgs = collect_image_sources(&both_scene);
     assert_eq!(all_imgs.len(), 40);
@@ -123,15 +102,15 @@ fn duplicate_img_file_and_bytes_share_single_decoded_image_and_free_on_unmount()
 
     let root2 =
         tree.create_element_node(None, "div", None, None, krui_core::ElementRoleFlags::NONE);
-    let img_file2 = tree.create_element_node(
+    let img_first2 = tree.create_element_node(
         Some(root2),
         "img",
         None,
         None,
         krui_core::ElementRoleFlags::NONE,
     );
-    tree.set_node_image_file(img_file2, &tmp.0)
-        .expect("reload file image");
+    tree.set_node_image_bytes(img_first2, &first_png)
+        .expect("reload first bytes image");
     let img_bytes2 = tree.create_element_node(
         Some(root2),
         "img",
@@ -141,6 +120,7 @@ fn duplicate_img_file_and_bytes_share_single_decoded_image_and_free_on_unmount()
     );
     tree.set_node_image_bytes(img_bytes2, &mem_png)
         .expect("reload bytes image");
+    let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
     let (reloaded_scene, _) = tree.build_paint_scene(800, 600);
     let reloaded = collect_image_sources(&reloaded_scene);
     assert_eq!(reloaded.len(), 2);
@@ -281,9 +261,14 @@ fn trim_idle_memory_reclaims_transient_caches_and_recovers_cleanly() {
     assert!(tree.cached_text_layout_count() > 0);
     assert!(tree.node_cached_text_layout_count() > 0);
 
+    // Invariant I13: first idle trim preserves recent viewport text layouts (ages generation);
+    // second idle trim without re-touch reclaims stale node layouts while keeping warm floor.
+    let before_node_layouts = tree.node_cached_text_layout_count();
     tree.trim_idle_memory();
-    assert_eq!(tree.cached_text_layout_count(), 0);
+    assert_eq!(tree.node_cached_text_layout_count(), before_node_layouts);
+    tree.trim_idle_memory();
     assert_eq!(tree.node_cached_text_layout_count(), 0);
+    assert!(tree.cached_text_layout_count() <= 128);
 
     tree.set_static_text(nodes[0], "Row item 0 updated");
     drop(tree.build_paint_scene_into(800, 1200, &mut scene));

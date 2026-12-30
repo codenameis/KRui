@@ -115,6 +115,15 @@ pub trait RetainedTreeBridge {
         anchor: BridgeNodeId,
         nodes: &[BridgeNodeId],
     );
+    /// Moves or inserts a single `node` immediately before `reference` (`W2` minimal DOM moves).
+    fn insert_before(
+        &mut self,
+        parent: Option<BridgeNodeId>,
+        node: BridgeNodeId,
+        reference: BridgeNodeId,
+    ) {
+        self.place_nodes_before_anchor(parent, reference, &[node]);
+    }
     fn unmount(&mut self, node: BridgeNodeId);
     fn set_text(&mut self, node: BridgeNodeId, text: &str);
     fn set_attr(&mut self, node: BridgeNodeId, name: &str, value: &str);
@@ -130,6 +139,34 @@ pub trait RetainedTreeBridge {
         target: EventTargetId,
     );
     fn drain_events(&mut self) -> Vec<DispatchedEvent>;
+
+    /// Binds a 2D `<canvas>` drawing callback and redraw policy onto `node` (`I5`).
+    fn bind_canvas(
+        &mut self,
+        _node: BridgeNodeId,
+        _mode: crate::CanvasRedrawMode,
+        _draw: crate::CanvasDraw,
+    ) {
+    }
+
+    /// Binds a host-owned external GPU texture slot onto `node` (`I5`).
+    fn bind_external_texture(
+        &mut self,
+        _node: BridgeNodeId,
+        _id: crate::ExternalTextureId,
+        _width: u32,
+        _height: u32,
+    ) {
+    }
+
+    /// Clones a pre-registered static template subtree under `parent` if supported (`I5` / `W6`).
+    fn instantiate_static(
+        &mut self,
+        _parent: Option<BridgeNodeId>,
+        _template_id: &'static str,
+    ) -> Option<BridgeNodeId> {
+        None
+    }
 }
 
 #[cfg(test)]

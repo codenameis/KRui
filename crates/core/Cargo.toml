@@ -10,6 +10,7 @@ description = "Platform-agnostic ViewTree, layout/input dispatch, accessibility,
 default = ["accesskit"]
 accesskit = ["krui-a11y/accesskit"]
 system-fonts = ["krui-text/system-fonts"]
+test-harness = ["krui-text/test-harness"]
 
 [dependencies]
 krui-signals = { workspace = true }

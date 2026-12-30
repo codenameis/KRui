@@ -105,9 +105,7 @@ pub(crate) fn subtree_scroll_and_clip(
     } = geom;
     let is_scroll = n.style.layout.is_scroll_container();
     let self_scroll = if is_scroll {
-        inner
-            .scroll(node_id)
-            .map_or((0.0, 0.0), |s| (s.scroll_x, s.scroll_y))
+        inner.effective_scroll_offset(node_id)
     } else {
         (0.0, 0.0)
     };
@@ -143,7 +141,7 @@ pub(crate) fn compute_node_hit_geometry(
             || eff_paint.background_gradient.is_some()
             || eff_paint.radial_gradient.is_some()
             || eff_paint.conic_gradient.is_some()
-            || eff_paint.backdrop_blur_px > 0.0
+            || (eff_paint.backdrop_blur_px.is_finite() && eff_paint.backdrop_blur_px > 0.0)
             || inner
                 .media(node_id)
                 .is_some_and(|m| m.image_source.is_some() || m.svg_template.is_some())
@@ -157,13 +155,7 @@ pub(crate) fn compute_node_hit_geometry(
         scroll_offset,
         world_rect,
     );
-    let eff_transform = parent_affine
-        * eff_paint.effective_affine_for_rect(
-            world_rect.x,
-            world_rect.y,
-            world_rect.width,
-            world_rect.height,
-        );
+    let eff_transform = inner.compose_node_affine(parent_affine, node_id, &eff_paint, world_rect);
     let clip_scope = if n.style.layout.clips_overflow() {
         NodeClipScope::ClipsSelf
     } else if n.children.is_empty() {

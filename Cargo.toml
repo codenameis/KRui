@@ -11,13 +11,12 @@ workspace = true
 
 [features]
 default = ["desktop", "tray", "http-assets", "charts"]
-charts = ["dep:krui-charts"]
-tokio = ["krui-signals/tokio", "dep:tokio"]
+charts = ["dep:krui-charts", "dep:krui-signals"]
+tokio = ["dep:krui-signals", "krui-signals/tokio", "dep:tokio"]
 http-assets = ["dep:krui-assets", "krui-assets/http"]
 web-dom = ["dep:krui-web"]
 web = ["web-dom"]
-web-gpu-3d = ["web-dom"]
-native = ["dep:krui-native", "dep:krui-host-api", "dep:krui-scene", "krui-native/system-fonts", "krui-ui-types/image-decode"]
+native = ["dep:krui-native", "dep:krui-host-api", "dep:krui-scene", "dep:krui-ui-reactive", "dep:krui-signals", "krui-native/system-fonts", "krui-ui-types/image-decode"]
 desktop = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "krui-winit/gpu", "dep:krui-winit"]
 desktop-lite = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "dep:krui-winit"]
 tray = ["desktop", "krui-winit/tray"]
@@ -26,13 +25,13 @@ tray = ["desktop", "krui-winit/tray"]
 ui = { workspace = true, default-features = false }
 krui-host-api = { workspace = true, optional = true }
 krui-native = { workspace = true, optional = true }
-krui-ui-reactive = { workspace = true }
+krui-ui-reactive = { workspace = true, optional = true }
 krui-ui-types = { workspace = true }
 krui-assets = { workspace = true, optional = true }
 krui-charts = { workspace = true, optional = true }
 krui-web = { workspace = true, optional = true }
 krui-winit = { workspace = true, optional = true }
-krui-signals = { workspace = true }
+krui-signals = { workspace = true, optional = true }
 krui-style = { workspace = true }
 krui-scene = { workspace = true, optional = true }
 

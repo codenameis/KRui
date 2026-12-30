@@ -3,8 +3,8 @@
 
 use krui_host_api::{HostImeCommand, HostInputEvent, HostedApp};
 use krui_ui_types::{
-    FocusableCandidate, Hangul2BulsikAutomaton, ImeEvent, InputKind, NodeId, SpatialNavDirection,
-    TouchCalibrationMatrix, TouchPhaseKind, next_spatial_focus,
+    FocusableCandidate, Hangul2BulsikAutomaton, ImeEvent, InputKind, KeyInfo, Mods, NodeId,
+    SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, next_spatial_focus,
 };
 
 /// Abstracted Linux `evdev` input events consumed by [`KioskInputRouter`].
@@ -139,7 +139,14 @@ impl KioskInputRouter {
             EvdevInputEvent::Backspace => self.route_backspace(app),
             EvdevInputEvent::CommitAndSpace => {
                 self.flush_hangul_to_app(app);
-                self.send(app, HostInputEvent::KeySpace)
+                self.send(
+                    app,
+                    HostInputEvent::Key {
+                        info: KeyInfo::Space,
+                        mods: Mods::default(),
+                        repeat: false,
+                    },
+                )
             }
         }
     }
@@ -253,7 +260,14 @@ impl KioskInputRouter {
                 })),
             );
         }
-        self.send(app, HostInputEvent::Backspace)
+        self.send(
+            app,
+            HostInputEvent::Key {
+                info: KeyInfo::Backspace,
+                mods: Mods::default(),
+                repeat: false,
+            },
+        )
     }
 
     /// Commits any pending Hangul composition into `app`.

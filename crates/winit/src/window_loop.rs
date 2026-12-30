@@ -7,17 +7,18 @@ mod redraw_ops;
 
 pub use crate::frame_pacing::{
     AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, IdlePacingInput, KruiWinitEvent,
-    ResizeCoalescer, WindowEventHooks, compute_idle_control_flow, compute_paced_idle_control_flow,
-    compute_window_idle_control_flow, key_info_from_logical_key, key_info_from_winit,
-    monitor_refresh_interval, touch_phase_from_winit,
+    ResizeCoalescer, WindowEventHooks, compute_paced_idle_control_flow, key_info_from_logical_key,
+    key_info_from_winit, monitor_refresh_interval, touch_phase_from_winit,
 };
-use crate::frame_pacing::{merge_deadline_control_flow, merge_resize_control_flow};
+use crate::frame_pacing::{
+    IdleRedrawQuery, RetryBackoff, decide_idle_redraw, merge_deadline_control_flow,
+    merge_resize_control_flow,
+};
 pub(crate) use host::{StandardWindowHost, apply_window_command_to_host};
 use krui_host_api::{
-    ClipboardRequest, HostInputEvent, HostedApp, InputOutcome, NextFrame, PlatformOutput,
-    PollOutcome,
+    ClipboardRequest, ColdBudget, HostInputEvent, HostedApp, InputOutcome, NextFrame,
+    PlatformOutput, PollOutcome,
 };
-use krui_style::FramePacingMode;
 use std::time::{Duration, Instant};
 use winit::event::KeyEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -48,7 +49,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             NextFrame::WakeAt(ts) => {
                 Some(Duration::from_micros(ts.saturating_duration_since(now_ts)))
             }
-            NextFrame::Idle | NextFrame::Immediate => None,
+            NextFrame::Idle | NextFrame::Active => None,
             _ => None,
         };
         self.pacing.absorb_deferred_delay(deferred_delay, now)
@@ -61,16 +62,24 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         let newly_a11y = self.absorb_platform_output(platform);
         let deferred_due = self.absorb_next_frame(poll.next_frame, now_ts, now);
         poll.needs_frame |= newly_a11y || deferred_due;
+        if poll.needs_frame || matches!(poll.next_frame, NextFrame::Active) {
+            self.pacing.mark_needs_ui_commit();
+        }
         poll
     }
 
     pub(crate) fn dispatch_app_input(&mut self, event: HostInputEvent) -> InputOutcome {
+        let presented_at = self.session.last_compose.presented_at;
+        self.session.app_mut().note_presented(presented_at);
         let mut outcome = self.session.app_mut().input(event);
         let had_clipboard = !matches!(outcome.platform.clipboard, ClipboardRequest::None);
         let platform = std::mem::take(&mut outcome.platform);
         let newly_a11y = self.absorb_platform_output(platform);
         if newly_a11y || had_clipboard {
             outcome.needs_frame = true;
+        }
+        if outcome.handled || outcome.needs_frame {
+            self.pacing.mark_needs_ui_commit();
         }
         outcome
     }
@@ -98,10 +107,47 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         let now = Instant::now();
         if let Some((rw, rh)) = self.pacing.take_due_resize(now) {
             self.apply_resize(rw, rh);
+            self.pacing.mark_needs_ui_commit();
         }
         let dt = self.pacing.step_frame_dt(now);
         let frame_start = Instant::now();
         let force_full = self.pacing.take_force_full_repaint();
+        let hook_anim = self.hooks.has_active_animations(&self.session);
+        let compose_only = !force_full
+            && !hook_anim
+            && !self.pacing.needs_ui_commit()
+            && (self.session.last_compose.active_anims
+                || self.session.last_compose.pending_glyphs
+                || self.session.last_compose.needs_retry());
+        if compose_only {
+            let now_ts = self.now_ts();
+            let was_active_anims = self.session.last_compose.active_anims;
+            let _ = self.platform.compose_only_frame(&mut self.session, now_ts);
+            if self.session.last_compose.was_presented() {
+                self.pacing.mark_present_activity(
+                    Instant::now(),
+                    self.platform.has_reported_refresh_rate(),
+                );
+                if was_active_anims || self.session.last_compose.active_anims {
+                    self.session.last_platform.ime = self.session.app().ime_output();
+                    self.sync_ime_only();
+                    self.ime_focus.a11y_dirty = true;
+                    let pending_resize = self.pacing.has_pending_resize();
+                    self.platform.sync_a11y_if_ready(
+                        &mut self.session,
+                        &mut self.ime_focus.a11y_dirty,
+                        pending_resize,
+                    );
+                }
+            }
+            self.platform.refresh_title(
+                &mut self.hooks,
+                &self.session,
+                self.pacing.last_resize_event(),
+                frame_start.elapsed().as_micros(),
+            );
+            return;
+        }
         let _ = self.hooks.on_turn_flush(&mut self.session);
         self.hooks.on_frame(&mut self.session, dt);
         self.hooks.on_before_present(&mut self.session, dt);
@@ -123,23 +169,34 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 self.upgrade_presenter_to_wgpu();
             }
         }
-        self.present_and_sync_frame(frame_start);
+        let (next_frame, deferred_due) = self.present_and_sync_frame(frame_start);
+        if deferred_due {
+            self.pacing.mark_needs_ui_commit();
+            self.platform.request_redraw();
+        } else if self.session.last_compose.was_presented()
+            && !matches!(next_frame, NextFrame::Active)
+        {
+            self.pacing.clear_needs_ui_commit();
+        }
     }
 
-    fn present_and_sync_frame(&mut self, frame_start: Instant) {
+    fn present_and_sync_frame(&mut self, frame_start: Instant) -> (NextFrame, bool) {
         let now_ts = self.now_ts();
         let now = Instant::now();
         let (need_upgrade, next_frame, platform) =
             self.platform.present_frame(&mut self.session, now_ts);
         let _ = self.absorb_platform_output(platform);
-        let _ = self.absorb_next_frame(next_frame, now_ts, now);
+        let deferred_due = self.absorb_next_frame(next_frame, now_ts, now);
         #[cfg(feature = "gpu")]
         if need_upgrade {
             self.upgrade_presenter_to_wgpu();
         }
         #[cfg(not(feature = "gpu"))]
         let _ = need_upgrade;
-        self.pacing.mark_present_activity(now);
+        if self.session.last_compose.was_presented() {
+            self.pacing
+                .mark_present_activity(now, self.platform.has_reported_refresh_rate());
+        }
         self.sync_window_cursor_and_pointer_lock();
         self.sync_ime_only();
         let pending_resize = self.pacing.has_pending_resize();
@@ -154,6 +211,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             self.pacing.last_resize_event(),
             frame_start.elapsed().as_micros(),
         );
+        (next_frame, deferred_due)
     }
 
     #[cfg(feature = "gpu")]
@@ -190,16 +248,47 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         let idle_since_input = now.duration_since(self.ime_focus.last_caret_activity);
         let occluded = self.is_occluded_or_zero_sized();
         let has_anim = !occluded
-            && (matches!(poll.next_frame, NextFrame::Immediate)
+            && (matches!(poll.next_frame, NextFrame::Active)
+                || self.session.last_compose.pending_glyphs
+                || self.session.last_compose.active_anims
+                || self.session.last_compose.needs_retry()
                 || self.hooks.has_active_animations(&self.session));
+        let mut cold_pending = false;
+        if !occluded && !has_anim && !poll.needs_frame {
+            let cold = self.session.app_mut().run_cold(ColdBudget::idle());
+            cold_pending = cold.has_pending;
+            if cold.needs_frame {
+                self.pacing.mark_needs_ui_commit();
+                self.platform.request_redraw();
+            }
+        }
         let pacing = self.options().pacing_mode;
         let vsync_paced = self.platform.is_vsync_paced();
         let last_frame = self.pacing.last_frame();
-        let anim_due = has_anim
-            && (vsync_paced
-                || pacing == FramePacingMode::Uncapped
-                || now.duration_since(last_frame) >= interval);
-        if !tick_requested && !occluded && (poll.needs_frame || anim_due) {
+        let retrying = self.session.last_compose.needs_retry();
+        let eff_interval = if retrying {
+            self.session.retry_interval(interval)
+        } else {
+            interval
+        };
+        let decision = decide_idle_redraw(IdleRedrawQuery {
+            poll_needs_frame: poll.needs_frame,
+            vsync_paced,
+            animation: if has_anim {
+                AnimationActivity::Active
+            } else {
+                AnimationActivity::Idle
+            },
+            retry: if retrying {
+                RetryBackoff::Active
+            } else {
+                RetryBackoff::Inactive
+            },
+            pacing,
+            elapsed_since_last: now.duration_since(last_frame),
+            eff_interval,
+        });
+        if !tick_requested && !occluded && decision.request_redraw {
             self.platform.request_redraw();
         }
         let should_blink = !occluded
@@ -219,14 +308,14 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 } else {
                     CaretBlinkState::Steady
                 },
-                pacing,
-                monitor_interval: interval,
+                pacing: decision.effective_pacing,
+                monitor_interval: eff_interval,
                 now,
             }),
-            pacing,
+            decision.effective_pacing,
             has_anim,
             last_frame,
-            interval,
+            eff_interval,
             now,
         );
         let flow = merge_resize_control_flow(base_flow, self.pacing.resize_coalescer(), interval);
@@ -235,6 +324,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             (!occluded)
                 .then_some(self.pacing.deferred_redraw_at())
                 .flatten(),
+        );
+        let flow = merge_deadline_control_flow(
+            flow,
+            (!occluded && cold_pending).then_some(now + interval),
         );
         event_loop.set_control_flow(flow);
     }

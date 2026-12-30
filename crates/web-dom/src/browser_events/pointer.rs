@@ -1,6 +1,8 @@
 //! Browser pointer event listener attachment, delta tracking, and double-tap detection.
 
-use super::dom_listener::{ListenerClosure, RegisteredListener, mods_from_pointer, read_local_xy};
+use super::dom_listener::{
+    ListenerClosure, RegisteredListener, mods_from_pointer, read_local_xy_for_pointer,
+};
 use crate::backend::{DomEventKind, ListenerId};
 use krui_ui_types::{PointerButton, PointerEvent};
 use std::cell::{Cell, RefCell};
@@ -58,7 +60,7 @@ fn to_pointer_event_with_deltas(
 ) -> PointerEvent {
     let x = ev.client_x() as f32;
     let y = ev.client_y() as f32;
-    let (local_x, local_y) = read_local_xy(target, x, y);
+    let (local_x, local_y) = read_local_xy_for_pointer(target, ev);
     let button = PointerButton::from_code(ev.button().clamp(0, 4) as u8).unwrap_or_default();
     PointerEvent {
         x,
@@ -176,16 +178,21 @@ fn attach_pointer_companion(
         let leave_cb = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
             if ev.buttons() == 0 {
                 pos_leave.borrow_mut().remove(&ev.pointer_id());
-                let mut out = to_pointer_event_with_deltas(
-                    &node_ref,
-                    &ev,
-                    (0.0, 0.0),
-                    ev.detail().clamp(1, 255) as u8,
-                );
-                out.local_x = -1.0;
-                out.local_y = -1.0;
-                out.buttons = 0;
-                cb(out);
+                let button =
+                    PointerButton::from_code(ev.button().clamp(0, 4) as u8).unwrap_or_default();
+                cb(PointerEvent {
+                    x: ev.client_x() as f32,
+                    y: ev.client_y() as f32,
+                    local_x: -1.0,
+                    local_y: -1.0,
+                    delta_x: 0.0,
+                    delta_y: 0.0,
+                    button,
+                    buttons: 0,
+                    click_count: ev.detail().clamp(1, 255) as u8,
+                    mods: mods_from_pointer(&ev),
+                    pointer_locked: false,
+                });
             }
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         drop(

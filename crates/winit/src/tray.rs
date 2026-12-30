@@ -1,7 +1,7 @@
 //! Cross-platform system tray configuration, menu descriptors, and idle/close policy helpers.
 
 use crate::app_icon::icon::{AppIcon, CloseBehavior};
-use krui_style::FramePacingMode;
+use krui_ui_types::FramePacingMode;
 
 /// Mouse button associated with a system tray icon click event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

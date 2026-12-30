@@ -1,4 +1,4 @@
-//! # `krui-layout`
+//! # `krui-css-engine::layout`
 //!
 //! Taffy 0.15 Flexbox, Block, and CSS Grid solver integration for KRui.
 //!

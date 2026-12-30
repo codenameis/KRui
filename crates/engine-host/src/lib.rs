@@ -15,10 +15,10 @@
     )
 )]
 
-use krui_host_api::{EngineHudExt, HostEnvPatch, HostInputEvent};
+use krui_host_api::{ColdBudget, EngineHudExt, FrameCommit, HostEnvPatch, HostInputEvent};
 use krui_renderer::{GpuContext, WgpuRenderer};
 use krui_scene::{DynamicSlotOverride, FrameRenderStats, GpuResourceLimits, PaintScene};
-use krui_style::{
+use krui_ui_types::{
     ColorDepthBits, DamageTrackingMode, DisplayShape, DynamicSlotId, RootProfileAttrs, TierProfile,
 };
 use krui_ui_types::{ExternalTextureId, Mods, PointerButton, Size, Timestamp};
@@ -53,6 +53,7 @@ pub struct EngineUiHost<A: EngineHudExt> {
     app: A,
     renderer: Option<WgpuRenderer>,
     config: EngineHostConfig,
+    commit_slot: FrameCommit,
     elapsed_us: u64,
 }
 
@@ -114,6 +115,12 @@ impl<A: EngineHudExt> EngineUiHost<A> {
             app,
             renderer: None,
             config,
+            commit_slot: FrameCommit::with_capacity(
+                config.width,
+                config.height,
+                krui_style::Color::TRANSPARENT,
+                config.initial_primitive_capacity,
+            ),
             elapsed_us: 0,
         }
     }
@@ -179,7 +186,13 @@ impl<A: EngineHudExt> EngineUiHost<A> {
 
     /// Injects pointer press events from the game engine's input system.
     pub fn inject_pointer_down(&mut self, x: f32, y: f32) -> bool {
-        self.app.input(HostInputEvent::PointerDown { x, y }).handled
+        self.inject_pointer_button(
+            (x, y),
+            PointerButton::Primary,
+            true,
+            Mods::default(),
+            self.elapsed_us / 1_000,
+        )
     }
 
     /// Injects pointer move events from the game engine's input system.
@@ -195,12 +208,13 @@ impl<A: EngineHudExt> EngineUiHost<A> {
 
     /// Injects pointer release events from the game engine's input system.
     pub fn inject_pointer_up(&mut self, x: f32, y: f32) -> bool {
-        self.app
-            .input(HostInputEvent::PointerUp {
-                x: x.is_finite().then_some(x),
-                y: y.is_finite().then_some(y),
-            })
-            .handled
+        self.inject_pointer_button(
+            (x, y),
+            PointerButton::Primary,
+            false,
+            Mods::default(),
+            self.elapsed_us / 1_000,
+        )
     }
 
     /// Injects a pointer button press/release event with modifier state from the engine input loop.
@@ -247,15 +261,23 @@ impl<A: EngineHudExt> EngineUiHost<A> {
         let dt = sanitize_dt_secs(dt_secs);
         let step_us = (dt * 1_000_000.0).round() as u64;
         self.elapsed_us = self.elapsed_us.saturating_add(step_us);
-        let frame = self.app.frame(Timestamp::from_micros(self.elapsed_us));
-        (frame.scene, frame.did_relayout)
+        self.app.commit(
+            Timestamp::from_micros(self.elapsed_us),
+            &mut self.commit_slot,
+        );
+        let _ = self.app.run_cold(ColdBudget::post_present_small());
+        (&self.commit_slot.scene, self.commit_slot.did_relayout)
     }
 
     /// Composites the latest published front [`PaintScene`] onto the engine's `wgpu::TextureView`
     /// using `LoadOp::Load` so 3D scene contents underneath remain intact.
     pub fn render_overlay_to_view(&mut self, view: &wgpu::TextureView) -> Option<FrameRenderStats> {
         let renderer = self.renderer.as_mut()?;
-        let scene = self.app.current_scene();
+        let scene = if self.commit_slot.scene_gen != 0 {
+            &self.commit_slot.scene
+        } else {
+            self.app.current_scene()
+        };
         Some(renderer.render_overlay_to_view(
             scene,
             view,
@@ -398,7 +420,18 @@ mod tests {
             EngineHostConfig::default(),
         );
         let sig = Signal::new(0_i32);
-        let _handle = krui_signals::spawn_tokio_task(async { 42 }, move |v| sig.set(v));
+        let (tx, rx) = std::sync::mpsc::sync_channel::<i32>(1);
+        krui_signals::register_async_poller(move || match rx.try_recv() {
+            Ok(v) => {
+                sig.set(v);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        });
+        rt.spawn(async move {
+            let _sent = tx.send(42);
+        });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while sig.get() != 42 && std::time::Instant::now() < deadline {
             let _ = host.tick(1.0 / 60.0);

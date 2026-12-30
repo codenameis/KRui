@@ -4,8 +4,8 @@ use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::{Effect, Scope};
 use krui_ui_types::{
-    AssetLoader, MAX_SVG_ASSET_BYTES, SvgVectorTemplate, TaskSpawner, decode_svg_data_uri,
-    is_remote_url, parse_svg_markup_to_template,
+    AssetLoader, MAX_SVG_ASSET_BYTES, SvgVectorTemplate, TaskSpawner, is_remote_url,
+    parse_svg_markup_to_template,
 };
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -164,7 +164,10 @@ fn prepare_svg_load(
         return (prev_scope, Some(Some(hit)), None);
     }
     if krui_ui_types::is_data_uri(trimmed) {
-        let Some(xml) = decode_svg_data_uri(trimmed) else {
+        let is_svg_prefix = trimmed
+            .get(..18)
+            .is_some_and(|p| p.eq_ignore_ascii_case("data:image/svg+xml"));
+        if !is_svg_prefix {
             media.loaded_svg_src_key = None;
             crate::view_tree::media_nodes::record_media_err(
                 &mut inner,
@@ -172,19 +175,25 @@ fn prepare_svg_load(
                 format!("Invalid or unsupported SVG data URI `{trimmed}`"),
             );
             return (prev_scope, Some(None), None);
-        };
-        let parsed = match parse_svg_markup_to_template(&xml) {
-            Ok(tpl) => {
-                inner.style.cache_svg(cache_key, tpl.clone());
-                Some(tpl)
-            }
-            Err(err) => {
-                media.loaded_svg_src_key = None;
-                crate::view_tree::media_nodes::record_media_err(&mut inner, node_id, err);
-                None
-            }
-        };
-        return (prev_scope, Some(parsed), None);
+        }
+        let cold_key = crate::view_tree::dom::dom_store::components::BytesImageCacheKey::from_bytes(
+            trimmed.as_bytes(),
+        );
+        inner.enqueue_cold(
+            crate::view_tree::cold_queue::ColdKey::SvgDataUri(cold_key),
+            crate::view_tree::cold_queue::ColdPriority::Visible,
+            crate::view_tree::cold_queue::ColdPayload::SvgDataUri {
+                targets: vec![crate::view_tree::cold_queue::ColdMediaTarget {
+                    node_id,
+                    req_seq,
+                    seq_kind: crate::view_tree::cold_queue::MediaSeqKind::SvgLoad,
+                    cancelled: None,
+                }],
+                uri: trimmed.to_owned(),
+                cache_key: Some(cache_key),
+            },
+        );
+        return (prev_scope, None, None);
     }
     let Some(loader) = loader_opt else {
         media.loaded_svg_src_key = None;
@@ -459,6 +468,7 @@ mod tests {
             n1,
             "data:image/svg+xml;utf8,%3Csvg%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%226%22/%3E%3C/svg%3E",
         );
+        let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
         let tpl1 = tree
             .inner
             .borrow()

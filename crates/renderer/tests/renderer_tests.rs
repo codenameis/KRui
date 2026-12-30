@@ -1,10 +1,7 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
-use krui_renderer::{
-    ATLAS_SIZE, AdaptiveRenderer, GlyphAtlasPacker, RendererBackend, TinySkiaRenderer,
-    WgpuRenderer, tessellate_scene_for_surface_with_scale_batched, tessellate_scene_to_mesh,
-};
+use krui_renderer::{AdaptiveRenderer, RendererBackend, TinySkiaRenderer, WgpuRenderer};
 use krui_scene::{
     ActiveBackendKind, DrawPrimitive, GpuResourceLimits, PaintScene, RenderBackendPreference,
 };
@@ -60,8 +57,6 @@ fn canvas_2d_tessellates_and_rasterizes_identically_within_resource_bounds() {
             height: 120.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: std::sync::Arc::from(ctx.commands().to_vec()),
@@ -114,60 +109,19 @@ fn enforces_bounded_gpu_resource_clamping() {
                 height: 40.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::WHITE,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         });
     }
 
-    let (_, _, clamped) = tessellate_scene_to_mesh(&scene, strict_limits);
-    assert_eq!(clamped, 3);
-}
-
-#[test]
-fn glyph_atlas_persists_cached_glyphs_and_defers_overflow_to_between_frames() {
-    let mut packer = GlyphAtlasPacker::new();
-    let mask = [255_u8; 64];
-    let uv1 = packer
-        .pack_glyph_by_key(101, 8, 8, &mask)
-        .expect("pack first");
-    let rows_after_first = packer.dirty_rows;
-    assert_eq!(packer.cached_glyph_count(), 1);
-    assert_eq!(packer.pixels.len(), (ATLAS_SIZE * ATLAS_SIZE) as usize);
-
-    let uv2 = packer
-        .pack_glyph_by_key(101, 8, 8, &mask)
-        .expect("pack cached");
-    assert_eq!(uv1, uv2);
-    assert_eq!(packer.dirty_rows, rows_after_first);
-    assert_eq!(packer.cached_glyph_count(), 1);
-
-    let big_mask = vec![200_u8; (512 * 512) as usize];
-    let mut key_id = 1000_u64;
-    while !packer.overflow_pending {
-        key_id += 1;
-        let _ = packer.pack_glyph_by_key(key_id, 512, 512, &big_mask);
-    }
-    assert!(
-        packer.cached_glyph_count() > 1,
-        "Atlas must not wipe cached glyphs mid-frame when overflow occurs"
-    );
-    let epoch_before = packer.epoch;
-    packer.begin_frame();
-    assert_eq!(packer.epoch, epoch_before + 1);
-    assert_eq!(packer.cached_glyph_count(), 0);
-    assert!(!packer.overflow_pending);
+    let mut cpu = TinySkiaRenderer::new(256, 256, strict_limits);
+    let stats = cpu.render_scene(&scene);
+    assert_eq!(stats.draw_primitives_clamped, 3);
 }
 
 fn sample_glyph(cache_key: u64, x: f32) -> krui_scene::PositionedGlyph {
@@ -211,20 +165,13 @@ fn build_resource_test_scene() -> PaintScene {
             height: 40.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::WHITE,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::parse_css("#ff0000").expect("valid color"),
         border_width: 2.0,
-        border_radius: 6.0,
-        corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        corner_radii: [6.0; 4],
+        effects: None,
     });
     scene.primitives.push(DrawPrimitive::CanvasBatch {
         viewport: LayoutRect {
@@ -234,8 +181,6 @@ fn build_resource_test_scene() -> PaintScene {
             height: 100.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: std::sync::Arc::from(ctx.commands().to_vec()),
@@ -244,8 +189,6 @@ fn build_resource_test_scene() -> PaintScene {
         origin_x: 10.0,
         origin_y: 10.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
@@ -289,10 +232,11 @@ fn zero_and_small_gpu_resource_limits_never_panic_or_exceed_bounds() {
             max_vertices_per_frame: max_v,
             max_indices_per_frame: max_i,
         };
-        let (verts, indices, clamped) = tessellate_scene_to_mesh(&scene, small_limits);
-        assert!(verts.len() <= max_v);
-        assert!(indices.len() <= max_i);
-        assert!(clamped >= 1);
+        let mut bounded_cpu = TinySkiaRenderer::new(200, 200, small_limits);
+        let stats = bounded_cpu.render_scene(&scene);
+        assert!(stats.vertices_generated <= max_v);
+        assert!(stats.indices_generated <= max_i);
+        assert!(stats.draw_primitives_clamped >= 1);
     }
 }
 
@@ -308,20 +252,13 @@ fn hidpi_2x_physical_framebuffer_and_wgpu_staging_buffer_reuse() {
             height: 80.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::parse_css("#ff0000").expect("valid color"),
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
 
     let mut cpu = TinySkiaRenderer::new(200, 200, GpuResourceLimits::default());
@@ -333,48 +270,7 @@ fn hidpi_2x_physical_framebuffer_and_wgpu_staging_buffer_reuse() {
     let phys_idx = (300 * 400 + 300) * 4;
     assert_eq!(&fb[phys_idx..phys_idx + 3], &[255, 0, 0]);
 
-    check_external_view_glyph_scale_invariance();
     check_wgpu_readback_staging_reuse(&scene);
-}
-
-fn check_external_view_glyph_scale_invariance() {
-    let mut text_scene = PaintScene::new(200, 200, Color::BLACK);
-    text_scene.scale_factor = 1.0;
-    text_scene.primitives.push(DrawPrimitive::TextGlyphs {
-        origin_x: 20.0,
-        origin_y: 20.0,
-        clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
-        transform: Affine2::IDENTITY,
-        opacity: 1.0,
-        color: Color::WHITE,
-        glyphs: std::sync::Arc::from([sample_glyph(77, 0.0)]),
-        glyph_source: Some(std::sync::Arc::new(krui_scene::InlineGlyphSource::single(
-            77,
-            solid_glyph_bitmap(64),
-        ))),
-    });
-    let mut atlas = GlyphAtlasPacker::new();
-    let (verts_1x, _, _, _) = tessellate_scene_for_surface_with_scale_batched(
-        &text_scene,
-        GpuResourceLimits::default(),
-        &mut atlas,
-        200,
-        200,
-        1.0,
-    );
-    let (verts_2x, _, _, _) = tessellate_scene_for_surface_with_scale_batched(
-        &text_scene,
-        GpuResourceLimits::default(),
-        &mut atlas,
-        400,
-        400,
-        2.0,
-    );
-    let ndc_w_1x = (verts_1x[1].position[0] - verts_1x[0].position[0]).abs();
-    let ndc_w_2x = (verts_2x[1].position[0] - verts_2x[0].position[0]).abs();
-    assert!((ndc_w_1x - ndc_w_2x).abs() < 1e-4);
 }
 
 fn check_wgpu_readback_staging_reuse(scene: &PaintScene) {
@@ -437,8 +333,6 @@ fn tiny_skia_blits_color_emoji_rgba_and_span_glyph_color() {
         origin_x: 5.0,
         origin_y: 5.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
@@ -493,8 +387,6 @@ fn non_srgb_mask_glyph_applies_luminance_gamma_correction_and_preserves_endpoint
         origin_x: 2.0,
         origin_y: 2.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
@@ -521,8 +413,6 @@ fn non_srgb_mask_glyph_applies_luminance_gamma_correction_and_preserves_endpoint
         origin_x: 2.0,
         origin_y: 2.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::BLACK,
@@ -598,8 +488,6 @@ fn single_snap_glyph_spacing_stays_constant_across_fractional_origins() {
                 origin_x,
                 origin_y: 4.0,
                 clip: None,
-                clip_radius: 0.0,
-                clip_radii: [0.0; 4],
                 transform: Affine2::IDENTITY,
                 opacity: 1.0,
                 color: Color::WHITE,

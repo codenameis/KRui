@@ -305,6 +305,14 @@ impl DomStore {
         &self.roots
     }
 
+    pub(crate) fn live_node_ids(&self) -> Vec<NodeId> {
+        self.nodes
+            .iter()
+            .filter(|n| n.alive())
+            .map(|n| n.id)
+            .collect()
+    }
+
     #[inline]
     pub(crate) fn push_root(&mut self, id: NodeId) {
         self.roots.push(id);

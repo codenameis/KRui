@@ -1,5 +1,5 @@
 //! Axis-aligned logical-pixel bounding rectangle shared across `krui-style`, `krui-ui-types`,
-//! `krui-layout`, `krui-core`, and `krui-renderer`.
+//! `krui-css-engine`, `krui-core`, and `krui-renderer`.
 
 /// Resolved axis-aligned bounding box in logical pixels after layout.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

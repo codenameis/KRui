@@ -2,11 +2,15 @@
 
 use krui_scene::DrawPrimitive;
 use krui_style::LayoutRect;
-use krui_style::{Affine2, BoxShadow, DamageRect};
+use krui_style::{Affine2, BoxShadow};
+use krui_ui_types::DamageRect;
 
 /// Returns the Dual-Kawase blur halo padding in physical pixels matching `plan_dual_kawase_steps`.
 pub(crate) fn dual_kawase_blur_pad_px(blur_px: f32, scale: f32) -> f32 {
-    let raw = blur_px * scale;
+    if !blur_px.is_finite() {
+        return 0.0;
+    }
+    let raw = blur_px.clamp(0.0, 64.0) * scale;
     let r = if raw.is_finite() {
         raw.clamp(0.5, 64.0)
     } else {
@@ -17,28 +21,23 @@ pub(crate) fn dual_kawase_blur_pad_px(blur_px: f32, scale: f32) -> f32 {
 
 /// Returns the local-space expansion radius needed for an outer `box-shadow` prior to transform.
 pub(crate) fn local_box_shadow_pad(shadow: Option<BoxShadow>) -> f32 {
+    const MAX_SHADOW_COORD: f32 = 1e30;
     shadow.filter(|s| !s.inset).map_or(0.0, |s| {
-        let blur = if s.blur_radius.is_finite() {
-            s.blur_radius.max(0.0) * 3.0
-        } else {
-            0.0
-        };
-        let spread = if s.spread_radius.is_finite() {
-            s.spread_radius.abs()
-        } else {
-            0.0
-        };
-        let ox = if s.offset_x.is_finite() {
-            s.offset_x.abs()
-        } else {
-            0.0
-        };
-        let oy = if s.offset_y.is_finite() {
-            s.offset_y.abs()
-        } else {
-            0.0
-        };
-        blur + spread + ox.max(oy) + 2.5
+        if !(s.blur_radius.is_finite()
+            && s.blur_radius.abs() <= MAX_SHADOW_COORD
+            && s.spread_radius.is_finite()
+            && s.spread_radius.abs() <= MAX_SHADOW_COORD
+            && s.offset_x.is_finite()
+            && s.offset_x.abs() <= MAX_SHADOW_COORD
+            && s.offset_y.is_finite()
+            && s.offset_y.abs() <= MAX_SHADOW_COORD)
+        {
+            return 0.0;
+        }
+        s.blur_radius.max(0.0) * 3.0
+            + s.spread_radius.abs()
+            + s.offset_x.abs().max(s.offset_y.abs())
+            + 2.5
     })
 }
 
@@ -141,65 +140,58 @@ fn classify_prim_expansion(
     scale: f32,
     vp: (u32, u32),
 ) -> Option<(DamageRect, DamageRect, bool)> {
-    match prim {
-        DrawPrimitive::StyledBox {
+    match prim.bounds_kind() {
+        krui_scene::PrimBoundsKind::StyledBox {
             rect,
             transform,
             opacity,
             box_shadow,
             backdrop_blur_px,
             ..
-        } if opacity.is_finite() && *opacity > 0.0 => {
-            let is_blur = backdrop_blur_px.is_finite() && *backdrop_blur_px > 0.5;
+        } if opacity.is_finite() && opacity > 0.0 => {
+            let is_blur = backdrop_blur_px.is_finite() && backdrop_blur_px > 0.5;
             let blur_pad = if is_blur {
-                dual_kawase_blur_pad_px(*backdrop_blur_px, scale) + 4.0
+                dual_kawase_blur_pad_px(backdrop_blur_px, scale) + 4.0
             } else {
                 0.0
             };
-            let local_sh = local_box_shadow_pad(*box_shadow);
+            let local_sh = local_box_shadow_pad(box_shadow);
             if blur_pad <= 0.0 && local_sh <= 0.0 {
                 return None;
             }
-            let core = transform_bounds_px(*rect, *transform, 2.0, scale, vp);
-            let exp = transform_padded_bounds_px(
-                *rect,
-                local_sh,
-                *transform,
-                blur_pad.max(2.0),
-                vp,
-                scale,
-            );
+            let core = transform_bounds_px(rect, transform, 2.0, scale, vp);
+            let exp =
+                transform_padded_bounds_px(rect, local_sh, transform, blur_pad.max(2.0), vp, scale);
             Some((core, exp, is_blur))
         }
-        DrawPrimitive::PushLayer {
+        krui_scene::PrimBoundsKind::PushLayer {
             bounds,
             perspective,
             filter,
-            ..
         } if filter.blur_px.is_finite() && filter.blur_px > 0.5 => {
             let pad = dual_kawase_blur_pad_px(filter.blur_px, scale) + 4.0;
             let eff_bounds =
                 if let Some((wr, mat)) = perspective {
-                    krui_style::compute_projective_quad(*mat, wr.x, wr.y, wr.width, wr.height)
-                        .map_or(*bounds, |q| LayoutRect {
+                    krui_style::compute_projective_quad(mat, wr.x, wr.y, wr.width, wr.height)
+                        .map_or(bounds, |q| LayoutRect {
                             x: q.screen_aabb[0],
                             y: q.screen_aabb[1],
                             width: (q.screen_aabb[2] - q.screen_aabb[0]).max(0.0),
                             height: (q.screen_aabb[3] - q.screen_aabb[1]).max(0.0),
                         })
                 } else {
-                    *bounds
+                    bounds
                 };
             let core = transform_bounds_px(eff_bounds, Affine2::IDENTITY, 2.0, scale, vp);
             let exp = transform_bounds_px(eff_bounds, Affine2::IDENTITY, pad, scale, vp);
             Some((core, exp, true))
         }
-        DrawPrimitive::StyledBox { .. }
-        | DrawPrimitive::TextGlyphs { .. }
-        | DrawPrimitive::CanvasBatch { .. }
-        | DrawPrimitive::Image { .. }
-        | DrawPrimitive::PushLayer { .. }
-        | DrawPrimitive::PopLayer => None,
+        krui_scene::PrimBoundsKind::StyledBox { .. }
+        | krui_scene::PrimBoundsKind::TextGlyphs { .. }
+        | krui_scene::PrimBoundsKind::CanvasBatch { .. }
+        | krui_scene::PrimBoundsKind::Image { .. }
+        | krui_scene::PrimBoundsKind::PushLayer { .. }
+        | krui_scene::PrimBoundsKind::PopLayer => None,
     }
 }
 
@@ -321,27 +313,24 @@ mod tests {
                 height: 40.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::WHITE,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: Some(BoxShadow {
-                offset_x: 32.0,
-                offset_y: 28.0,
-                blur_radius: 12.0,
-                spread_radius: 4.0,
-                color: Color::BLACK,
-                inset: false,
-            }),
-            backdrop_blur_px: 4.0,
+            effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                box_shadow: Some(BoxShadow {
+                    offset_x: 32.0,
+                    offset_y: 28.0,
+                    blur_radius: 12.0,
+                    spread_radius: 4.0,
+                    color: Color::BLACK,
+                    inset: false,
+                }),
+                backdrop_blur_px: 4.0,
+                ..krui_scene::BoxEffects::default()
+            })),
         }];
         let mut rects = [DamageRect::new(110, 90, 20, 20)];
         expand_damage_rects(&prims, &mut rects, 1.0, (400, 300));
@@ -360,20 +349,16 @@ mod tests {
                 height: 40.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::WHITE,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 8.0,
+            effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                backdrop_blur_px: 8.0,
+                ..krui_scene::BoxEffects::default()
+            })),
         };
         // Reverse order forces 5 sequential passes to propagate damage from box 4 to box 0.
         let prims = [

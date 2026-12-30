@@ -14,8 +14,9 @@ use crate::wgpu_pipeline::create_sampleable_target;
 use krui_scene::{
     FrameRenderStats, GpuResourceLimits, PaintScene, RendererRuntimeConfig, ScrollShiftHint,
 };
-use krui_style::{Color, DamageRect, FramePacingMode};
+use krui_style::Color;
 use krui_ui_types::ExternalTextureId;
+use krui_ui_types::{DamageRect, FramePacingMode};
 use std::sync::Arc;
 
 const DIRECT_PRESENT_FULL_REPAINT_THRESHOLD: u32 = 2;
@@ -33,6 +34,9 @@ pub struct WindowSurfacePresenter {
     consecutive_full_repaints: u32,
     limits: GpuResourceLimits,
     pacing_mode: FramePacingMode,
+    readiness: crate::SurfaceReadiness,
+    anim_state: crate::wgpu_backend::ComposeAnimState,
+    composed_scene: Option<PaintScene>,
 }
 
 struct ComposedCacheState<'a> {
@@ -197,7 +201,139 @@ impl WindowSurfacePresenter {
             consecutive_full_repaints: 0,
             limits,
             pacing_mode,
+            readiness: crate::SurfaceReadiness::Ready,
+            anim_state: crate::wgpu_backend::ComposeAnimState::Idle,
+            composed_scene: None,
         })
+    }
+
+    /// Prewarms all shader pipelines, blur pipelines/targets, and initial atlas pages for this surface (H3, H4, I7).
+    pub fn prewarm(&mut self) {
+        self.context.prewarm(self.config.format);
+        if !self.context.memory_budget().is_low_memory {
+            let vp = (self.config.width.max(1), self.config.height.max(1));
+            let _ = self.resources.blur_targets.ensure(
+                self.context.device(),
+                self.context.blur(),
+                &self.context.aux_bgl,
+                vp,
+                16,
+            );
+        }
+        self.composed_valid = false;
+        self.last_composed_clear = None;
+        self.readiness = crate::SurfaceReadiness::Ready;
+    }
+
+    /// Returns `true` when surface/device loss requires re-running [`Self::prewarm`] before resuming (I7).
+    #[must_use]
+    pub const fn needs_prewarm(&self) -> bool {
+        self.readiness.needs_prewarm()
+    }
+
+    /// Configures the per-frame deferred glyph rasterization budget (I1).
+    pub fn set_glyph_raster_budget(&mut self, budget: u32) {
+        self.resources.glyph_raster_budget = budget;
+    }
+
+    /// Returns `true` if the most recent compose pass left glyphs pending for the next frame (I1).
+    #[must_use]
+    pub fn pending_glyphs(&self) -> bool {
+        self.resources.pending_glyphs
+    }
+
+    /// Evaluates closed-form compositor animations at `now` and presents without mutating `scene` (I2, I12).
+    pub fn present_scene_with_anims(
+        &mut self,
+        scene: &PaintScene,
+        layers: &krui_scene::LayerPropsTable,
+        anims: &krui_scene::CompositorAnimBatch,
+        now: krui_ui_types::Timestamp,
+    ) -> crate::ComposeOutcome {
+        self.present_scene_anims_internal(
+            crate::CompositorSceneInput {
+                scene,
+                layers,
+                anims,
+                now,
+            },
+            None,
+        )
+    }
+
+    /// Evaluates compositor animations at `input.now`, rendering full viewport while active
+    /// and incremental damaged rects once settled so settled layers never snap back.
+    pub fn present_scene_with_anims_damaged(
+        &mut self,
+        input: crate::CompositorSceneInput<'_>,
+        dirty: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> crate::ComposeOutcome {
+        self.present_scene_anims_internal(input, Some((dirty, scroll_shifts)))
+    }
+
+    fn present_scene_anims_internal(
+        &mut self,
+        input: crate::CompositorSceneInput<'_>,
+        partial: Option<(&[DamageRect], &[ScrollShiftHint])>,
+    ) -> crate::ComposeOutcome {
+        let had_active = self.anim_state == crate::wgpu_backend::ComposeAnimState::Active;
+        let (active_anims, stats_opt) =
+            if input.anims.is_empty() || input.scene.prim_layer_ids.is_empty() {
+                let stats_opt = match partial {
+                    Some((dirty, shifts)) if !had_active => {
+                        self.present_scene_damaged(input.scene, dirty, shifts)
+                    }
+                    _ => self.present_scene(input.scene),
+                };
+                (false, stats_opt)
+            } else {
+                let mut scratch = self.composed_scene.take().unwrap_or_else(|| {
+                    PaintScene::new(
+                        input.scene.width,
+                        input.scene.height,
+                        input.scene.clear_color,
+                    )
+                });
+                let active = krui_scene::apply_compositor_anims_to_scene(
+                    input.scene,
+                    &mut scratch,
+                    input.layers,
+                    input.anims,
+                    input.now,
+                );
+                let stats_opt = match partial {
+                    Some((dirty, shifts)) if !active && !had_active => {
+                        self.present_scene_damaged(&scratch, dirty, shifts)
+                    }
+                    _ => self.present_scene(&scratch),
+                };
+                self.composed_scene = Some(scratch);
+                (active, stats_opt)
+            };
+        let presented = stats_opt.is_some();
+        let keep_active = if presented {
+            active_anims
+        } else {
+            had_active || active_anims
+        };
+        self.anim_state = if keep_active {
+            crate::wgpu_backend::ComposeAnimState::Active
+        } else {
+            crate::wgpu_backend::ComposeAnimState::Idle
+        };
+        crate::ComposeOutcome {
+            presented_at: input.now,
+            pending_glyphs: self.resources.pending_glyphs,
+            active_anims,
+            readiness: self.readiness,
+            status: if presented {
+                crate::PresentStatus::Presented
+            } else {
+                crate::PresentStatus::Deferred
+            },
+            stats: stats_opt.unwrap_or_default(),
+        }
     }
 
     /// Updates the swapchain `PresentMode` to match `pacing` if capabilities differ.
@@ -278,16 +414,13 @@ impl WindowSurfacePresenter {
         }
     }
 
-    /// Releases transient offscreen targets, pooled scratch buffers, and stale image textures while idle.
+    /// Releases transient offscreen scratch pools and stale image textures while preserving
+    /// prewarmed pipelines, blur chain (non-low-memory), and the persistent composed target (I13).
     pub fn trim_idle_resources(&mut self) {
-        self.resources.trim_idle_resources(self.context.device());
+        let keep_blur = !self.context.memory_budget().is_low_memory;
+        self.resources
+            .trim_idle_resources(self.context.device(), keep_blur);
         self.context.trim_idle_caches();
-        if let Some(old) = self.composed_target.take() {
-            old.destroy();
-            crate::gpu_context::poll_device_maintenance(self.context.device());
-        }
-        self.composed_valid = false;
-        self.last_composed_clear = None;
     }
 
     fn ensure_composed_target_ref<'t>(
@@ -320,6 +453,7 @@ impl WindowSurfacePresenter {
                 wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             );
             OffscreenLayerTarget {
+                cache_key: crate::blur_pass::next_offscreen_target_key(),
                 size: (spec.vw, spec.vh),
                 format,
                 _tex: tex,
@@ -338,6 +472,9 @@ impl WindowSurfacePresenter {
         dirty: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
     ) -> Option<FrameRenderStats> {
+        if self.readiness.needs_prewarm() {
+            return None;
+        }
         self.flush_pending_surface_configure();
         if self
             .context
@@ -349,15 +486,34 @@ impl WindowSurfacePresenter {
         let vw = self.config.width.max(1);
         let vh = self.config.height.max(1);
         let surface_scale = crate::radii::sanitize_scale(scene.scale_factor);
-        let intrinsic_plan = plan_damage_render(
+        if self.anim_state == crate::wgpu_backend::ComposeAnimState::Active
+            || (self.resources.pending_glyphs && !scroll_shifts.is_empty())
+        {
+            return self.present_scene(scene);
+        }
+        let merged_dirty = crate::merge_pending_damage(dirty, &self.resources.pending_glyph_damage);
+        let eff_dirty = merged_dirty.as_deref().unwrap_or(dirty);
+        let prev_valid_clear = self
+            .composed_valid
+            .then_some(self.last_composed_clear)
+            .flatten();
+        let plan = plan_damage_render(
             scene,
-            dirty,
+            eff_dirty,
             scroll_shifts,
             (vw, vh, self.limits.max_draw_commands_per_frame),
             surface_scale,
-            Some(scene.clear_color),
+            prev_valid_clear,
         );
-        if matches!(intrinsic_plan, DamagePlan::FullRepaint) {
+        if matches!(plan, DamagePlan::NoOp) {
+            if self.resources.pending_glyphs {
+                return self.present_scene(scene);
+            }
+            self.consecutive_full_repaints = 0;
+            self.resources.last_frame_submit_count = 0;
+            return Some(fused_present::empty_wgpu_stats());
+        }
+        if self.composed_valid && matches!(plan, DamagePlan::FullRepaint) {
             self.consecutive_full_repaints = self.consecutive_full_repaints.saturating_add(1);
             if self.consecutive_full_repaints >= DIRECT_PRESENT_FULL_REPAINT_THRESHOLD {
                 return self.present_scene(scene);
@@ -365,7 +521,16 @@ impl WindowSurfacePresenter {
         } else {
             self.consecutive_full_repaints = 0;
         }
-        let frame = acquire_surface_texture(&self.surface, self.context.device(), &self.config)?;
+        let (frame_opt, lost) =
+            acquire_surface_texture(&self.surface, self.context.device(), &self.config);
+        if lost {
+            self.readiness = crate::SurfaceReadiness::NeedsPrewarm;
+            return None;
+        }
+        let Some(frame) = frame_opt else {
+            self.composed_valid = false;
+            return None;
+        };
         let can_copy = self.config.format == self.config.format.remove_srgb_suffix()
             && self.config.usage.contains(wgpu::TextureUsages::COPY_DST);
         let target = Self::ensure_composed_target_ref(
@@ -394,8 +559,7 @@ impl WindowSurfacePresenter {
             },
             &frame,
             scene,
-            dirty,
-            scroll_shifts,
+            plan,
             fused_present::PresentFrameSpec {
                 vw,
                 vh,
@@ -409,9 +573,18 @@ impl WindowSurfacePresenter {
 
     /// Composites and presents `scene` onto the window swapchain surface.
     pub fn present_scene(&mut self, scene: &PaintScene) -> Option<FrameRenderStats> {
+        if self.readiness.needs_prewarm() {
+            return None;
+        }
         self.flush_pending_surface_configure();
         self.composed_valid = false;
-        let frame = acquire_surface_texture(&self.surface, self.context.device(), &self.config)?;
+        let (frame_opt, lost) =
+            acquire_surface_texture(&self.surface, self.context.device(), &self.config);
+        if lost {
+            self.readiness = crate::SurfaceReadiness::NeedsPrewarm;
+            return None;
+        }
+        let frame = frame_opt?;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -437,6 +610,7 @@ impl WindowSurfacePresenter {
             },
         );
         self.context.queue().present(frame);
+        self.anim_state = crate::wgpu_backend::ComposeAnimState::Idle;
         Some(stats)
     }
 }

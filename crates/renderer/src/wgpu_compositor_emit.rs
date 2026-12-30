@@ -85,7 +85,7 @@ impl WgpuFrameResources {
 
     pub(crate) fn record_damaged_primitives(
         &mut self,
-        primitives: &[(Option<usize>, DrawPrimitive)],
+        (prims, indices): (&[DrawPrimitive], &[Option<usize>]),
         budget: &mut (&mut [WgpuPrimBudgetState], &mut usize),
         env: &RecordEnv<'_>,
         initialized: &mut [bool],
@@ -96,10 +96,14 @@ impl WgpuFrameResources {
             free_layers: (0..self.layer_pool.layers.len()).rev().collect(),
             inline_opacity: 1.0_f32,
         };
-        for (orig_idx, prim) in primitives {
+        for &orig_idx in indices {
+            let prim = match orig_idx {
+                Some(i) => &prims[i],
+                None => &DrawPrimitive::PopLayer,
+            };
             if step_layer_op_budgeted(
                 &mut self.segment,
-                (*orig_idx, prim),
+                (orig_idx, prim),
                 budget,
                 &mut layers,
                 env,
@@ -116,10 +120,12 @@ impl WgpuFrameResources {
             counters.bypass_budget |= state == Some(WgpuPrimBudgetState::Charged);
             self.record_non_layer_prim(prim, &mut layers, env, initialized, counters);
             counters.bypass_budget = prev_bypass;
-            if let (Some(idx), Some(WgpuPrimBudgetState::Unseen)) = (*orig_idx, state) {
+            if let (Some(idx), Some(WgpuPrimBudgetState::Unseen)) = (orig_idx, state) {
                 if counters.clamped > cb && counters.verts == vb {
                     budget.0[idx] = WgpuPrimBudgetState::Clamped;
-                } else {
+                } else if counters.clamped == cb
+                    || !matches!(prim, DrawPrimitive::TextGlyphs { .. })
+                {
                     budget.0[idx] = WgpuPrimBudgetState::Charged;
                     *budget.1 += 1;
                 }
@@ -133,38 +139,37 @@ impl WgpuFrameResources {
             DrawPrimitive::StyledBox {
                 rect,
                 clip,
-                clip_radius,
-                clip_radii,
                 transform,
                 opacity,
                 background_color,
-                background_gradient,
-                radial_gradient,
-                conic_gradient,
                 border_color,
                 border_width,
-                border_radius,
                 corner_radii,
-                box_shadow,
-                backdrop_blur_px,
+                effects,
             } => {
+                let fx = effects.as_deref();
+                let box_shadow = fx.and_then(|e| e.box_shadow);
+                let backdrop_blur_px = fx.map_or(0.0, |e| e.backdrop_blur_px);
+                let max_corner = corner_radii.iter().copied().fold(0.0_f32, f32::max);
                 let spec = BoxInstanceSpec {
                     rect: *rect,
-                    clip: *clip,
-                    clip_radius: *clip_radius,
-                    clip_radii: *clip_radii,
+                    clip: clip.as_deref().map(|c| c.rect),
+                    clip_radius: clip
+                        .as_deref()
+                        .map_or(0.0, krui_scene::ClipEntry::max_radius),
+                    clip_radii: clip.as_deref().map_or([0.0; 4], |c| c.radii),
                     transform: *transform,
                     opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
                     background_color: *background_color,
-                    background_gradient: *background_gradient,
-                    radial_gradient: *radial_gradient,
-                    conic_gradient: *conic_gradient,
+                    background_gradient: fx.and_then(|e| e.background_gradient),
+                    radial_gradient: fx.and_then(|e| e.radial_gradient),
+                    conic_gradient: fx.and_then(|e| e.conic_gradient),
                     border_color: *border_color,
                     border_width: *border_width,
-                    border_radius: *border_radius,
+                    border_radius: max_corner,
                     corner_radii: *corner_radii,
                 };
-                let quads = styled_box_quad_count(&spec, *box_shadow, *backdrop_blur_px);
+                let quads = styled_box_quad_count(&spec, box_shadow, backdrop_blur_px);
                 if ctx
                     .counters
                     .try_reserve(4 * quads, 6 * quads, &ctx.env.limits)
@@ -173,12 +178,12 @@ impl WgpuFrameResources {
                         && has_stacked_gradients(&spec)
                         && !ctx.free_layers.is_empty()
                     {
-                        self.emit_styled_box_grouped(&spec, (*box_shadow, *backdrop_blur_px), ctx);
+                        self.emit_styled_box_grouped(&spec, (box_shadow, backdrop_blur_px), ctx);
                     } else {
                         self.emit_styled_box_ops(
                             ctx.active_tid,
                             &spec,
-                            (*box_shadow, *backdrop_blur_px),
+                            (box_shadow, backdrop_blur_px),
                             ctx.env,
                             ctx.initialized,
                         );
@@ -197,8 +202,6 @@ impl WgpuFrameResources {
             origin_x,
             origin_y,
             clip,
-            clip_radius,
-            clip_radii,
             transform,
             opacity,
             color,
@@ -208,14 +211,15 @@ impl WgpuFrameResources {
         else {
             return;
         };
+        let c = clip.as_deref();
         self.emit_text_glyphs(
             ctx.active_tid,
             crate::wgpu_compositor_media::TextGlyphDraw {
                 origin: (*origin_x, *origin_y),
                 clip: crate::wgpu_compositor_media::MediaClip {
-                    rect: *clip,
-                    radius: *clip_radius,
-                    radii: *clip_radii,
+                    rect: c.map(|e| e.rect),
+                    radius: c.map_or(0.0, krui_scene::ClipEntry::max_radius),
+                    radii: c.map_or([0.0; 4], |e| e.radii),
                 },
                 transform: *transform,
                 opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
@@ -237,8 +241,6 @@ impl WgpuFrameResources {
         let DrawPrimitive::CanvasBatch {
             viewport,
             clip,
-            clip_radius,
-            clip_radii,
             transform,
             opacity,
             commands,
@@ -246,14 +248,15 @@ impl WgpuFrameResources {
         else {
             return;
         };
+        let c = clip.as_deref();
         self.emit_canvas_batch(
             crate::wgpu_compositor_media::CanvasBatchDraw {
                 target_id: ctx.active_tid,
                 viewport: *viewport,
                 clip: crate::wgpu_compositor_media::MediaClip {
-                    rect: *clip,
-                    radius: *clip_radius,
-                    radii: *clip_radii,
+                    rect: c.map(|e| e.rect),
+                    radius: c.map_or(0.0, krui_scene::ClipEntry::max_radius),
+                    radii: c.map_or([0.0; 4], |e| e.radii),
                 },
                 transform: *transform,
                 opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
@@ -269,32 +272,29 @@ impl WgpuFrameResources {
     fn record_image_prim(&mut self, prim: &DrawPrimitive, ctx: &mut PrimRecordCtx<'_, '_>) {
         let DrawPrimitive::Image {
             rect,
-            uv_rect,
             clip,
-            clip_radius,
-            clip_radii,
             transform,
             opacity,
-            border_radius,
-            source,
+            payload,
         } = prim
         else {
             return;
         };
+        let c = clip.as_deref();
         self.emit_image_primitive(
             ctx.active_tid,
             crate::wgpu_compositor_media::ImageQuadDraw {
                 rect: *rect,
-                uv_rect: *uv_rect,
+                uv_rect: payload.uv_rect,
                 clip: crate::wgpu_compositor_media::MediaClip {
-                    rect: *clip,
-                    radius: *clip_radius,
-                    radii: *clip_radii,
+                    rect: c.map(|e| e.rect),
+                    radius: c.map_or(0.0, krui_scene::ClipEntry::max_radius),
+                    radii: c.map_or([0.0; 4], |e| e.radii),
                 },
                 transform: *transform,
                 opacity: crate::radii::clamp01_finite(*opacity) * ctx.inline_opacity,
-                border_radius: *border_radius,
-                source,
+                border_radius: payload.border_radius,
+                source: &payload.source,
             },
             ctx.env,
             ctx.initialized,
@@ -447,5 +447,95 @@ impl WgpuFrameResources {
             env,
             initialized,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ActiveLayer, LayerSlotKind};
+    use crate::sdf_instance::SurfaceFrameTransform;
+    use crate::wgpu_compositor_media::{MediaClip, TextGlyphDraw, compute_glyph_damage_rect};
+    use krui_scene::PositionedGlyph;
+    use krui_style::{Affine2, Color, CssFilterEffect, LayoutRect, Mat4};
+    use krui_ui_types::DamageRect;
+
+    fn test_layer() -> ActiveLayer {
+        ActiveLayer {
+            kind: LayerSlotKind::Offscreen(0),
+            clip: None,
+            clip_radius: 0.0,
+            clip_radii: [0.0; 4],
+            local_clip: None,
+            clip_path: None,
+            perspective: None,
+            opacity: 1.0,
+            filter: CssFilterEffect::default(),
+            drawn_bounds: None,
+        }
+    }
+
+    #[test]
+    fn pending_glyph_damage_expands_to_viewport_under_perspective_or_filter() {
+        let glyphs = [PositionedGlyph {
+            x: 10.0,
+            y: 12.0,
+            width: 8,
+            height: 10,
+            cache_key: 42,
+            is_notdef: false,
+            is_color: false,
+            span_index: 0,
+            char_start: 0,
+            char_end: 1,
+            glyph_color: None,
+        }];
+        let draw = TextGlyphDraw {
+            origin: (0.0, 0.0),
+            clip: MediaClip {
+                rect: None,
+                radius: 0.0,
+                radii: [0.0; 4],
+            },
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            color: Color::WHITE,
+            glyphs: &glyphs,
+            glyph_source: None,
+        };
+        let sf = SurfaceFrameTransform {
+            surface_scale: 1.0,
+            glyph_raster_scale: 1.0,
+            phys_w: 320.0,
+            phys_h: 240.0,
+        };
+        let vp = (320, 240);
+
+        let tight = compute_glyph_damage_rect(&draw, &[], sf, vp);
+        assert!(!tight.is_empty() && tight.width < 40 && tight.height < 40);
+
+        let mut persp_layer = test_layer();
+        persp_layer.perspective = Some((
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            },
+            Mat4::IDENTITY,
+        ));
+        assert_eq!(
+            compute_glyph_damage_rect(&draw, &[persp_layer], sf, vp),
+            DamageRect::new(0, 0, 320, 240)
+        );
+
+        let mut filter_layer = test_layer();
+        filter_layer.filter = CssFilterEffect {
+            blur_px: 8.0,
+            ..CssFilterEffect::default()
+        };
+        assert_eq!(
+            compute_glyph_damage_rect(&draw, &[filter_layer], sf, vp),
+            DamageRect::new(0, 0, 320, 240)
+        );
     }
 }

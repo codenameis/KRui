@@ -227,10 +227,11 @@ fn collect_focusable_subtree(inner: &ViewTreeInner, node_id: NodeId, out: &mut V
     let has_focus_listener = inner
         .listeners(node_id)
         .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
-    if !n.is_visibility_hidden()
-        && !n.is_disabled()
-        && (n.role.is_focusable() || has_focus_listener)
-    {
+    let in_tab_order = inner
+        .control(node_id)
+        .and_then(|c| c.tabindex)
+        .map_or_else(|| n.role.is_focusable() || has_focus_listener, |t| t >= 0);
+    if !n.is_visibility_hidden() && !n.is_disabled() && in_tab_order {
         out.push(A11yId::from(node_id).0);
     }
     for &child_id in &n.children {

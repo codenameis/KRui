@@ -1,0 +1,4 @@
+<div class="canvas-host">
+  <button type="button" class="arm-btn" @click="on_arm">arm</button>
+  <chart-canvas-widget :draw="draw" :redraw-mode="redraw_mode" />
+</div>

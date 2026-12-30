@@ -102,20 +102,21 @@ fn push_complex_canvas_clip_layers(
                 CanvasFillRule::NonZero => krui_style::ClipFillRule::NonZero,
                 CanvasFillRule::EvenOdd => krui_style::ClipFillRule::EvenOdd,
             };
+            let clip_arc = scene.intern_clip(eff_clip.rect, eff_clip.radii);
             scene.primitives.push(DrawPrimitive::PushLayer {
                 bounds: layer_bounds,
-                clip: eff_clip.rect,
-                clip_radius: eff_clip.max_radius(),
-                clip_radii: eff_clip.radii,
-                local_clip: None,
-                clip_path: Some(ResolvedClipPath {
-                    fill_rule: clip_rule,
-                    segments: Arc::from(segs.as_slice()),
-                    transform: combined,
-                }),
-                perspective: None,
+                clip: clip_arc,
                 opacity: 1.0,
-                filter: CssFilterEffect::IDENTITY,
+                extras: Some(Arc::new(krui_scene::LayerExtras {
+                    local_clip: None,
+                    clip_path: Some(ResolvedClipPath {
+                        fill_rule: clip_rule,
+                        segments: Arc::from(segs.as_slice()),
+                        transform: combined,
+                    }),
+                    perspective: None,
+                    filter: CssFilterEffect::IDENTITY,
+                })),
             });
             complex_layers += 1;
         }
@@ -175,12 +176,11 @@ fn push_canvas_text_primitive(
         CanvasTextAlign::Right => -shaped.measured_width,
     };
     let (glyphs, glyph_source) = crate::view_tree::node::build_scene_glyph_run(&shaped.glyphs);
+    let clip_arc = scene.intern_clip(clip.rect, clip.radii);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x: 0.0,
         origin_y: 0.0,
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
+        clip: clip_arc,
         transform: world_tx * Affine2::translation(x + align_dx, y),
         opacity,
         color,
@@ -212,16 +212,17 @@ fn push_canvas_image_primitive(
         }
         None => [0.0, 0.0, 1.0, 1.0],
     };
+    let clip_arc = scene.intern_clip(clip.rect, clip.radii);
     scene.primitives.push(DrawPrimitive::Image {
         rect: dst_rect,
-        uv_rect,
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
+        clip: clip_arc,
         transform: world_tx,
         opacity,
-        border_radius: 0.0,
-        source: source.clone(),
+        payload: Arc::new(krui_scene::ImagePayload {
+            source: source.clone(),
+            uv_rect,
+            border_radius: 0.0,
+        }),
     });
 }
 

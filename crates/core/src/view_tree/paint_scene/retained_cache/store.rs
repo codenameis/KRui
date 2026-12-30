@@ -1,14 +1,14 @@
 //! Cache hostility checks, subtree replay/capture, viewport culling, and paint-slot recording.
 
 use super::SubtreeEnvKey;
-use crate::view_tree::clip_shape::intersect_rects;
+use crate::view_tree::clip_shape::{intersect_rects, transform_rect_aabb};
 use crate::view_tree::node::ElementNode;
 use crate::view_tree::paint::NodePaintFrame;
 use crate::view_tree::paint_scene::slot_patch::{PaintSlotRecord, SlotModeFlags};
 use crate::view_tree::style_bridge::stacking_env::{StackEnv, is_top_layer_node};
 use crate::view_tree::{A11yId, NodeId, ViewTreeInner};
-use krui_scene::{DrawPrimitive, PaintScene};
-use krui_style::{Affine2, DisplayMode, PositionMode};
+use krui_scene::PaintScene;
+use krui_style::{Affine2, DisplayMode, LayoutRect, PositionMode};
 use krui_ui_types::CanvasRedrawMode;
 
 pub(crate) fn node_is_cache_hostile(inner: &ViewTreeInner, id: NodeId) -> bool {
@@ -27,15 +27,16 @@ pub(crate) fn node_is_cache_hostile(inner: &ViewTreeInner, id: NodeId) -> bool {
         || inner.a11y_engine.focused_id() == Some(A11yId::from(id).0)
         || inner.dom.sparse().active_transitions.contains_key(&id)
         || inner.style.has_keyframe_node(id)
+        || inner.dirty.has_compositor_anim_for(id)
     {
         return true;
     }
-    inner
-        .dom
-        .sparse()
-        .canvases
-        .get(&id)
-        .is_some_and(|c| c.canvas_mode == CanvasRedrawMode::PerFrame)
+    inner.dom.sparse().canvases.get(&id).is_some_and(|c| {
+        matches!(
+            c.canvas_mode,
+            CanvasRedrawMode::PerFrame | CanvasRedrawMode::Token(_)
+        )
+    })
 }
 
 pub(crate) fn try_replay_cached_subtree(
@@ -61,10 +62,25 @@ pub(crate) fn try_replay_cached_subtree(
         inner.dirty.mark_current_capture_unreusable();
         return false;
     }
-    let Some(slice) = inner.dirty.try_get_cached_subtree(node_id, &env_key) else {
+    let Some((slice, cached_scroll)) = inner
+        .dirty
+        .try_get_cached_subtree(node_id, &env_key, env.scroll)
+    else {
         return false;
     };
+    let dx = cached_scroll.0 - env.scroll.0;
+    let dy = cached_scroll.1 - env.scroll.1;
+    let start = scene.primitives.len();
     scene.primitives.extend_from_slice(slice);
+    if dx != 0.0 || dy != 0.0 {
+        let new_clip = scene.intern_clip(env.clip.rect, env.clip.radii);
+        for p in &mut scene.primitives[start..] {
+            p.shift_for_scroll_replay(dx, dy, new_clip.clone());
+        }
+    }
+    inner
+        .dirty
+        .tag_compositor_layer_range(env.compositor_layer, start, scene);
     inner.dirty.record_cached_subtree_replay();
     true
 }
@@ -81,6 +97,7 @@ pub(crate) struct SubtreeCaptureSpan {
     pub(crate) kind: CaptureEntryKind,
     pub(crate) start_len: usize,
     pub(crate) queues_clean: bool,
+    pub(crate) allow_scroll_relocate: bool,
 }
 
 pub(crate) fn finish_subtree_capture(
@@ -104,9 +121,13 @@ pub(crate) fn finish_subtree_capture(
     let is_sc_entry = matches!(capture.kind, CaptureEntryKind::StackingContext);
     if let Some(env_key) = SubtreeEnvKey::from_env(inner, env, is_sc_entry) {
         let slice = &scene.primitives[capture.start_len..];
-        inner
-            .dirty
-            .insert_cached_subtree(capture.node_id, env_key, slice);
+        inner.dirty.insert_cached_subtree(
+            capture.node_id,
+            env_key,
+            env.scroll,
+            slice,
+            capture.allow_scroll_relocate,
+        );
     } else {
         inner.dirty.remove_cached_node(capture.node_id);
     }
@@ -118,7 +139,19 @@ pub(crate) fn subtree_culled_by_viewport(
     node_id: NodeId,
     env: &StackEnv,
 ) -> bool {
-    if env.parent_3d.is_some() || env.affine != Affine2::IDENTITY {
+    if env.parent_3d.is_some()
+        || env.compositor_layer.is_some()
+        || inner.dirty.has_compositor_anim_for(node_id)
+    {
+        return false;
+    }
+    let aff_finite = env.affine.a.is_finite()
+        && env.affine.b.is_finite()
+        && env.affine.c.is_finite()
+        && env.affine.d.is_finite()
+        && env.affine.tx.is_finite()
+        && env.affine.ty.is_finite();
+    if !aff_finite {
         return false;
     }
     let Some(node) = inner.node(node_id) else {
@@ -148,12 +181,21 @@ pub(crate) fn subtree_culled_by_viewport(
     if b.width == 0.0 && b.height == 0.0 && b.x == 0.0 && b.y == 0.0 {
         return false;
     }
-    let sx = b.x - env.scroll.0;
-    let sy = b.y - env.scroll.1;
-    sx + b.width < vis.x - 2.0
-        || sx > vis.x + vis.width + 2.0
-        || sy + b.height < vis.y - 2.0
-        || sy > vis.y + vis.height + 2.0
+    let scrolled = LayoutRect {
+        x: b.x - env.scroll.0,
+        y: b.y - env.scroll.1,
+        width: b.width,
+        height: b.height,
+    };
+    let screen = if env.affine == Affine2::IDENTITY {
+        scrolled
+    } else {
+        transform_rect_aabb(env.affine, scrolled)
+    };
+    screen.x + screen.width < vis.x - 2.0
+        || screen.x > vis.x + vis.width + 2.0
+        || screen.y + screen.height < vis.y - 2.0
+        || screen.y > vis.y + vis.height + 2.0
 }
 
 #[derive(Clone, Copy)]
@@ -170,8 +212,21 @@ pub(crate) fn record_node_slot_if_active(
     frame: &NodePaintFrame,
     env: &StackEnv,
     span: NodeSlotSpan,
-    scene: &PaintScene,
+    scene: &mut PaintScene,
 ) {
+    inner
+        .dirty
+        .tag_compositor_self_range(frame.node_id, span.start_len, scene);
+    inner
+        .dirty
+        .tag_compositor_layer_range(env.compositor_layer, span.start_len, scene);
+    if env.compositor_layer.is_some() || inner.dirty.has_compositor_anim_for(frame.node_id) {
+        return;
+    }
+    // [Perf Why]: Skip O(depth * N) slot-scan checks completely under DirtyFlagOnly (C2).
+    if !inner.dirty.is_bounding_damage_mode() {
+        return;
+    }
     let NodeSlotSpan {
         start_len,
         self_end_len,
@@ -200,7 +255,7 @@ pub(crate) fn record_node_slot_if_active(
     let full_slice = &scene.primitives[start_len..end_len];
     if full_slice
         .iter()
-        .any(|p| matches!(p, DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer))
+        .any(krui_scene::DrawPrimitive::is_layer_op)
     {
         return;
     }

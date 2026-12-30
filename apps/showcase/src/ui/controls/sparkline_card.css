@@ -1,0 +1,40 @@
+.sparkline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.sparkline-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sparkline-label {
+  font-weight: 600;
+}
+
+.sparkline-meta {
+  opacity: 0.75;
+}
+
+.sparkline-btn {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  background: #0284c7;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.sparkline-canvas {
+  display: block;
+  width: 100%;
+  height: 72px;
+  background: #1e293b;
+  border-radius: 6px;
+}

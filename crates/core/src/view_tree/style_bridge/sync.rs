@@ -352,24 +352,6 @@ pub(crate) fn set_element_classes_inner(
     }
 }
 
-pub(crate) fn toggle_element_class_inner(
-    inner: &mut ViewTreeInner,
-    node_id: NodeId,
-    class_name: &str,
-    enabled: bool,
-) {
-    let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
-        return;
-    };
-    if inner
-        .style
-        .stylo_mut()
-        .toggle_element_class(stylo_id, class_name, enabled)
-    {
-        inner.mark_restyle_pending();
-    }
-}
-
 pub(crate) fn set_inline_style_inner(inner: &mut ViewTreeInner, node_id: NodeId, css: &str) {
     let Some(stylo_id) = inner.node(node_id).and_then(|n| n.stylo_node) else {
         return;

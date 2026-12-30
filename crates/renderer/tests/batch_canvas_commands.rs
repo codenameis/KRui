@@ -118,8 +118,6 @@ fn build_batch_scene() -> PaintScene {
             height: 160.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: Arc::from(ctx.into_commands()),
@@ -150,9 +148,30 @@ fn tiny_skia_renders_all_batch_commands() {
 #[test]
 fn wgpu_tessellation_emits_vertices_for_all_batch_commands() {
     let scene = build_batch_scene();
-    let (verts, indices, clamped) =
-        krui_renderer::tessellate_scene_to_mesh(&scene, GpuResourceLimits::default());
-    assert_eq!(clamped, 0);
+    let Some(DrawPrimitive::CanvasBatch {
+        viewport,
+        transform,
+        opacity,
+        commands,
+        ..
+    }) = scene.primitives.first()
+    else {
+        panic!("expected CanvasBatch primitive");
+    };
+    let mut cache = krui_renderer::CanvasMeshCache::new();
+    let mesh = cache.get_or_tessellate(
+        commands,
+        krui_renderer::CanvasTessellateSpec {
+            viewport: *viewport,
+            surface_scale: 1.0,
+            transform: *transform,
+            opacity: *opacity,
+            logical_vp: (scene.width as f32, scene.height as f32),
+            limits: GpuResourceLimits::default(),
+        },
+    );
+    let (verts, indices, clamped) = &*mesh;
+    assert!(!clamped);
     assert!(
         verts.len() > 60,
         "expected vertices for batches + markers, got {}",

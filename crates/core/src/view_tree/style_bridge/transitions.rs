@@ -6,7 +6,9 @@ pub(crate) use crate::view_tree::dom::transition_slots::{
     ActivePaintTransition, RunningPaintSlot, SlotTiming, sync_paint_slot,
 };
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
-use krui_style::{CompiledStyle, PaintStyle, TransitionClause, TransitionMask};
+use krui_style::{
+    Affine2, CompiledStyle, LayoutRect, PaintStyle, TransitionClause, TransitionMask,
+};
 use std::rc::Rc;
 
 const PAINT_BITS: [u16; 12] = [
@@ -136,7 +138,103 @@ impl ViewTreeInner {
             .active_transitions
             .get(&id)
             .map_or(fallback, |tr| tr.sample_paint(box_size));
-        crate::view_tree::keyframes_driver::resolve_node_paint(self, id, trans)
+        let mut out = crate::view_tree::keyframes_driver::resolve_node_paint(self, id, trans);
+        if self.dirty.is_interactive_paint_query()
+            && let Some((_, anim_op, _)) = self.dirty.compositor_sample_for(id)
+        {
+            out.opacity = (out.opacity * anim_op).clamp(0.0, 1.0);
+        }
+        out
+    }
+
+    /// Returns the interactive compositor transform delta when evaluating input/a11y/IME queries.
+    pub(crate) fn interactive_compositor_affine(&self, id: NodeId) -> Option<Affine2> {
+        if self.dirty.is_interactive_paint_query()
+            && let Some((anim_tx, _, _)) = self.dirty.compositor_sample_for(id)
+            && anim_tx != Affine2::IDENTITY
+        {
+            Some(anim_tx)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the interactive compositor scroll delta when evaluating input/a11y/IME queries.
+    pub(crate) fn interactive_compositor_scroll_delta(&self, id: NodeId) -> Option<(f32, f32)> {
+        if self.dirty.is_interactive_paint_query()
+            && let Some((_, _, anim_sc)) = self.dirty.compositor_sample_for(id)
+            && (anim_sc.0 != 0.0 || anim_sc.1 != 0.0)
+        {
+            Some(anim_sc)
+        } else {
+            None
+        }
+    }
+
+    /// Conjugates `anim_tx` into the node's un-scrolled layout space so base vs compositor scroll stay invariant.
+    pub(crate) fn scroll_invariant_compositor_affine(
+        &self,
+        id: NodeId,
+        rect: LayoutRect,
+    ) -> Option<Affine2> {
+        let anim_tx = self.interactive_compositor_affine(id)?;
+        let (sx, sy) = self.node(id).map_or((0.0, 0.0), |n| {
+            (n.world_rect.x - rect.x, n.world_rect.y - rect.y)
+        });
+        if sx == 0.0 && sy == 0.0 {
+            Some(anim_tx)
+        } else {
+            Some(Affine2::translation(-sx, -sy) * anim_tx * Affine2::translation(sx, sy))
+        }
+    }
+
+    /// Applies the interactive compositor delta onto `base` matching left-conjugated compositor order.
+    pub(crate) fn apply_interactive_compositor_affine(
+        &self,
+        id: NodeId,
+        base: Affine2,
+        rect: LayoutRect,
+    ) -> Affine2 {
+        self.scroll_invariant_compositor_affine(id, rect)
+            .map_or(base, |anim_tx| {
+                let world_step = if base == Affine2::IDENTITY {
+                    anim_tx
+                } else if let Some(inv) = base.inverse() {
+                    base * anim_tx * inv
+                } else {
+                    anim_tx
+                };
+                world_step * base
+            })
+    }
+
+    /// Applies the interactive compositor scroll translation onto `base` in tree order.
+    pub(crate) fn apply_interactive_compositor_scroll_affine(
+        &self,
+        id: NodeId,
+        base: Affine2,
+    ) -> Affine2 {
+        self.interactive_compositor_scroll_delta(id)
+            .map_or(base, |(sx, sy)| base * Affine2::translation(-sx, -sy))
+    }
+
+    /// Evaluates the full affine matrix matching right-multiplied compositor order (`(parent * base) * anim_tx`).
+    pub(crate) fn compose_node_affine(
+        &self,
+        parent_affine: Affine2,
+        id: NodeId,
+        eff_paint: &PaintStyle,
+        rect: LayoutRect,
+    ) -> Affine2 {
+        let combined = parent_affine
+            * eff_paint.effective_affine_for_rect(rect.x, rect.y, rect.width, rect.height);
+        self.apply_interactive_compositor_affine(id, combined, rect)
+    }
+
+    /// Returns the base (UI-committed) scroll offset for `id`, excluding compositor-lane scroll deltas.
+    pub(crate) fn effective_scroll_offset(&self, id: NodeId) -> (f32, f32) {
+        self.scroll(id)
+            .map_or((0.0, 0.0), |s| (s.scroll_x, s.scroll_y))
     }
 
     /// Detects target paint changes on nodes with active CSS `transition` specs and returns

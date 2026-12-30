@@ -23,7 +23,7 @@ use taffy::{
 
 pub(crate) type NeutralIdent = Arc<str>;
 
-/// Safe host interface implemented by `krui-layout` / `krui-core` using only `taffy` 0.15 and
+/// Safe host interface implemented by `krui-css-engine::layout` / `krui-core` using only `taffy` 0.15 and
 /// `krui_style` types.
 pub trait TaffyLayoutHost {
     /// Returns the paired [`CssNodeId`] for `node`, if any.

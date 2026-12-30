@@ -1,17 +1,19 @@
 //! Frame-budget telemetry (`FrameTelemetry`) and `EngineSession` runner over [`HostedApp`].
 
 use krui_a11y::A11yActionRequest;
-use krui_host_api::{ClipboardRequest, HostEnvPatch, HostedApp, PlatformOutput};
+use krui_host_api::{
+    ClipboardRequest, ColdBudget, FrameCommit, HostEnvPatch, HostedApp, PlatformOutput,
+};
 use krui_renderer::AdaptiveRenderer;
 #[cfg(feature = "gpu")]
 use krui_renderer::GpuContext;
 use krui_scene::{
-    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, PaintScene, RenderBackendPreference,
+    FrameDamageOutput, FrameRenderStats, GpuResourceLimits, RenderBackendPreference,
     RendererRuntimeConfig, ScrollShiftHint,
 };
-use krui_style::{DamageRect, DamageTrackingMode};
 #[cfg(feature = "gpu")]
 use krui_ui_types::ExternalTextureId;
+use krui_ui_types::{DamageRect, DamageTrackingMode};
 use krui_ui_types::{KeyInfo, Mods, Size, Timestamp};
 #[cfg(feature = "gpu")]
 use std::sync::Arc;
@@ -29,28 +31,22 @@ pub struct FrameTelemetry {
 }
 
 impl FrameTelemetry {
-    /// 240 FPS frame budget in microseconds (4,167 us = 4.17 ms).
-    pub const BUDGET_240FPS_US: u64 = 4_167;
-    /// 144 FPS frame budget in microseconds (6,944 us = 6.94 ms).
-    pub const BUDGET_144FPS_US: u64 = 6_944;
-    /// 120 FPS frame budget in microseconds (8,333 us = 8.33 ms).
-    pub const BUDGET_120FPS_US: u64 = 8_333;
-    /// 60 FPS frame budget in microseconds (16,667 us = 16.67 ms).
-    pub const BUDGET_60FPS_US: u64 = 16_667;
+    /// Computes the frame budget in microseconds for a display refresh rate in millihertz.
+    #[must_use]
+    pub const fn budget_us_for_refresh_mhz(refresh_mhz: u32) -> u64 {
+        let mhz = if refresh_mhz > 0 {
+            refresh_mhz as u64
+        } else {
+            60_000
+        };
+        let us = (1_000_000_000_u64 + (mhz / 2)) / mhz;
+        if us > 0 { us } else { 1 }
+    }
 
     /// Returns `true` if `total_frame_us` is within an arbitrary `budget_us`.
+    #[must_use]
     pub const fn meets_budget_us(&self, budget_us: u64) -> bool {
         self.total_frame_us <= budget_us
-    }
-
-    /// Returns `true` if `total_frame_us` is within the 120 FPS budget (`<= 8,333 us`).
-    pub const fn meets_120fps_budget(&self) -> bool {
-        self.total_frame_us <= Self::BUDGET_120FPS_US
-    }
-
-    /// Returns `true` if `total_frame_us` is within the 60 FPS budget (`<= 16,667 us`).
-    pub const fn meets_60fps_budget(&self) -> bool {
-        self.total_frame_us <= Self::BUDGET_60FPS_US
     }
 }
 
@@ -72,9 +68,12 @@ pub struct EngineSession<A: HostedApp> {
     /// Display DPI scale factor (default `1.0`). Layout runs in logical pixels while
     /// surface rendering runs at physical resolution.
     pub scale_factor: f64,
-    /// Most recent incremental frame damage summary emitted by [`HostedApp::frame`].
+    /// Most recent incremental frame damage summary emitted by [`HostedApp::commit`].
     pub last_frame_damage: FrameDamageOutput,
     pub(crate) last_platform: PlatformOutput,
+    pub(crate) commit_slot: FrameCommit,
+    pub(crate) last_compose: krui_renderer::ComposeOutcome,
+    consecutive_retries: u8,
     counters: FrameStepCounters,
 }
 
@@ -126,7 +125,7 @@ pub(crate) fn merge_frame_damage(dst: &mut FrameDamageOutput, earlier: FrameDama
 
 pub(crate) fn clamp_display_native_deadline(
     flow: winit::event_loop::ControlFlow,
-    pacing: krui_style::FramePacingMode,
+    pacing: krui_ui_types::FramePacingMode,
     has_anim: bool,
     last_frame: Instant,
     interval: std::time::Duration,
@@ -134,7 +133,7 @@ pub(crate) fn clamp_display_native_deadline(
 ) -> winit::event_loop::ControlFlow {
     if matches!(
         pacing,
-        krui_style::FramePacingMode::DisplayNative | krui_style::FramePacingMode::LowLatency
+        krui_ui_types::FramePacingMode::DisplayNative | krui_ui_types::FramePacingMode::LowLatency
     ) && has_anim
         && let winit::event_loop::ControlFlow::WaitUntil(t) = flow
     {
@@ -178,11 +177,7 @@ impl<A: HostedApp> EngineSession<A> {
         )
     }
 
-    /// Creates a new `EngineSession` wrapping `app` using an explicit [`RendererRuntimeConfig`].
-    pub fn with_config(mut app: A, width: u32, height: u32, config: RendererRuntimeConfig) -> Self {
-        let (lw, lh) = (width.max(1), height.max(1));
-        let renderer =
-            AdaptiveRenderer::new_with_config(lw, lh, config, GpuResourceLimits::default());
+    fn init_session(mut app: A, renderer: AdaptiveRenderer, lw: u32, lh: u32) -> Self {
         app.configure(HostEnvPatch {
             damage_mode: Some(WIN_DAMAGE_MODE),
             ..HostEnvPatch::default()
@@ -202,8 +197,19 @@ impl<A: HostedApp> EngineSession<A> {
             scale_factor: 1.0,
             last_frame_damage: FrameDamageOutput::default(),
             last_platform: PlatformOutput::default(),
+            commit_slot: FrameCommit::with_capacity(lw, lh, krui_style::Color::TRANSPARENT, 256),
+            last_compose: krui_renderer::ComposeOutcome::default(),
+            consecutive_retries: 0,
             counters: FrameStepCounters::default(),
         }
+    }
+
+    /// Creates a new `EngineSession` wrapping `app` using an explicit [`RendererRuntimeConfig`].
+    pub fn with_config(app: A, width: u32, height: u32, config: RendererRuntimeConfig) -> Self {
+        let (lw, lh) = (width.max(1), height.max(1));
+        let renderer =
+            AdaptiveRenderer::new_with_config(lw, lh, config, GpuResourceLimits::default());
+        Self::init_session(app, renderer, lw, lh)
     }
 
     /// Creates an `EngineSession` sharing an existing `Arc<krui_renderer::GpuContext>`
@@ -232,7 +238,7 @@ impl<A: HostedApp> EngineSession<A> {
     /// preserving every field of the injected [`RendererRuntimeConfig`].
     #[cfg(feature = "gpu")]
     pub fn with_shared_gpu_and_config(
-        mut app: A,
+        app: A,
         width: u32,
         height: u32,
         gpu_context: Option<Arc<GpuContext>>,
@@ -246,27 +252,7 @@ impl<A: HostedApp> EngineSession<A> {
             }
             None => AdaptiveRenderer::new_with_config(lw, lh, config, limits),
         };
-        app.configure(HostEnvPatch {
-            damage_mode: Some(WIN_DAMAGE_MODE),
-            ..HostEnvPatch::default()
-        });
-        app.resize(
-            Size {
-                width: lw as f32,
-                height: lh as f32,
-            },
-            1.0,
-        );
-        Self {
-            app,
-            renderer,
-            width: lw,
-            height: lh,
-            scale_factor: 1.0,
-            last_frame_damage: FrameDamageOutput::default(),
-            last_platform: PlatformOutput::default(),
-            counters: FrameStepCounters::default(),
-        }
+        Self::init_session(app, renderer, lw, lh)
     }
 
     /// Borrows the hosted [`HostedApp`].
@@ -314,27 +300,86 @@ impl<A: HostedApp> EngineSession<A> {
     pub(crate) fn present_frame<R>(
         &mut self,
         now: Timestamp,
-        present: impl FnOnce(&mut AdaptiveRenderer, &PaintScene, &[DamageRect], &[ScrollShiftHint]) -> R,
+        present: impl FnOnce(
+            &mut AdaptiveRenderer,
+            &FrameCommit,
+            &[DamageRect],
+            &[ScrollShiftHint],
+        ) -> (R, krui_renderer::ComposeOutcome),
     ) -> (R, krui_host_api::NextFrame, PlatformOutput) {
-        let frame = self.app.frame(now);
-        if frame.did_relayout {
+        self.app.commit(now, &mut self.commit_slot);
+        if self.commit_slot.did_relayout {
             self.counters.total_relayout_passes =
                 self.counters.total_relayout_passes.saturating_add(1);
         }
-        let damage_copy = frame.damage.clone();
+        self.last_frame_damage.rects.clear();
+        self.last_frame_damage
+            .rects
+            .extend_from_slice(&self.commit_slot.damage.rects);
+        self.last_frame_damage.scroll_shift = self.commit_slot.damage.scroll_shift;
+        self.last_frame_damage.full_repaint = self.commit_slot.damage.full_repaint;
         let mut full_buf = [DamageRect::default(); 1];
         let (dirty, shifts) = resolve_damage_slices(
-            &damage_copy,
+            &self.last_frame_damage,
             self.width,
             self.height,
             self.scale_factor,
             &mut full_buf,
         );
-        let result = present(&mut self.renderer, frame.scene, dirty, shifts);
-        let next_frame = frame.next_frame;
-        let platform = frame.platform;
-        self.last_frame_damage = damage_copy;
+        let (result, outcome) = present(&mut self.renderer, &self.commit_slot, dirty, shifts);
+        self.record_compose_outcome(outcome, now);
+        let mut platform = std::mem::take(&mut self.commit_slot.platform);
+        if self.last_compose.was_presented() {
+            self.app.note_presented(self.last_compose.presented_at);
+            if !self.commit_slot.anims.is_empty() {
+                platform.ime = self.app.ime_output();
+            }
+        }
+        let _ = self.app.run_cold(ColdBudget::post_present_small());
+        let next_frame = self.commit_slot.next_frame;
         (result, next_frame, platform)
+    }
+
+    /// Re-composes the last committed [`FrameCommit`] without invoking [`HostedApp::commit`]
+    /// (zero UI turns / zero relayouts during Tier-1 compositor animations or pending glyphs).
+    pub(crate) fn compose_only_frame<R>(
+        &mut self,
+        now: Timestamp,
+        compose: impl FnOnce(
+            &mut AdaptiveRenderer,
+            &FrameCommit,
+            Timestamp,
+        ) -> (R, krui_renderer::ComposeOutcome),
+    ) -> R {
+        let (result, outcome) = compose(&mut self.renderer, &self.commit_slot, now);
+        self.record_compose_outcome(outcome, now);
+        if self.last_compose.was_presented() {
+            self.app.note_presented(self.last_compose.presented_at);
+        }
+        let _ = self.app.run_cold(ColdBudget::post_present_small());
+        result
+    }
+
+    fn record_compose_outcome(
+        &mut self,
+        mut outcome: krui_renderer::ComposeOutcome,
+        now: Timestamp,
+    ) {
+        if outcome.needs_retry() {
+            self.consecutive_retries = self.consecutive_retries.saturating_add(1).min(5);
+            outcome.presented_at = self.last_compose.presented_at;
+        } else {
+            self.consecutive_retries = 0;
+            outcome.presented_at = now;
+        }
+        self.last_compose = outcome;
+    }
+
+    /// Returns the backed-off retry interval after consecutive `Deferred`/`NeedsPrewarm` outcomes.
+    pub(crate) fn retry_interval(&self, base: std::time::Duration) -> std::time::Duration {
+        let shift = u32::from(self.consecutive_retries.saturating_sub(1).min(4));
+        base.saturating_mul(1_u32 << shift)
+            .min(std::time::Duration::from_millis(250))
     }
 
     /// Updates both physical pixel dimensions and display DPI scale factor, keeping
@@ -432,6 +477,11 @@ impl<A: HostedApp> EngineSession<A> {
         }
     }
 
+    /// Returns the most recently rendered RGBA framebuffer bytes when supported by the backend.
+    pub fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
+        self.renderer.framebuffer_rgba()
+    }
+
     /// Advances session time by `dt_seconds`, builds and renders the scene, and returns `FrameTelemetry`.
     pub fn step_frame(&mut self, dt_seconds: f32) -> FrameTelemetry {
         self.step_frame_internal(dt_seconds, false)
@@ -447,6 +497,7 @@ impl<A: HostedApp> EngineSession<A> {
         let Some(neutral) = A11yActionRequest::from_accesskit(request) else {
             return false;
         };
+        self.app.note_presented(self.last_compose.presented_at);
         let outcome = self.app.input(crate::input_translate::a11y_action(neutral));
         self.absorb_standalone_platform(outcome.platform);
         outcome.handled
@@ -464,29 +515,46 @@ impl<A: HostedApp> EngineSession<A> {
         self.counters.elapsed_us = self.counters.elapsed_us.saturating_add(step_us);
         self.counters.frame_number = self.counters.frame_number.saturating_add(1);
         let now = Timestamp::from_micros(self.counters.elapsed_us);
-        let frame = self.app.frame(now);
-        let layout_ran = frame.did_relayout;
+        self.app.commit(now, &mut self.commit_slot);
+        let layout_ran = self.commit_slot.did_relayout;
         if layout_ran {
             self.counters.total_relayout_passes =
                 self.counters.total_relayout_passes.saturating_add(1);
         }
-        let damage_copy = frame.damage.clone();
-        let platform_copy = frame.platform;
+        self.last_frame_damage.rects.clear();
+        self.last_frame_damage
+            .rects
+            .extend_from_slice(&self.commit_slot.damage.rects);
+        self.last_frame_damage.scroll_shift = self.commit_slot.damage.scroll_shift;
+        self.last_frame_damage.full_repaint = self.commit_slot.damage.full_repaint;
+        let platform_copy = std::mem::take(&mut self.commit_slot.platform);
         let mut full_buf = [DamageRect::default(); 1];
         let (dirty, shifts) = resolve_damage_slices(
-            &damage_copy,
+            &self.last_frame_damage,
             self.width,
             self.height,
             self.scale_factor,
             &mut full_buf,
         );
-        let render_stats = self
-            .renderer
-            .render_scene_damaged(frame.scene, dirty, shifts);
+        let out = self.renderer.compose_scene_with_anims_damaged(
+            krui_renderer::CompositorSceneInput {
+                scene: &self.commit_slot.scene,
+                layers: &self.commit_slot.layers,
+                anims: &self.commit_slot.anims,
+                now,
+            },
+            dirty,
+            shifts,
+        );
+        self.record_compose_outcome(out, now);
+        if self.last_compose.was_presented() {
+            self.app.note_presented(self.last_compose.presented_at);
+        }
+        let render_stats = out.stats;
         if wait_for_gpu {
             self.renderer.finish_gpu_work();
         }
-        self.last_frame_damage = damage_copy;
+        let _ = self.app.run_cold(ColdBudget::post_present_small());
         self.absorb_standalone_platform(platform_copy);
         let total_frame_us = start.elapsed().as_micros() as u64;
         FrameTelemetry {
@@ -566,7 +634,7 @@ mod tests {
         assert_eq!(
             clamp_display_native_deadline(
                 flow,
-                krui_style::FramePacingMode::DisplayNative,
+                krui_ui_types::FramePacingMode::DisplayNative,
                 true,
                 last,
                 interval,
@@ -577,7 +645,7 @@ mod tests {
         assert_eq!(
             clamp_display_native_deadline(
                 flow,
-                krui_style::FramePacingMode::Uncapped,
+                krui_ui_types::FramePacingMode::Uncapped,
                 true,
                 last,
                 interval,
@@ -596,7 +664,7 @@ mod tests {
         assert_eq!(
             clamp_display_native_deadline(
                 flow,
-                krui_style::FramePacingMode::LowLatency,
+                krui_ui_types::FramePacingMode::LowLatency,
                 true,
                 last,
                 interval,
@@ -641,5 +709,82 @@ mod tests {
             session.drain_platform_side_effects(PlatformOutput::default()),
             (false, None)
         );
+    }
+
+    struct CountingCommitApp {
+        commits: u32,
+    }
+    impl HostedApp for CountingCommitApp {
+        fn poll(&mut self, _: Timestamp) -> krui_host_api::PollOutcome {
+            krui_host_api::PollOutcome::default()
+        }
+        fn commit(&mut self, _: Timestamp, slot: &mut FrameCommit) {
+            self.commits += 1;
+            slot.scene.primitives.clear();
+            slot.scene.prim_layer_ids.clear();
+            slot.scene
+                .primitives
+                .push(krui_scene::DrawPrimitive::PopLayer);
+            slot.scene.prim_layer_ids.push(Some(krui_scene::LayerId(1)));
+            slot.anims.clear();
+            slot.anims.upsert(krui_scene::CompositorAnimSpec {
+                layer_id: krui_scene::LayerId(1),
+                target: krui_scene::AnimTarget::TranslateX,
+                start_at: Timestamp(0),
+                duration_us: 1_000_000,
+                from: 0.0,
+                to: 40.0,
+                curve: krui_scene::AnimCurve::Linear,
+            });
+        }
+        fn input(&mut self, _: krui_host_api::HostInputEvent) -> krui_host_api::InputOutcome {
+            krui_host_api::InputOutcome::default()
+        }
+        fn set_waker(&mut self, _: std::sync::Arc<dyn krui_ui_types::UiWaker>) {}
+        fn configure(&mut self, _: HostEnvPatch) {}
+        fn invalidate_damage(&mut self) {}
+        fn trim_idle_memory(&mut self) {}
+        fn resize(&mut self, _: Size, _: f32) {}
+        fn semantics(&mut self) -> krui_a11y::AccessTree {
+            krui_a11y::AccessTree {
+                root_id: 0,
+                focus_id: 0,
+                nodes: Vec::new(),
+            }
+        }
+        fn ime_output(&self) -> krui_host_api::ImeOutput {
+            krui_host_api::ImeOutput::default()
+        }
+    }
+
+    #[test]
+    fn compose_only_frame_skips_commit_and_tracks_active_anims() {
+        let mut s = EngineSession::new(
+            CountingCommitApp { commits: 0 },
+            64,
+            64,
+            RenderBackendPreference::ForceTinySkia,
+        );
+        let run = |r: &mut AdaptiveRenderer, c: &FrameCommit, ts: Timestamp| {
+            (
+                (),
+                r.compose_scene_with_anims(&c.scene, &c.layers, &c.anims, ts),
+            )
+        };
+        drop(s.present_frame(Timestamp(0), |r, c, _, _| run(r, c, Timestamp(0))));
+        assert_eq!(s.app().commits, 1);
+        assert!(s.last_compose.active_anims);
+        let mid = Timestamp::from_micros(500_000);
+        s.compose_only_frame(mid, run);
+        assert_eq!(
+            (
+                s.app().commits,
+                s.last_compose.active_anims,
+                s.last_compose.presented_at
+            ),
+            (1, true, mid)
+        );
+        s.compose_only_frame(Timestamp::from_micros(1_200_000), run);
+        assert_eq!((s.app().commits, s.last_compose.active_anims), (1, false));
     }
 }

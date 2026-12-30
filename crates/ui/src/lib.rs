@@ -31,7 +31,10 @@ pub use component::{ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode, asser
 #[cfg(feature = "test-harness")]
 pub use harness::ManualAsyncBridge;
 pub use ports::{Async, CancelFlag, Emit, Job, Prop, Provide, Use};
-pub use runtime::{NonQuiescentCommitPolicy, TurnFlushError, TurnFlushOutcome, UiTurnDriver};
+pub use runtime::{
+    NonQuiescentCommitPolicy, TurnFlushError, TurnFlushOutcome, UiTurnDriver,
+    reset_turn_diff_visits, turn_diff_visits,
+};
 pub use runtime_handle::RuntimeHandle;
 pub use ui_macros::{View, Widget};
 
@@ -45,9 +48,10 @@ pub mod __private {
     };
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
     pub use crate::ports::{Emit, Job, Prop, Provide, Use};
+    pub use crate::runtime::__record_turn_diff_visit;
     pub use crate::runtime_handle::RuntimeHandle;
     pub use krui_ui_types::{
-        BridgeNodeId, DispatchedEvent, EventKind, EventModifiers, EventTargetId, NodeId,
-        RetainedTreeBridge, UiDomEventKind,
+        BridgeNodeId, CanvasDraw, CanvasRedrawMode, DispatchedEvent, EventKind, EventModifiers,
+        EventTargetId, ExternalTextureId, NodeId, RedrawToken, RetainedTreeBridge, UiDomEventKind,
     };
 }

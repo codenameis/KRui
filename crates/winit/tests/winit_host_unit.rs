@@ -5,20 +5,20 @@
 
 use krui_core::{ViewFragment, ViewTree, caret_rect, key_name_for_keydown, route_key};
 use krui_scene::RenderBackendPreference;
-use krui_signals::{FrameClock, Signal, spawn_tokio_task};
+use krui_signals::{FrameClock, Signal};
 use krui_style::{
     CompiledStyle, Dimension, DisplayMode, FlexDirection, LayoutRect, OverflowMode, PaintStyle,
     TextAlign, TextStyle,
 };
+use krui_ui_types::FramePacingMode;
 use krui_ui_types::{
     A11yId, FocusState, ImeEvent, ImeFocusMode, KeyAction, KeyInfo, Mods, NodeId, TouchPhaseKind,
     ViewportInsets,
 };
 use krui_winit::{
-    AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, FRAME_PACE_120HZ, InputFocusState, MultiWindowApp,
-    RecordedImeOp, RecordedImeSink, WindowFocusState, WindowIdleInput, WindowSpec,
-    WinitImeStateCache, compute_window_idle_control_flow, key_info_from_logical_key,
-    sync_ime_host_with_sink,
+    AnimationActivity, CaretBlinkState, IdlePacingInput, MultiWindowApp, RecordedImeOp,
+    RecordedImeSink, WindowSpec, WinitImeStateCache, compute_paced_idle_control_flow,
+    key_info_from_logical_key, monitor_refresh_interval, sync_ime_host_with_sink,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -244,97 +244,75 @@ fn wayland_unidentified_and_dead_key_fallback_preserves_printable_text() {
 }
 
 #[test]
-fn window_idle_control_flow_stops_blink_on_blur_and_after_10s() {
+fn paced_idle_control_flow_stops_blink_when_inactive_and_honors_monitor_refresh() {
     let now = Instant::now();
+    let hz60 = monitor_refresh_interval(Some(60_000));
+    let hz144 = monitor_refresh_interval(Some(144_000));
     assert_eq!(
-        compute_window_idle_control_flow(
-            WindowIdleInput {
-                animation: AnimationActivity::Idle,
-                input_focus: InputFocusState::Focused,
-                window_focus: WindowFocusState::Focused,
-                idle_since_input: Duration::from_secs(2),
-            },
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Idle,
+            caret: CaretBlinkState::Blinking,
+            pacing: FramePacingMode::DisplayNative,
+            monitor_interval: hz60,
+            now,
+        }),
         ControlFlow::WaitUntil(now + Duration::from_millis(500))
     );
     assert_eq!(
-        compute_window_idle_control_flow(
-            WindowIdleInput {
-                animation: AnimationActivity::Idle,
-                input_focus: InputFocusState::Focused,
-                window_focus: WindowFocusState::Focused,
-                idle_since_input: CARET_BLINK_IDLE_TIMEOUT,
-            },
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Idle,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::DisplayNative,
+            monitor_interval: hz60,
+            now,
+        }),
         ControlFlow::Wait
     );
     assert_eq!(
-        compute_window_idle_control_flow(
-            WindowIdleInput {
-                animation: AnimationActivity::Idle,
-                input_focus: InputFocusState::Focused,
-                window_focus: WindowFocusState::Unfocused,
-                idle_since_input: Duration::from_secs(1),
-            },
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: false,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Blinking,
+            pacing: FramePacingMode::DisplayNative,
+            monitor_interval: hz60,
+            now,
+        }),
         ControlFlow::Wait
     );
     assert_eq!(
-        compute_window_idle_control_flow(
-            WindowIdleInput {
-                animation: AnimationActivity::Active,
-                input_focus: InputFocusState::Unfocused,
-                window_focus: WindowFocusState::Unfocused,
-                idle_since_input: Duration::from_secs(20),
-            },
-            now
-        ),
-        ControlFlow::WaitUntil(now + FRAME_PACE_120HZ)
-    );
-}
-
-#[test]
-fn preview_watcher_sleeps_and_interval_helper_honors_monitor_refresh() {
-    let now = Instant::now();
-    assert_eq!(
-        krui_winit::compute_idle_control_flow(
-            krui_winit::IdleControlInput {
-                animation: AnimationActivity::Idle,
-                caret: krui_winit::CaretBlinkState::Steady,
-            },
-            now
-        ),
-        ControlFlow::Wait,
-        "preview watcher must be event-driven, not 150ms polling"
-    );
-    let hz60 = krui_winit::monitor_refresh_interval(Some(60_000));
-    let hz144 = krui_winit::monitor_refresh_interval(Some(144_000));
-    assert_eq!(
-        krui_winit::compute_idle_control_flow_with_interval(
-            krui_winit::IdleControlInput {
-                animation: AnimationActivity::Active,
-                caret: krui_winit::CaretBlinkState::Steady,
-            },
-            hz60,
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::DisplayNative,
+            monitor_interval: hz60,
+            now,
+        }),
         ControlFlow::WaitUntil(now + hz60)
     );
     assert_eq!(
-        krui_winit::compute_window_idle_control_flow_with_interval(
-            WindowIdleInput {
-                animation: AnimationActivity::Active,
-                input_focus: InputFocusState::Unfocused,
-                window_focus: WindowFocusState::Unfocused,
-                idle_since_input: Duration::from_secs(20),
-            },
-            hz144,
-            now
-        ),
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::LowLatency,
+            monitor_interval: hz144,
+            now,
+        }),
         ControlFlow::WaitUntil(now + hz144)
+    );
+    assert_eq!(
+        compute_paced_idle_control_flow(IdlePacingInput {
+            is_visible_active: true,
+            animation: AnimationActivity::Active,
+            caret: CaretBlinkState::Steady,
+            pacing: FramePacingMode::Uncapped,
+            monitor_interval: hz144,
+            now,
+        }),
+        ControlFlow::Poll
     );
 }
 
@@ -499,7 +477,6 @@ fn multi_window_app_isolates_sessions_shares_gpu_context_and_avoids_offscreen_al
                 krui_core::ElementRoleFlags::NONE,
             );
             tree.bind_dynamic_text(root, move || s.get().to_string());
-            spawn_tokio_task(async { 1_u8 }, |_| {});
         });
         Box::new(core)
     }));
@@ -636,7 +613,7 @@ fn ime_cursor_area_cache_skips_subpixel_jitter_and_a11y_gates_preedit() {
 fn round14_headless_hooks_enter_isolated_reactive_session() {
     use krui_core::CoreApp;
     use krui_signals::{ReactiveSession, Signal};
-    use krui_winit::{EngineSession, WindowEventHooks, run_headless_session};
+    use krui_winit::{EngineSession, HeadlessStepConfig, WindowEventHooks, run_headless_session};
 
     struct FlushHook(Signal<i32>);
     impl WindowEventHooks<CoreApp> for FlushHook {
@@ -653,6 +630,15 @@ fn round14_headless_hooks_enter_isolated_reactive_session() {
     let mut session = EngineSession::new(core, 160, 120, RenderBackendPreference::ForceTinySkia);
     let outer = ReactiveSession::new();
     let mut hook = FlushHook(sig);
-    outer.enter(|| run_headless_session(&mut session, &mut hook, 1));
+    outer.enter(|| {
+        run_headless_session(
+            &mut session,
+            &mut hook,
+            HeadlessStepConfig {
+                frames: 1,
+                step_dt_secs: 0.0,
+            },
+        )
+    });
     assert_eq!(rs.enter(|| sig.get()), 77);
 }

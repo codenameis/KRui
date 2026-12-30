@@ -83,10 +83,18 @@ pub(crate) fn evaluate_perspective_layer(
     }
 }
 
+/// Controls how a stacking context propagates 3D perspective to its children after flattening checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Child3dMode {
+    Preserve3d,
+    FlatOffscreen,
+    FlatInPlane,
+}
+
 /// Computes `parent_3d` context handed to direct children of a container (`perspective` / `preserve-3d`).
 pub(crate) fn compute_child_3d_context(
     combined_3d: Mat4,
-    projected_to_offscreen: bool,
+    mode: Child3dMode,
     paint: &PaintStyle,
     wr: LayoutRect,
     eff_affine: Affine2,
@@ -97,19 +105,14 @@ pub(crate) fn compute_child_3d_context(
         let oy = st.perspective_origin_y.resolve(wr.y, wr.height);
         mat4_perspective_origin(d, ox, oy)
     });
-    if st.preserve_3d {
-        return Some(match p_mat {
+    match mode {
+        Child3dMode::Preserve3d => Some(match p_mat {
             Some(pm) => combined_3d * pm,
             None => combined_3d,
-        });
+        }),
+        Child3dMode::FlatOffscreen => p_mat,
+        Child3dMode::FlatInPlane => p_mat.map(|pm| affine2_to_mat4(eff_affine) * pm),
     }
-    p_mat.map(|pm| {
-        if projected_to_offscreen {
-            pm
-        } else {
-            affine2_to_mat4(eff_affine) * pm
-        }
-    })
 }
 
 fn node_center_z(inner: &ViewTreeInner, nid: NodeId, env: StackEnv) -> f32 {

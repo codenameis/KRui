@@ -18,9 +18,8 @@ use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
 use krui_engine_host::{EngineHostConfig, EngineUiHost};
 use krui_scene::DynamicSlotOverride;
 use krui_signals::{AsyncRuntimeMode, init_async_runtime_mode};
-use krui_style::{
-    Affine2, Color, CompiledStyle, Dimension, DynamicSlotId, LayoutStyle, PaintStyle,
-};
+use krui_style::{Affine2, Color, CompiledStyle, Dimension, LayoutStyle, PaintStyle};
+use krui_ui_types::DynamicSlotId;
 
 fn hud_panel(w: f32, h: f32, color: Color) -> CompiledStyle {
     CompiledStyle {

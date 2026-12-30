@@ -10,7 +10,8 @@ use crate::tray::{WindowCommand, WindowOptions};
 use crate::tray_host::ActiveTrayHost;
 use krui_host_api::{HostedApp, NextFrame, PlatformOutput};
 use krui_scene::GpuResourceLimits;
-use krui_style::{CursorStyle, FramePacingMode};
+use krui_style::CursorStyle;
+use krui_ui_types::FramePacingMode;
 use krui_ui_types::{Mods, Timestamp};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -117,6 +118,7 @@ pub(crate) struct ImeFocusState {
 struct WindowResizeState {
     coalescer: ResizeCoalescer,
     monitor_interval: Duration,
+    refresh_estimator: crate::frame_pacing::RefreshRateEstimator,
     last_event: Option<Instant>,
 }
 
@@ -126,6 +128,7 @@ pub(crate) struct FramePacingState {
     last_present_activity: Option<Instant>,
     deferred_redraw_at: Option<Instant>,
     repaint_mode: RepaintMode,
+    needs_ui_commit: bool,
     resize: WindowResizeState,
     #[cfg(feature = "gpu")]
     wgpu_upgrade_state: WgpuUpgradeState,
@@ -197,6 +200,10 @@ impl WindowPlatformHandles {
 
     pub(crate) fn active_monitor_interval(&self) -> Duration {
         active_monitor_interval(self.window.as_deref())
+    }
+
+    pub(crate) fn has_reported_refresh_rate(&self) -> bool {
+        crate::frame_pacing::reported_monitor_millihertz(self.window.as_deref()).is_some()
     }
 
     pub(crate) fn is_vsync_paced(&self) -> bool {
@@ -297,6 +304,14 @@ impl WindowPlatformHandles {
         super::redraw_ops::present_scene_and_check_upgrade(session, &mut self.presenter, now_ts)
     }
 
+    pub(crate) fn compose_only_frame<A: HostedApp>(
+        &mut self,
+        session: &mut EngineSession<A>,
+        now_ts: Timestamp,
+    ) -> bool {
+        super::redraw_ops::compose_only_and_check_upgrade(session, &mut self.presenter, now_ts)
+    }
+
     pub(crate) fn refresh_title<A: HostedApp, H: WindowEventHooks<A>>(
         &mut self,
         hooks: &mut H,
@@ -355,7 +370,8 @@ impl WindowPlatformHandles {
                 runtime_config: session.renderer.runtime_config(),
             },
         ) {
-            Some(wgpu_presenter) => {
+            Some(mut wgpu_presenter) => {
+                wgpu_presenter.prewarm();
                 self.presenter = Some(DesktopWindowPresenter::Wgpu(Box::new(wgpu_presenter)));
                 arc_win.request_redraw();
                 Some(true)
@@ -523,10 +539,27 @@ impl FramePacingState {
 
     pub(crate) fn request_force_full_repaint(&mut self) {
         self.repaint_mode = RepaintMode::ForceFull;
+        self.needs_ui_commit = true;
     }
 
-    pub(crate) fn mark_present_activity(&mut self, now: Instant) {
+    pub(crate) const fn needs_ui_commit(&self) -> bool {
+        self.needs_ui_commit
+    }
+
+    pub(crate) fn mark_needs_ui_commit(&mut self) {
+        self.needs_ui_commit = true;
+    }
+
+    pub(crate) fn clear_needs_ui_commit(&mut self) {
+        self.needs_ui_commit = false;
+    }
+
+    pub(crate) fn mark_present_activity(&mut self, now: Instant, has_reported_hz: bool) {
         self.last_present_activity = Some(now);
+        self.resize.refresh_estimator.record_present(now);
+        if !has_reported_hz && let Some(est) = self.resize.refresh_estimator.estimated_interval() {
+            self.resize.monitor_interval = est;
+        }
     }
 
     pub(crate) fn take_idle_trim_due(&mut self, now: Instant) -> bool {
@@ -657,9 +690,11 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 last_present_activity: Some(now),
                 deferred_redraw_at: None,
                 repaint_mode: RepaintMode::Normal,
+                needs_ui_commit: true,
                 resize: WindowResizeState {
                     coalescer: ResizeCoalescer::new(now),
-                    monitor_interval: Duration::from_micros(16_667),
+                    monitor_interval: crate::frame_pacing::monitor_refresh_interval(None),
+                    refresh_estimator: crate::frame_pacing::RefreshRateEstimator::new(),
                     last_event: None,
                 },
                 #[cfg(feature = "gpu")]

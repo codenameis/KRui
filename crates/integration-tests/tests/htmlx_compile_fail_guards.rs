@@ -383,6 +383,22 @@ fn rejects_component_file_layout_violations() {
         &["UI_SINGLE_COMPONENT_PER_FILE_GUARD"],
     );
     assert_case(
+        "duplicate_event_binding",
+        &[
+            ("src/lib.rs", "pub mod dup_btn;"),
+            (
+                "src/dup_btn.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct DupBtn {}\nimpl DupBtn { fn on_a(&mut self) {} fn on_b(&mut self) {} }",
+            ),
+            (
+                "src/dup_btn.htmlx",
+                "<button @click=\"on_a\" @click=\"on_b\"></button>",
+            ),
+        ],
+        false,
+        &["duplicate event binding"],
+    );
+    assert_case(
         "missing_htmlx_no_krui_fallback",
         &[
             ("src/lib.rs", "pub mod bad;"),

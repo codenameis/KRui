@@ -16,6 +16,8 @@ const WASM_FORBIDDEN_CRATES: &[&str] = &[
     "krui-layout",
     "krui-text",
     "krui-renderer",
+    "krui-ui-reactive",
+    "krui-signals",
 ];
 
 const UI_MACROS_FORBIDDEN_CRATES: &[&str] = &["taffy", "slotmap"];

@@ -360,21 +360,66 @@ fn flush_pending_tiles(
     page: &mut AtlasLayerPage,
 ) {
     let bpp = page.bytes_per_px;
-    for tile in page.pending_tiles.drain(..) {
-        let row_bytes = tile.w * bpp;
-        write_texture_rect(
-            queue,
-            tex,
-            wgpu::Origin3d {
-                x: tile.x,
-                y: tile.y,
-                z: layer,
-            },
-            (tile.w, tile.h, row_bytes),
-            &tile.pixels,
-        );
-        page.uploaded_rows = page.uploaded_rows.max((tile.y + tile.h + 1).min(page.dim));
+    let mut tiles = std::mem::take(&mut page.pending_tiles);
+    let mut idx = 0_usize;
+    while idx < tiles.len() {
+        let start = &tiles[idx];
+        let (rx, ry, rh) = (start.x, start.y, start.h);
+        let mut rw = start.w;
+        let mut end = idx + 1;
+        while end < tiles.len() {
+            let next = &tiles[end];
+            if next.y == ry && next.h == rh && next.x == rx.saturating_add(rw) {
+                rw = rw.saturating_add(next.w);
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        if end == idx + 1 {
+            let tile = &tiles[idx];
+            write_texture_rect(
+                queue,
+                tex,
+                wgpu::Origin3d {
+                    x: tile.x,
+                    y: tile.y,
+                    z: layer,
+                },
+                (tile.w, tile.h, tile.w * bpp),
+                &tile.pixels,
+            );
+        } else {
+            let row_bytes = rw * bpp;
+            let mut merged = vec![0_u8; (row_bytes * rh) as usize];
+            let mut x_off = 0_u32;
+            for tile in &tiles[idx..end] {
+                let t_stride = (tile.w * bpp) as usize;
+                for row in 0..rh as usize {
+                    let dst_off = row * row_bytes as usize + (x_off * bpp) as usize;
+                    let src_off = row * t_stride;
+                    merged[dst_off..dst_off + t_stride]
+                        .copy_from_slice(&tile.pixels[src_off..src_off + t_stride]);
+                }
+                x_off += tile.w;
+            }
+            write_texture_rect(
+                queue,
+                tex,
+                wgpu::Origin3d {
+                    x: rx,
+                    y: ry,
+                    z: layer,
+                },
+                (rw, rh, row_bytes),
+                &merged,
+            );
+        }
+        page.uploaded_rows = page.uploaded_rows.max((ry + rh + 1).min(page.dim));
+        idx = end;
     }
+    tiles.clear();
+    page.pending_tiles = tiles;
     page.dirty_min_y = 0;
     page.dirty_max_y = 0;
 }

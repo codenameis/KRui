@@ -93,9 +93,9 @@ pub fn key_name_for_keydown(event: &KeyInfo) -> String {
         KeyInfo::PageUp => "PageUp".to_string(),
         KeyInfo::PageDown => "PageDown".to_string(),
         KeyInfo::Enter => "Enter".to_string(),
-        KeyInfo::Space => "Space".to_string(),
+        KeyInfo::Space => " ".to_string(),
         KeyInfo::Character { logical, .. } => logical.clone(),
-        KeyInfo::Other(name) => name.clone(),
+        KeyInfo::Other(name) => krui_ui_types::normalize_keydown_key(name).unwrap_or_default(),
     }
 }
 

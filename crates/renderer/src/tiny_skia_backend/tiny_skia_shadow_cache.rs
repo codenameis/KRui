@@ -3,7 +3,7 @@
 use super::tiny_skia_prim::{SkiaBoxEffectCtx, eval_inset_shadow_cov, eval_outer_shadow_cov};
 use krui_style::BoxShadow;
 
-const MAX_SHADOW_CACHE_ENTRIES: usize = 8;
+const MAX_SHADOW_CACHE_ENTRIES: usize = 32;
 const MAX_SHADOW_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,13 +164,16 @@ fn build_key_and_metrics(
     if pw == 0 || ph == 0 || pw > 2048 || ph > 2048 {
         return None;
     }
+    let max_r = 0.5 * ctx.rect.width.min(ctx.rect.height);
     let q = |v: f32| (v * 16.0).round() as i32;
     let key = ShadowCacheKey {
         w_q: q(ctx.rect.width).max(0) as u32,
         h_q: q(ctx.rect.height).max(0) as u32,
         sx_q: (sx * 256.0).round() as u32,
         sy_q: (sy * 256.0).round() as u32,
-        radii_q: ctx.corner_radii.map(|r| q(r).max(0) as u32),
+        radii_q: ctx
+            .corner_radii
+            .map(|r| q(r.clamp(0.0, max_r)).max(0) as u32),
         bw_q: q(ctx.border_width).max(0) as u32,
         ox_q: q(sh.offset_x),
         oy_q: q(sh.offset_y),

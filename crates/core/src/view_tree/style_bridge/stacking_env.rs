@@ -15,6 +15,7 @@ pub(crate) struct HoistedClipWrap {
     pub(crate) bounds: LayoutRect,
     pub(crate) outer_clip: ClipState,
     pub(crate) local_clip: LocalClipLayer,
+    pub(crate) owner_layer: Option<krui_scene::LayerId>,
 }
 
 #[derive(Clone, Copy)]
@@ -32,11 +33,6 @@ impl HoistedClipStack {
     #[inline]
     pub(crate) const fn is_empty(&self) -> bool {
         self.len == 0
-    }
-
-    #[inline]
-    pub(crate) const fn len(&self) -> usize {
-        self.len as usize
     }
 
     #[inline]
@@ -79,12 +75,18 @@ pub(crate) struct StackEnv {
     pub(crate) clip: ClipState,
     pub(crate) hoisted_clip: HoistedClipStack,
     pub(crate) affine: Affine2,
+    /// Hit-test-only ancestor affine excluding scroll translations (unused in paint passes).
+    pub(crate) hit_non_scroll_affine: Affine2,
+    /// Hit-test-only ancestor 3D matrix excluding scroll translations (unused in paint passes).
+    pub(crate) hit_non_scroll_parent_3d: Option<Mat4>,
     pub(crate) opacity: f32,
     pub(crate) inherited_color: Option<Color>,
     pub(crate) parent_is_flex_or_grid: bool,
     pub(crate) scene_flags: SceneFastFlags,
     pub(crate) parent_3d: Option<Mat4>,
     pub(crate) in_layer_or_perspective: bool,
+    pub(crate) compositor_layer: Option<krui_scene::LayerId>,
+    pub(crate) non_scroll_compositor_layer: Option<krui_scene::LayerId>,
 }
 
 impl StackEnv {
@@ -94,12 +96,16 @@ impl StackEnv {
             clip: ClipState::NONE,
             hoisted_clip: HoistedClipStack::EMPTY,
             affine,
+            hit_non_scroll_affine: affine,
+            hit_non_scroll_parent_3d: None,
             opacity: 1.0,
             inherited_color: None,
             parent_is_flex_or_grid: false,
             scene_flags: SceneFastFlags::ALL,
             parent_3d: None,
             in_layer_or_perspective: false,
+            compositor_layer: None,
+            non_scroll_compositor_layer: None,
         }
     }
 }
@@ -136,7 +142,7 @@ pub(crate) fn creates_stacking_context(
         || eff_paint.standalone_transform.perspective_px.is_some()
         || eff_paint.standalone_transform.preserve_3d
         || eff_paint.clip_path.is_some()
-        || eff_paint.backdrop_blur_px > 0.0
+        || (eff_paint.backdrop_blur_px.is_finite() && eff_paint.backdrop_blur_px > 0.0)
         || !eff_paint.filter.is_identity()
 }
 
@@ -259,7 +265,10 @@ fn scan_dialogs_dom_order(inner: &ViewTreeInner, id: NodeId, out: &mut Vec<TopLa
     }
 }
 
-fn compute_top_layer_env(inner: &ViewTreeInner, node_id: NodeId) -> ((f32, f32), Affine2) {
+pub(crate) fn compute_top_layer_env(
+    inner: &ViewTreeInner,
+    node_id: NodeId,
+) -> ((f32, f32), Affine2) {
     let mut chain = Vec::new();
     let mut cur = inner.node(node_id).and_then(|n| n.parent);
     while let Some(pid) = cur {
@@ -284,11 +293,10 @@ fn compute_top_layer_env(inner: &ViewTreeInner, node_id: NodeId) -> ((f32, f32),
         };
         let eff = inner.active_transition_paint(cid, n.style.paint);
         affine = affine * eff.effective_affine_for_rect(rect.x, rect.y, rect.width, rect.height);
-        if node_is_scroll_and_clip(&n.style.layout).0
-            && let Some(sc) = inner.scroll(cid)
-        {
-            scroll.0 += sc.scroll_x;
-            scroll.1 += sc.scroll_y;
+        if node_is_scroll_and_clip(&n.style.layout).0 {
+            let (sx, sy) = inner.effective_scroll_offset(cid);
+            scroll.0 += sx;
+            scroll.1 += sy;
         }
     }
     (scroll, affine)

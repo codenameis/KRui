@@ -4,9 +4,10 @@ mod merge;
 pub(crate) use self::merge::merge_damage_rects;
 use self::merge::{diff_snapshots, glyph_run_world_rect, transform_and_clamp};
 use super::damage_hash::hash_primitive;
-use krui_scene::{DrawPrimitive, PaintScene};
+use krui_scene::{DrawPrimitive, PaintScene, PrimBoundsKind};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect, DamageTrackingMode};
+use krui_style::{Affine2, Color};
+use krui_ui_types::{DamageRect, DamageTrackingMode};
 
 pub(super) const PRIMITIVE_AA_PAD_PX: f32 = 2.0;
 
@@ -21,6 +22,8 @@ pub(super) struct TrackedPrimSnap {
 pub struct DamageTracker {
     mode: DamageTrackingMode,
     prev_snaps: Vec<Option<TrackedPrimSnap>>,
+    curr_snaps: Vec<Option<TrackedPrimSnap>>,
+    layer_stack: Vec<(bool, f32)>,
     prev_vp: (u32, u32),
     prev_scale_bits: u32,
     prev_clear: Color,
@@ -73,7 +76,13 @@ impl DamageTracker {
         };
         let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
         let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
-        let cur_snaps = collect_primitive_snaps(scene, scale, phys_w, phys_h);
+        collect_primitive_snaps(
+            scene,
+            scale,
+            (phys_w, phys_h),
+            &mut self.curr_snaps,
+            &mut self.layer_stack,
+        );
 
         let full_invalidate = self.force_full
             || self.prev_vp != (scene.width, scene.height)
@@ -85,13 +94,13 @@ impl DamageTracker {
         } else {
             diff_snapshots(
                 &self.prev_snaps,
-                &cur_snaps,
+                &self.curr_snaps,
                 max_rects_per_commit,
                 split_area_ratio_x10,
             )
         };
 
-        self.prev_snaps = cur_snaps;
+        std::mem::swap(&mut self.prev_snaps, &mut self.curr_snaps);
         self.prev_vp = (scene.width, scene.height);
         self.prev_scale_bits = scene.scale_factor.to_bits();
         self.prev_clear = scene.clear_color;
@@ -144,7 +153,13 @@ impl DamageTracker {
             };
             let phys_w = ((scene.width as f32 * scale).round() as u32).max(1);
             let phys_h = ((scene.height as f32 * scale).round() as u32).max(1);
-            self.prev_snaps = collect_primitive_snaps(scene, scale, phys_w, phys_h);
+            collect_primitive_snaps(
+                scene,
+                scale,
+                (phys_w, phys_h),
+                &mut self.prev_snaps,
+                &mut self.layer_stack,
+            );
         } else {
             self.prev_snaps.clear();
         }
@@ -197,13 +212,17 @@ fn snap_for_primitive(
 fn collect_primitive_snaps(
     scene: &PaintScene,
     scale: f32,
-    phys_w: u32,
-    phys_h: u32,
-) -> Vec<Option<TrackedPrimSnap>> {
-    let mut layer_stack: Vec<(bool, f32)> = Vec::new();
+    (phys_w, phys_h): (u32, u32),
+    out: &mut Vec<Option<TrackedPrimSnap>>,
+    layer_stack: &mut Vec<(bool, f32)>,
+) {
+    layer_stack.clear();
+    out.clear();
+    if out.capacity() < scene.primitives.len() {
+        out.reserve(scene.primitives.len() - out.capacity());
+    }
     let mut persp_depth = 0_usize;
     let mut blur_pad_sum = 0.0_f32;
-    let mut out = Vec::with_capacity(scene.primitives.len());
     for prim in &scene.primitives {
         let mut snap = snap_for_primitive(prim, scale, phys_w, phys_h);
         if persp_depth > 0 {
@@ -231,75 +250,84 @@ fn collect_primitive_snaps(
                 .min(phys_h);
             s.bounds = DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0));
         }
-        match prim {
-            DrawPrimitive::PushLayer {
-                perspective,
-                filter,
-                ..
-            } => {
-                let has_p = perspective.is_some();
-                let bp = filter.blur_px.max(0.0) * 2.5;
-                if has_p {
-                    persp_depth += 1;
-                }
-                blur_pad_sum += bp;
-                layer_stack.push((has_p, bp));
+        if let Some(pl) = prim.push_layer_view() {
+            let has_p = pl.perspective().is_some();
+            let raw_bp = finite_blur_pad(pl.filter().blur_px);
+            layer_stack.push((has_p, blur_pad_sum));
+            if has_p {
+                persp_depth += 1;
             }
-            DrawPrimitive::PopLayer => {
-                if let Some((has_p, bp)) = layer_stack.pop() {
-                    if has_p {
-                        persp_depth = persp_depth.saturating_sub(1);
-                    }
-                    blur_pad_sum = (blur_pad_sum - bp).max(0.0);
-                }
+            let next_sum = blur_pad_sum + raw_bp;
+            if next_sum.is_finite() {
+                blur_pad_sum = next_sum;
             }
-            DrawPrimitive::StyledBox { .. }
-            | DrawPrimitive::TextGlyphs { .. }
-            | DrawPrimitive::CanvasBatch { .. }
-            | DrawPrimitive::Image { .. } => {}
+        } else if prim.is_pop_layer()
+            && let Some((has_p, prev_bp)) = layer_stack.pop()
+        {
+            if has_p {
+                persp_depth = persp_depth.saturating_sub(1);
+            }
+            blur_pad_sum = prev_bp;
         }
         out.push(snap);
     }
-    out
+}
+
+const MAX_FINITE_SHADOW_COORD: f32 = 1e30;
+
+#[inline]
+fn finite_blur_pad(blur_px: f32) -> f32 {
+    if blur_px.is_finite() {
+        blur_px.clamp(0.0, 64.0) * 3.0
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn shadow_metrics_in_bounds(s: krui_style::BoxShadow) -> bool {
+    s.blur_radius.is_finite()
+        && s.blur_radius.abs() <= MAX_FINITE_SHADOW_COORD
+        && s.spread_radius.is_finite()
+        && s.spread_radius.abs() <= MAX_FINITE_SHADOW_COORD
+        && s.offset_x.is_finite()
+        && s.offset_x.abs() <= MAX_FINITE_SHADOW_COORD
+        && s.offset_y.is_finite()
+        && s.offset_y.abs() <= MAX_FINITE_SHADOW_COORD
 }
 
 fn primitive_world_rect(prim: &DrawPrimitive, scale: f32) -> Option<(LayoutRect, Affine2, f32)> {
-    match prim {
-        DrawPrimitive::StyledBox {
+    match prim.bounds_kind() {
+        PrimBoundsKind::StyledBox {
             rect,
             transform,
             box_shadow,
             ..
         } => {
             let pad = box_shadow
-                .map(|s| {
-                    s.blur_radius.max(0.0) * 2.5
+                .filter(|&s| shadow_metrics_in_bounds(s))
+                .map_or(0.0, |s| {
+                    s.blur_radius.max(0.0) * 3.0
                         + s.spread_radius.abs()
                         + s.offset_x.abs().max(s.offset_y.abs())
-                })
-                .unwrap_or(0.0);
-            Some((*rect, *transform, PRIMITIVE_AA_PAD_PX + pad))
+                });
+            Some((rect, transform, PRIMITIVE_AA_PAD_PX + pad))
         }
-        DrawPrimitive::Image {
-            rect, transform, ..
-        } => Some((*rect, *transform, PRIMITIVE_AA_PAD_PX)),
-        DrawPrimitive::TextGlyphs {
+        PrimBoundsKind::Image { rect, transform } => Some((rect, transform, PRIMITIVE_AA_PAD_PX)),
+        PrimBoundsKind::TextGlyphs {
             origin_x,
             origin_y,
             transform,
             glyphs,
-            ..
-        } => glyph_run_world_rect(*origin_x, *origin_y, *transform, glyphs, scale),
-        DrawPrimitive::CanvasBatch {
+        } => glyph_run_world_rect(origin_x, origin_y, transform, glyphs, scale),
+        PrimBoundsKind::CanvasBatch {
             viewport,
             transform,
-            ..
-        } => Some((*viewport, *transform, PRIMITIVE_AA_PAD_PX)),
-        DrawPrimitive::PushLayer {
+        } => Some((viewport, transform, PRIMITIVE_AA_PAD_PX)),
+        PrimBoundsKind::PushLayer {
             bounds,
             filter,
             perspective,
-            ..
         } => {
             if perspective.is_some() {
                 Some((
@@ -314,13 +342,13 @@ fn primitive_world_rect(prim: &DrawPrimitive, scale: f32) -> Option<(LayoutRect,
                 ))
             } else {
                 Some((
-                    *bounds,
+                    bounds,
                     Affine2::IDENTITY,
-                    PRIMITIVE_AA_PAD_PX + filter.blur_px.max(0.0) * 2.5,
+                    PRIMITIVE_AA_PAD_PX + finite_blur_pad(filter.blur_px),
                 ))
             }
         }
-        DrawPrimitive::PopLayer => None,
+        PrimBoundsKind::PopLayer => None,
     }
 }
 
@@ -337,20 +365,13 @@ mod tests {
                 height: h,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: col,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         }
     }
 
@@ -419,16 +440,14 @@ mod tests {
                     height: 40.0,
                 },
                 clip: None,
-                clip_radius: 0.0,
-                clip_radii: [0.0; 4],
-                local_clip: None,
-                clip_path: None,
-                perspective: None,
                 opacity,
-                filter: krui_style::CssFilterEffect {
-                    brightness,
-                    ..krui_style::CssFilterEffect::IDENTITY
-                },
+                extras: Some(std::sync::Arc::new(krui_scene::LayerExtras {
+                    filter: krui_style::CssFilterEffect {
+                        brightness,
+                        ..krui_style::CssFilterEffect::IDENTITY
+                    },
+                    ..krui_scene::LayerExtras::default()
+                })),
             });
             s.primitives
                 .push(mk_box(20.0, 30.0, 60.0, 40.0, Color::WHITE));
@@ -522,8 +541,6 @@ mod tests {
             origin_x: 0.0,
             origin_y: 0.0,
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             color: Color::WHITE,
@@ -534,5 +551,213 @@ mod tests {
         // Logical glyph is 20x15; at 2x physical size is 40x30 plus 2x(2.0*2.0)=8px AA pad => 48x38.
         assert_eq!(bounds.width, 48);
         assert_eq!(bounds.height, 38);
+    }
+
+    #[test]
+    fn infinite_inner_blur_preserves_outer_finite_blur_padding() {
+        let outer = DrawPrimitive::PushLayer {
+            bounds: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            clip: None,
+            opacity: 1.0,
+            extras: Some(std::sync::Arc::new(krui_scene::LayerExtras {
+                filter: krui_style::CssFilterEffect {
+                    blur_px: 4.0,
+                    ..krui_style::CssFilterEffect::default()
+                },
+                ..krui_scene::LayerExtras::default()
+            })),
+        };
+        let inner = DrawPrimitive::PushLayer {
+            bounds: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            },
+            clip: None,
+            opacity: 1.0,
+            extras: Some(std::sync::Arc::new(krui_scene::LayerExtras {
+                filter: krui_style::CssFilterEffect {
+                    blur_px: f32::INFINITY,
+                    ..krui_style::CssFilterEffect::default()
+                },
+                ..krui_scene::LayerExtras::default()
+            })),
+        };
+        let leaf = DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 50.0,
+                y: 50.0,
+                width: 20.0,
+                height: 20.0,
+            },
+            clip: None,
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::WHITE,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            corner_radii: [0.0; 4],
+            effects: None,
+        };
+        let mut scene = PaintScene::new(200, 200, Color::BLACK);
+        scene.primitives = vec![
+            outer,
+            inner,
+            DrawPrimitive::PopLayer,
+            leaf,
+            DrawPrimitive::PopLayer,
+        ];
+        let mut out = Vec::new();
+        let mut layer_stack = Vec::new();
+        collect_primitive_snaps(&scene, 1.0, (200, 200), &mut out, &mut layer_stack);
+        let leaf_bounds = out[3].as_ref().expect("leaf bounds").bounds;
+        assert!(
+            leaf_bounds.x <= 40 && leaf_bounds.width >= 40,
+            "outer 4px blur pad (10px) must survive inner inf blur, got {leaf_bounds:?}"
+        );
+    }
+
+    #[test]
+    fn infinite_shadow_on_rotated_box_and_push_layer_blur_keep_finite_damage() {
+        let rot90 = Affine2 {
+            a: 0.0,
+            b: 1.0,
+            c: -1.0,
+            d: 0.0,
+            tx: 100.0,
+            ty: 40.0,
+        };
+        let shadowed = DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 30.0,
+                height: 20.0,
+            },
+            clip: None,
+            transform: rot90,
+            opacity: 1.0,
+            background_color: Color::WHITE,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            corner_radii: [0.0; 4],
+            effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                box_shadow: Some(krui_style::BoxShadow {
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    blur_radius: f32::INFINITY,
+                    spread_radius: 0.0,
+                    color: Color::BLACK,
+                    inset: false,
+                }),
+                ..krui_scene::BoxEffects::default()
+            })),
+        };
+        let box_bounds = primitive_bounds_px(&shadowed, 1.0, 300, 300).expect("non-empty bounds");
+        assert!(box_bounds.width > 0 && box_bounds.height > 0);
+
+        let inf_layer = DrawPrimitive::PushLayer {
+            bounds: LayoutRect {
+                x: 20.0,
+                y: 20.0,
+                width: 40.0,
+                height: 30.0,
+            },
+            clip: None,
+            opacity: 1.0,
+            extras: Some(std::sync::Arc::new(krui_scene::LayerExtras {
+                filter: krui_style::CssFilterEffect {
+                    blur_px: f32::INFINITY,
+                    ..krui_style::CssFilterEffect::default()
+                },
+                ..krui_scene::LayerExtras::default()
+            })),
+        };
+        let layer_bounds = primitive_bounds_px(&inf_layer, 1.0, 300, 300).expect("layer bounds");
+        assert!(layer_bounds.width < 100 && layer_bounds.height < 100);
+    }
+
+    #[test]
+    fn huge_inner_finite_blur_restores_exact_outer_blur_padding() {
+        let mk_layer = |blur_px: f32| DrawPrimitive::PushLayer {
+            bounds: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            clip: None,
+            opacity: 1.0,
+            extras: Some(std::sync::Arc::new(krui_scene::LayerExtras {
+                filter: krui_style::CssFilterEffect {
+                    blur_px,
+                    ..krui_style::CssFilterEffect::default()
+                },
+                ..krui_scene::LayerExtras::default()
+            })),
+        };
+        let leaf = mk_box(50.0, 50.0, 20.0, 20.0, Color::WHITE);
+        let mut scene = PaintScene::new(200, 200, Color::BLACK);
+        scene.primitives = vec![
+            mk_layer(4.0),
+            mk_layer(1e8),
+            DrawPrimitive::PopLayer,
+            leaf,
+            DrawPrimitive::PopLayer,
+        ];
+        let mut out = Vec::new();
+        let mut layer_stack = Vec::new();
+        collect_primitive_snaps(&scene, 1.0, (200, 200), &mut out, &mut layer_stack);
+        let leaf_bounds = out[3].as_ref().expect("leaf bounds").bounds;
+        assert!(
+            leaf_bounds.x <= 40 && leaf_bounds.width >= 40,
+            "outer 4px blur pad (10px) must survive inner 1e8 blur, got {leaf_bounds:?}"
+        );
+
+        // Audit #22 M1: finite overflow blur_px (2e38) clamps to 64.0 * 3.0 = 192px pad;
+        // finite overflow box_shadow (2e38) skips pad without dropping box bounds.
+        let mut overflow_scene = PaintScene::new(500, 500, Color::BLACK);
+        overflow_scene.primitives = vec![
+            mk_layer(2e38),
+            mk_box(220.0, 220.0, 20.0, 20.0, Color::WHITE),
+            DrawPrimitive::PopLayer,
+        ];
+        collect_primitive_snaps(&overflow_scene, 1.0, (500, 500), &mut out, &mut layer_stack);
+        let ov_leaf = out[1].as_ref().expect("overflow leaf").bounds;
+        assert!(ov_leaf.x <= 28 && ov_leaf.width >= 404, "got {ov_leaf:?}");
+        let ov_shadow = DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 100.0,
+                y: 100.0,
+                width: 20.0,
+                height: 20.0,
+            },
+            clip: None,
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::WHITE,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.0,
+            corner_radii: [0.0; 4],
+            effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                box_shadow: Some(krui_style::BoxShadow {
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    blur_radius: 2e38,
+                    spread_radius: 0.0,
+                    color: Color::BLACK,
+                    inset: false,
+                }),
+                ..krui_scene::BoxEffects::default()
+            })),
+        };
+        let sh_b = primitive_bounds_px(&ov_shadow, 1.0, 500, 500).expect("shadow box bounds");
+        assert!(sh_b.width > 0 && sh_b.width < 40, "got {sh_b:?}");
     }
 }

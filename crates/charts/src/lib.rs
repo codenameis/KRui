@@ -24,6 +24,7 @@
 mod chart3d_controller;
 mod chart3d_interaction;
 mod chart3d_model;
+mod chart_canvas_widget;
 mod color_pack;
 mod controller;
 mod controller_ops;
@@ -62,6 +63,7 @@ mod theme;
 mod tooltip;
 mod viewport;
 
+pub use chart_canvas_widget::ChartCanvasWidget;
 pub use chart3d_controller::Chart3dController;
 pub use chart3d_model::{
     Bar3dData, Camera3d, CameraPreset3d, Chart3dDataset, Chart3dKind, Chart3dSpec, ColorMap3d,

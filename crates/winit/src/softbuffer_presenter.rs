@@ -7,7 +7,7 @@ use krui_renderer::{RendererBackend, TinySkiaRenderer};
 #[cfg(feature = "gpu")]
 use krui_scene::ActiveBackendKind;
 use krui_scene::{FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint};
-use krui_style::DamageRect;
+use krui_ui_types::DamageRect;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use winit::window::Window;
@@ -38,17 +38,28 @@ pub fn pack_premultiplied_rgba_to_softbuffer_u32(rgba: &[u8], dst: &mut [u32]) {
     }
 }
 
+const fn build_unpremul_recip() -> [u32; 256] {
+    let mut table = [0_u32; 256];
+    let mut a = 1_usize;
+    while a < 256 {
+        table[a] = (255_u32 << 20).div_ceil(a as u32);
+        a += 1;
+    }
+    table
+}
+
+const UNPREMUL_RECIP: [u32; 256] = build_unpremul_recip();
+
 #[inline]
 fn rgba_bytes_to_u32(r: u8, g: u8, b: u8, a: u8) -> u32 {
     match a {
         255 => ((r as u32) << 16) | ((g as u32) << 8) | (b as u32),
         0 => 0,
         alpha => {
-            let a32 = alpha as u32;
-            let half = a32 / 2;
-            let ur = ((r as u32 * 255 + half) / a32).min(255);
-            let ug = ((g as u32 * 255 + half) / a32).min(255);
-            let ub = ((b as u32 * 255 + half) / a32).min(255);
+            let recip = u64::from(UNPREMUL_RECIP[alpha as usize]);
+            let ur = (((u64::from(r) * recip + (1 << 19)) >> 20) as u32).min(255);
+            let ug = (((u64::from(g) * recip + (1 << 19)) >> 20) as u32).min(255);
+            let ub = (((u64::from(b) * recip + (1 << 19)) >> 20) as u32).min(255);
             (ur << 16) | (ug << 8) | ub
         }
     }
@@ -131,14 +142,76 @@ impl SoftbufferPresenter {
         dirty: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
     ) -> Option<FrameRenderStats> {
-        let stats = <TinySkiaRenderer as RendererBackend>::render_scene_damaged(
-            &mut self.renderer,
-            scene,
-            dirty,
-            scroll_shifts,
-        );
-        self.upload_rendered_to_surface(scene, dirty, scroll_shifts)?;
-        Some(stats)
+        let report =
+            self.renderer
+                .render_scene_damaged_with_shifts_report(scene, dirty, scroll_shifts);
+        if !report.did_full_redraw
+            && report.rendered_rects.is_empty()
+            && scroll_shifts.is_empty()
+            && self.surface_valid
+        {
+            return Some(report.stats);
+        }
+        if report.did_full_redraw {
+            self.surface_valid = false;
+        }
+        if self
+            .upload_rendered_to_surface(scene, &report.rendered_rects, scroll_shifts)
+            .is_none()
+        {
+            self.surface_valid = false;
+            return None;
+        }
+        Some(report.stats)
+    }
+
+    /// Evaluates closed-form compositor animations at `now` on CPU and presents without mutating `scene`.
+    pub fn present_scene_with_anims(
+        &mut self,
+        scene: &PaintScene,
+        layers: &krui_scene::LayerPropsTable,
+        anims: &krui_scene::CompositorAnimBatch,
+        now: krui_ui_types::Timestamp,
+    ) -> krui_renderer::ComposeOutcome {
+        let mut out = self
+            .renderer
+            .compose_scene_with_anims(scene, layers, anims, now);
+        self.surface_valid = false;
+        if self.upload_rendered_to_surface(scene, &[], &[]).is_none() {
+            out.status = krui_renderer::PresentStatus::Deferred;
+        }
+        out
+    }
+
+    /// Evaluates compositor animations at `input.now`, blitting full viewport while active
+    /// and incremental damaged rects once settled so settled layers never snap back.
+    pub fn present_scene_with_anims_damaged(
+        &mut self,
+        input: krui_renderer::CompositorSceneInput<'_>,
+        dirty: &[DamageRect],
+        scroll_shifts: &[ScrollShiftHint],
+    ) -> krui_renderer::ComposeOutcome {
+        let (mut out, report) =
+            self.renderer
+                .render_composed_damaged_report(input, dirty, scroll_shifts);
+        if !report.did_full_redraw
+            && report.rendered_rects.is_empty()
+            && scroll_shifts.is_empty()
+            && self.surface_valid
+        {
+            return out;
+        }
+        if report.did_full_redraw {
+            self.surface_valid = false;
+        }
+        if self
+            .upload_rendered_to_surface(input.scene, &report.rendered_rects, scroll_shifts)
+            .is_none()
+        {
+            self.surface_valid = false;
+            out.status = krui_renderer::PresentStatus::Deferred;
+        }
+        out
     }
 
     fn upload_rendered_to_surface(
@@ -159,17 +232,23 @@ impl SoftbufferPresenter {
         }
         let rgba = self.renderer.framebuffer_rgba()?;
         let mut buffer = self.surface.buffer_mut().ok()?;
-        let can_partial = cfg!(target_os = "windows")
-            && self.surface_valid
+        let can_partial = self.surface_valid
             && buffer.age() == 1
             && src_w == dst_w
             && src_h == dst_h
-            && scroll_shifts.is_empty();
+            && (!dirty.is_empty() || !scroll_shifts.is_empty())
+            && !damage_exceeds_partial_threshold(dst_w, dst_h, dirty);
         if can_partial
-            && blit_dirty_rects_into_surface_buffer(rgba, dst_w, dst_h, &mut buffer, dirty)
+            && apply_scroll_shifts_u32(&mut buffer, dst_w, dst_h, scroll_shifts)
+            && (dirty.is_empty()
+                || blit_dirty_rects_into_surface_buffer(rgba, dst_w, dst_h, &mut buffer, dirty))
         {
-            let rects = collect_softbuffer_damage_rects(dirty, dst_w, dst_h);
-            buffer.present_with_damage(&rects).ok()?;
+            let rects = collect_softbuffer_damage_rects(dirty, scroll_shifts, dst_w, dst_h);
+            if rects.is_empty() {
+                buffer.present().ok()?;
+            } else {
+                buffer.present_with_damage(&rects).ok()?;
+            }
             return Some(());
         }
         blit_rgba_into_surface_buffer(rgba, (src_w, src_h), &mut buffer, (dst_w, dst_h), scene);
@@ -177,6 +256,73 @@ impl SoftbufferPresenter {
         self.surface_valid = true;
         Some(())
     }
+}
+
+fn damage_exceeds_partial_threshold(w: u32, h: u32, dirty: &[DamageRect]) -> bool {
+    if w == 0 || h == 0 {
+        return true;
+    }
+    if dirty.is_empty() {
+        return false;
+    }
+    let fb_area = u64::from(w) * u64::from(h);
+    let dmg_area: u64 = dirty.iter().map(|r| r.clamp_to(w, h).area()).sum();
+    dmg_area.saturating_mul(100) >= fb_area.saturating_mul(SOFTBUFFER_FULL_REDRAW_PCT)
+}
+
+pub(crate) fn apply_scroll_shifts_u32(
+    dst: &mut [u32],
+    w: u32,
+    h: u32,
+    shifts: &[ScrollShiftHint],
+) -> bool {
+    if shifts.is_empty() {
+        return true;
+    }
+    let stride = w as usize;
+    if dst.len() < stride.saturating_mul(h as usize) {
+        return false;
+    }
+    for &hint in shifts {
+        if hint.dx_px != 0 && hint.dy_px != 0 {
+            return false;
+        }
+        let clip = hint.clip_rect_px.clamp_to(w, h);
+        if clip.is_empty() || (hint.dx_px == 0 && hint.dy_px == 0) {
+            continue;
+        }
+        let abs_dx = hint.dx_px.unsigned_abs();
+        let abs_dy = hint.dy_px.unsigned_abs();
+        if abs_dx >= clip.width || abs_dy >= clip.height {
+            return false;
+        }
+        let (src_x, dst_x) = if hint.dx_px < 0 {
+            (clip.x + abs_dx, clip.x)
+        } else {
+            (clip.x, clip.x + abs_dx)
+        };
+        let (src_y, dst_y) = if hint.dy_px < 0 {
+            (clip.y + abs_dy, clip.y)
+        } else {
+            (clip.y, clip.y + abs_dy)
+        };
+        let copy_w = (clip.width - abs_dx) as usize;
+        let copy_h = clip.height - abs_dy;
+        if dst_y <= src_y {
+            for row in 0..copy_h {
+                let s = (src_y + row) as usize * stride + src_x as usize;
+                let d = (dst_y + row) as usize * stride + dst_x as usize;
+                dst.copy_within(s..s + copy_w, d);
+            }
+        } else {
+            for row in (0..copy_h).rev() {
+                let s = (src_y + row) as usize * stride + src_x as usize;
+                let d = (dst_y + row) as usize * stride + dst_x as usize;
+                dst.copy_within(s..s + copy_w, d);
+            }
+        }
+    }
+    true
 }
 
 pub(crate) fn blit_dirty_rects_into_surface_buffer(
@@ -214,9 +360,16 @@ pub(crate) fn blit_dirty_rects_into_surface_buffer(
     true
 }
 
-fn collect_softbuffer_damage_rects(dirty: &[DamageRect], w: u32, h: u32) -> Vec<softbuffer::Rect> {
+fn collect_softbuffer_damage_rects(
+    dirty: &[DamageRect],
+    scroll_shifts: &[ScrollShiftHint],
+    w: u32,
+    h: u32,
+) -> Vec<softbuffer::Rect> {
     dirty
         .iter()
+        .copied()
+        .chain(scroll_shifts.iter().map(|s| s.clip_rect_px))
         .filter_map(|raw| {
             let r = raw.clamp_to(w, h);
             let width = NonZeroU32::new(r.width)?;
@@ -280,11 +433,11 @@ impl DesktopWindowPresenter {
         width: u32,
         height: u32,
         limits: GpuResourceLimits,
-        pacing: krui_style::FramePacingMode,
+        pacing: krui_ui_types::FramePacingMode,
     ) -> Option<Self> {
         #[cfg(feature = "gpu")]
         if renderer.backend_kind() == ActiveBackendKind::Wgpu
-            && let Some(wgpu_presenter) = WindowSurfacePresenter::try_new_with_config(
+            && let Some(mut wgpu_presenter) = WindowSurfacePresenter::try_new_with_config(
                 window.clone(),
                 renderer.gpu_context(),
                 krui_renderer::SurfacePresenterConfig {
@@ -296,6 +449,7 @@ impl DesktopWindowPresenter {
                 },
             )
         {
+            wgpu_presenter.prewarm();
             return Some(Self::Wgpu(Box::new(wgpu_presenter)));
         }
         #[cfg(not(feature = "gpu"))]
@@ -312,16 +466,16 @@ impl DesktopWindowPresenter {
         }
     }
 
-    pub(crate) fn present_scene_damaged(
+    pub(crate) fn present_scene_with_anims_damaged(
         &mut self,
-        scene: &PaintScene,
+        input: krui_renderer::CompositorSceneInput<'_>,
         dirty: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
-    ) -> Option<FrameRenderStats> {
+    ) -> krui_renderer::ComposeOutcome {
         match self {
             #[cfg(feature = "gpu")]
-            Self::Wgpu(p) => p.present_scene_damaged(scene, dirty, scroll_shifts),
-            Self::Softbuffer(p) => p.present_scene_damaged(scene, dirty, scroll_shifts),
+            Self::Wgpu(p) => p.present_scene_with_anims_damaged(input, dirty, scroll_shifts),
+            Self::Softbuffer(p) => p.present_scene_with_anims_damaged(input, dirty, scroll_shifts),
         }
     }
 
@@ -335,6 +489,24 @@ impl DesktopWindowPresenter {
             #[cfg(feature = "gpu")]
             Self::Wgpu(p) => p.trim_idle_resources(),
             Self::Softbuffer(p) => p.trim_idle_resources(),
+        }
+    }
+
+    pub(crate) fn needs_prewarm(&self) -> bool {
+        #[cfg(feature = "gpu")]
+        {
+            matches!(self, Self::Wgpu(p) if p.needs_prewarm())
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn prewarm(&mut self) {
+        #[cfg(feature = "gpu")]
+        if let Self::Wgpu(p) = self {
+            p.prewarm();
         }
     }
 
@@ -388,5 +560,30 @@ mod tests {
         let mut full_dst = vec![0_u32; px_count];
         pack_premultiplied_rgba_to_softbuffer_u32(&next_rgba, &mut full_dst);
         assert_eq!(partial_dst, full_dst);
+    }
+
+    #[test]
+    fn unpremul_recip_is_bit_exact_and_scroll_shift_moves_pixels() {
+        for a in 1_u32..=255 {
+            let half = a / 2;
+            for c in 0..=a {
+                let exact = ((c * 255 + half) / a).min(255);
+                let fast = (((u64::from(c) * u64::from(UNPREMUL_RECIP[a as usize]) + (1 << 19))
+                    >> 20) as u32)
+                    .min(255);
+                assert_eq!(fast, exact, "a={a} c={c}");
+            }
+        }
+        let (w, h) = (8_u32, 6_u32);
+        let mut buf: Vec<u32> = (0..(w * h)).collect();
+        let shift = ScrollShiftHint {
+            clip_rect_px: DamageRect::new(1, 1, 6, 4),
+            dx_px: 0,
+            dy_px: -1,
+        };
+        assert!(apply_scroll_shifts_u32(&mut buf, w, h, &[shift]));
+        assert_eq!(buf[(w + 2) as usize], 2 * w + 2);
+        assert_eq!(buf[(3 * w + 2) as usize], 4 * w + 2);
+        assert_eq!(buf[2], 2);
     }
 }

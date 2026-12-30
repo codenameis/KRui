@@ -9,7 +9,6 @@ use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{A11yId, ButtonKind, InputKind, NodeId, ViewTreeInner};
 use krui_a11y::SemanticRole;
 use krui_style::sanitize_untrusted_text;
-use krui_ui_types::{decode_svg_data_uri, parse_svg_markup_to_template};
 
 pub(super) fn sync_img_src_attr(
     inner: &mut ViewTreeInner,
@@ -19,26 +18,27 @@ pub(super) fn sync_img_src_attr(
     if let Some(src) = value.map(str::trim).filter(|s| !s.is_empty()) {
         if krui_ui_types::is_data_uri(src) {
             let prev = crate::view_tree::media_nodes::cancel_img_load(inner, node_id);
-            if let Some(markup) = decode_svg_data_uri(src) {
-                match parse_svg_markup_to_template(&markup) {
-                    Ok(tpl) => {
-                        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
-                        inner.ensure_media(node_id).svg_template = Some(tpl);
-                    }
-                    Err(err) => {
-                        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
-                        crate::view_tree::media_nodes::record_media_err(inner, node_id, err);
-                    }
-                }
-            } else {
-                crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
-                crate::view_tree::media_nodes::record_media_err(
-                    inner,
-                    node_id,
-                    "Unsupported data: URI for <img> source".to_string(),
+            let media = inner.ensure_media(node_id);
+            media.loaded_src_key = Some(src.to_owned());
+            let req_seq = media.load_request_seq;
+            let cold_key =
+                crate::view_tree::dom::dom_store::components::BytesImageCacheKey::from_bytes(
+                    src.as_bytes(),
                 );
-            }
-            inner.mark_node_structure_dirty(node_id);
+            inner.enqueue_cold(
+                crate::view_tree::cold_queue::ColdKey::SvgDataUri(cold_key),
+                crate::view_tree::cold_queue::ColdPriority::Visible,
+                crate::view_tree::cold_queue::ColdPayload::SvgDataUri {
+                    targets: vec![crate::view_tree::cold_queue::ColdMediaTarget {
+                        node_id,
+                        req_seq,
+                        seq_kind: crate::view_tree::cold_queue::MediaSeqKind::ImageLoad,
+                        cancelled: None,
+                    }],
+                    uri: src.to_owned(),
+                    cache_key: None,
+                },
+            );
             return prev.map_or(
                 AttrDeferredCallbacks::None,
                 AttrDeferredCallbacks::DisposeScope,
@@ -53,18 +53,6 @@ pub(super) fn sync_img_src_attr(
         AttrDeferredCallbacks::None,
         AttrDeferredCallbacks::DisposeScope,
     )
-}
-
-fn node_has_active_ime(inner: &ViewTreeInner, node_id: NodeId) -> bool {
-    inner
-        .dom
-        .sparse()
-        .text_edits
-        .get(&node_id)
-        .is_some_and(|e| {
-            !e.ime_state.preedit.is_empty() || e.ime_state.pending_blur_commit.is_some()
-        })
-        || inner.interaction.ime_target() == Some(node_id)
 }
 
 pub(super) fn sync_value_attr(
@@ -89,8 +77,31 @@ pub(super) fn sync_value_attr(
         sanitize_untrusted_text(raw_value)
     };
     let same_text = inner.node(node_id).is_some_and(|n| n.text == clean);
-    let had_ime = node_has_active_ime(inner, node_id);
-    if same_text && !had_ime {
+    if same_text {
+        // [Domain Why]: Preserve `pending_blur_commit` and `ime_target` across same-value
+        // controlled `:value` syncs so late commits stay scoped to the original input, while
+        // still clearing stale active preedit as asserted by round10 regressions.
+        let cleared_preedit = inner
+            .dom
+            .sparse_mut()
+            .text_edits
+            .get_mut(&node_id)
+            .is_some_and(|ed| {
+                if !ed.ime_state.preedit.is_empty() || ed.ime_state.preedit_cursor.is_some() {
+                    ed.ime_state.preedit.clear();
+                    ed.ime_state.preedit_cursor = None;
+                    true
+                } else {
+                    false
+                }
+            });
+        if cleared_preedit {
+            if let Some(node) = inner.node_mut(node_id) {
+                node.set_text_dirty(true);
+            }
+            sync_node_text_context(inner, node_id);
+            inner.mark_node_structure_dirty(node_id);
+        }
         return;
     }
     if role.is_some_and(|r| r.is_text_editable())

@@ -28,13 +28,13 @@ fn resolve_box_lut_aux(
     luts: &mut GradientLutCache,
     spec: &BoxInstanceSpec,
     env: &RecordEnv<'_>,
-) -> AuxBinding {
+) -> (AuxBinding, f32) {
     match crate::sdf_instance::box_gradient_lut(spec) {
         Some((stops, span)) => {
-            let bg = luts.get_or_upload(env.ctx, stops, span);
-            AuxBinding::Custom(segment.intern_aux_bg(bg))
+            let (bg, lut_v) = luts.get_or_upload(env.ctx, stops, span);
+            (AuxBinding::Custom(segment.intern_aux_bg(bg)), lut_v)
         }
-        None => AuxBinding::Dummy,
+        None => (AuxBinding::Dummy, 0.0),
     }
 }
 
@@ -58,8 +58,11 @@ fn push_spec_box(
         }
         LeanEncodeResult::Empty => {}
         LeanEncodeResult::Fallback => {
-            if let Some(inst) = SdfQuadInstance::styled_box(spec, env.sf) {
-                let aux = resolve_box_lut_aux(segment, luts, spec, env);
+            if let Some(mut inst) = SdfQuadInstance::styled_box(spec, env.sf) {
+                let (aux, lut_v) = resolve_box_lut_aux(segment, luts, spec, env);
+                if aux != AuxBinding::Dummy {
+                    inst.extra_params[3] = lut_v;
+                }
                 segment.push_sdf(
                     target_id,
                     initialized,
@@ -171,7 +174,7 @@ pub(crate) fn ensure_stencil_target_if_needed(
     res.stencil_target = Some(((vw, vh), tex, view));
 }
 
-/// Tessellates `cp` into `segment` and returns `(base_vertex, index_range)`.
+/// Tessellates `cp` (cached per surface by `Weak<[PathSegment]>`) into `segment` and returns `(base_vertex, index_range)`.
 pub(crate) fn tessellate_clip_path_mask(
     segment: &mut EncoderSegment,
     cp: &ResolvedClipPath,
@@ -179,38 +182,39 @@ pub(crate) fn tessellate_clip_path_mask(
     counters: &mut RecordCounters,
 ) -> Option<(i32, Range<u32>)> {
     let sf = env.sf;
-    let phys_tx = Affine2::scale(sf.surface_scale, sf.surface_scale) * cp.transform;
-    let lyon_path = build_custom_lyon_path(&cp.segments, phys_tx);
-    let mut tmp: VertexBuffers<GpuVertex, u32> = VertexBuffers::new();
-    let mut fill_tess = FillTessellator::new();
-    let rule = match cp.fill_rule {
-        ClipFillRule::NonZero => FillRule::NonZero,
-        ClipFillRule::EvenOdd => FillRule::EvenOdd,
-    };
-    let opts = FillOptions::tolerance(AA_TOLERANCE_PHYS_PX).with_fill_rule(rule);
-    fill_tess
-        .tessellate_path(
-            &lyon_path,
-            &opts,
-            &mut BuffersBuilder::new(&mut tmp, |v: FillVertex| {
-                let p = v.position();
-                GpuVertex {
-                    position: to_ndc(p.x, p.y, sf.phys_w, sf.phys_h),
-                    uv: [0.0, 0.0],
-                    color: [1.0; 4],
-                }
-            }),
-        )
-        .ok()?;
-    if tmp.indices.is_empty()
-        || !counters.try_reserve(tmp.vertices.len(), tmp.indices.len(), &env.limits)
-    {
+    let (verts, indices) = segment.clip_path_cache.get_or_tessellate(cp, sf, || {
+        let phys_tx = Affine2::scale(sf.surface_scale, sf.surface_scale) * cp.transform;
+        let lyon_path = build_custom_lyon_path(&cp.segments, phys_tx);
+        let mut tmp: VertexBuffers<GpuVertex, u32> = VertexBuffers::new();
+        let mut fill_tess = FillTessellator::new();
+        let rule = match cp.fill_rule {
+            ClipFillRule::NonZero => FillRule::NonZero,
+            ClipFillRule::EvenOdd => FillRule::EvenOdd,
+        };
+        let opts = FillOptions::tolerance(AA_TOLERANCE_PHYS_PX).with_fill_rule(rule);
+        fill_tess
+            .tessellate_path(
+                &lyon_path,
+                &opts,
+                &mut BuffersBuilder::new(&mut tmp, |v: FillVertex| {
+                    let p = v.position();
+                    GpuVertex {
+                        position: to_ndc(p.x, p.y, sf.phys_w, sf.phys_h),
+                        uv: [0.0, 0.0],
+                        color: [1.0; 4],
+                    }
+                }),
+            )
+            .ok()?;
+        (!tmp.indices.is_empty()).then_some((tmp.vertices, tmp.indices))
+    })?;
+    if !counters.try_reserve(verts.len(), indices.len(), &env.limits) {
         return None;
     }
     let base_v = segment.canvas_verts.len() as i32;
     let start_i = segment.canvas_indices.len() as u32;
-    segment.canvas_verts.extend(tmp.vertices);
-    segment.canvas_indices.extend(tmp.indices);
+    segment.canvas_verts.extend_from_slice(verts);
+    segment.canvas_indices.extend_from_slice(indices);
     Some((base_v, start_i..segment.canvas_indices.len() as u32))
 }
 
@@ -493,6 +497,8 @@ fn draw_stencil_mask_and_quad<'a>(
     rpass.set_bind_group(0, atlas_bg, &[]);
     rpass.set_bind_group(1, aux_bg, &[]);
     rpass.set_vertex_buffer(0, sdf_buf.slice(0..sdf_bytes));
+    crate::hot_path_counters::record_render_pass();
+    crate::hot_path_counters::record_draw_call();
     rpass.draw(0..6, sdf_idx..sdf_idx + 1);
 }
 
@@ -545,7 +551,7 @@ pub(crate) fn pop_layer_into_parent(
                         src_target_id: 1 + pool_idx,
                         vp_size: env.vp_size,
                         box_bounds: b,
-                        blur_phys_px: popped.filter.blur_px * env.sf.surface_scale,
+                        blur_phys_px: popped.filter.blur_px.clamp(0.0, 64.0) * env.sf.surface_scale,
                         uniform_align: env.ctx.blur_uniform_align,
                     },
                     &mut segment.blur_uniform_bytes,

@@ -5,7 +5,8 @@
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, BoxShadow, Color, DamageRect};
+use krui_style::{Affine2, BoxShadow, Color};
+use krui_ui_types::DamageRect;
 use krui_ui_types::{CanvasCommand, PathSegment};
 
 fn styled_box(
@@ -14,23 +15,22 @@ fn styled_box(
     opacity: f32,
     box_shadow: Option<BoxShadow>,
 ) -> DrawPrimitive {
+    let effects = box_shadow.map(|bs| {
+        std::sync::Arc::new(krui_scene::BoxEffects {
+            box_shadow: Some(bs),
+            ..krui_scene::BoxEffects::default()
+        })
+    });
     DrawPrimitive::StyledBox {
         rect,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform,
         opacity,
         background_color: Color::rgb(20, 120, 220),
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow,
-        backdrop_blur_px: 0.0,
+        effects,
     }
 }
 
@@ -119,8 +119,6 @@ fn tiny_skia_extreme_coords_and_non_finite_canvas_path_do_not_panic() {
             height: 64.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: vec![CanvasCommand::FillPath {
@@ -201,35 +199,32 @@ fn tiny_skia_stacked_gradients_apply_group_opacity_without_double_blend() {
             height: 64.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 0.5,
         background_color: Color::TRANSPARENT,
-        background_gradient: Some(krui_style::LinearGradient::two_stop(
-            180.0,
-            Color::rgb(255, 0, 0),
-            Color::rgb(255, 0, 0),
-        )),
-        radial_gradient: Some(krui_scene::ResolvedRadialGradient {
-            center_dx: 0.0,
-            center_dy: 0.0,
-            radius_x: 32.0,
-            radius_y: 32.0,
-            inner_color: Color::rgb(0, 0, 255),
-            outer_color: Color::rgb(0, 0, 255),
-            inner_stop: 0.0,
-            outer_stop: 1.0,
-            extra_stops: krui_style::GradientStopsRef::Empty,
-            repeating: false,
-        }),
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            background_gradient: Some(krui_style::LinearGradient::two_stop(
+                180.0,
+                Color::rgb(255, 0, 0),
+                Color::rgb(255, 0, 0),
+            )),
+            radial_gradient: Some(krui_scene::ResolvedRadialGradient {
+                center_dx: 0.0,
+                center_dy: 0.0,
+                radius_x: 32.0,
+                radius_y: 32.0,
+                inner_color: Color::rgb(0, 0, 255),
+                outer_color: Color::rgb(0, 0, 255),
+                inner_stop: 0.0,
+                outer_stop: 1.0,
+                extra_stops: krui_style::GradientStopsRef::Empty,
+                repeating: false,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     let mut r = TinySkiaRenderer::new(64, 64, GpuResourceLimits::default());
     let _ = r.render_scene(&scene);
@@ -254,28 +249,24 @@ fn round10_repeating_two_stop_linear_reversed_radial_and_clamped_damage_dim() {
             height: 20.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::TRANSPARENT,
-        background_gradient: Some(krui_style::LinearGradient {
-            repeating: true,
-            angle_deg: 90.0,
-            stop_positions: [0.0, 0.0, 0.25],
-            start_color: Color::rgb(255, 0, 0),
-            mid_color: None,
-            end_color: Color::rgb(0, 0, 255),
-            extra_stops: krui_style::GradientStopsRef::Empty,
-        }),
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            background_gradient: Some(krui_style::LinearGradient {
+                repeating: true,
+                angle_deg: 90.0,
+                stop_positions: [0.0, 0.0, 0.25],
+                start_color: Color::rgb(255, 0, 0),
+                mid_color: None,
+                end_color: Color::rgb(0, 0, 255),
+                extra_stops: krui_style::GradientStopsRef::Empty,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     let mut r = TinySkiaRenderer::new(100, 20, GpuResourceLimits::default());
     let _ = r.render_scene(&scene);
@@ -307,8 +298,6 @@ fn round10_reversed_radial_and_clamped_damage_dim() {
             height: 64.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: std::sync::Arc::from(vec![CanvasCommand::FillGradient {
@@ -377,8 +366,6 @@ fn round11_offcenter_reversed_radial_inset_group_and_infinite_thresholds() {
             height: 64.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         commands: std::sync::Arc::from(vec![CanvasCommand::FillGradient {
@@ -432,46 +419,45 @@ fn round11_inset_shadow_group_opacity_and_infinite_blur_guard() {
             height: 48.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 0.5,
         background_color: Color::rgb(255, 0, 0),
-        background_gradient: Some(krui_style::LinearGradient {
-            repeating: false,
-            angle_deg: 0.0,
-            stop_positions: [0.0, 0.5, 1.0],
-            start_color: Color::rgb(255, 0, 0),
-            mid_color: None,
-            end_color: Color::rgb(255, 0, 0),
-            extra_stops: krui_style::GradientStopsRef::Empty,
-        }),
-        radial_gradient: Some(krui_scene::ResolvedRadialGradient {
-            center_dx: 0.0,
-            center_dy: 0.0,
-            radius_x: 32.0,
-            radius_y: 32.0,
-            inner_color: Color::rgb(255, 0, 0),
-            outer_color: Color::rgb(255, 0, 0),
-            inner_stop: 0.0,
-            outer_stop: 1.0,
-            extra_stops: krui_style::GradientStopsRef::Empty,
-            repeating: false,
-        }),
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 4.0,
         corner_radii: [4.0; 4],
-        box_shadow: Some(krui_style::BoxShadow {
-            offset_x: 0.0,
-            offset_y: 0.0,
-            blur_radius: 0.0,
-            spread_radius: 48.0,
-            color: Color::rgb(0, 0, 255),
-            inset: true,
-        }),
-        backdrop_blur_px: f32::INFINITY,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            background_gradient: Some(krui_style::LinearGradient {
+                repeating: false,
+                angle_deg: 0.0,
+                stop_positions: [0.0, 0.5, 1.0],
+                start_color: Color::rgb(255, 0, 0),
+                mid_color: None,
+                end_color: Color::rgb(255, 0, 0),
+                extra_stops: krui_style::GradientStopsRef::Empty,
+            }),
+            radial_gradient: Some(krui_scene::ResolvedRadialGradient {
+                center_dx: 0.0,
+                center_dy: 0.0,
+                radius_x: 32.0,
+                radius_y: 32.0,
+                inner_color: Color::rgb(255, 0, 0),
+                outer_color: Color::rgb(255, 0, 0),
+                inner_stop: 0.0,
+                outer_stop: 1.0,
+                extra_stops: krui_style::GradientStopsRef::Empty,
+                repeating: false,
+            }),
+            box_shadow: Some(krui_style::BoxShadow {
+                offset_x: 0.0,
+                offset_y: 0.0,
+                blur_radius: 0.0,
+                spread_radius: 48.0,
+                color: Color::rgb(0, 0, 255),
+                inset: true,
+            }),
+            backdrop_blur_px: f32::INFINITY,
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     let mut gr = TinySkiaRenderer::new(64, 64, GpuResourceLimits::default());
     let _ = gr.render_scene(&grp);
@@ -496,28 +482,24 @@ fn round12_renderer_gradients_and_canvas_bounds() {
             height: 20.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::TRANSPARENT,
-        background_gradient: Some(krui_style::LinearGradient {
-            repeating: true,
-            angle_deg: 90.0,
-            stop_positions: [0.25, f32::NAN, 0.5],
-            start_color: Color::rgb(255, 0, 0),
-            mid_color: None,
-            end_color: Color::rgb(0, 0, 255),
-            extra_stops: krui_style::GradientStopsRef::Empty,
-        }),
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            background_gradient: Some(krui_style::LinearGradient {
+                repeating: true,
+                angle_deg: 90.0,
+                stop_positions: [0.25, f32::NAN, 0.5],
+                start_color: Color::rgb(255, 0, 0),
+                mid_color: None,
+                end_color: Color::rgb(0, 0, 255),
+                extra_stops: krui_style::GradientStopsRef::Empty,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     let mut lr = TinySkiaRenderer::new(100, 20, GpuResourceLimits::default());
     let _ = lr.render_scene(&lin);
@@ -536,26 +518,22 @@ fn round12_renderer_gradients_and_canvas_bounds() {
             height: 32.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::TRANSPARENT,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: Some(krui_scene::ResolvedConicGradient {
-            from_angle_deg: 0.0,
-            center_dx: 0.0,
-            center_dy: 0.0,
-            repeating: true,
-            stops: krui_style::GradientStopsRef::Empty,
-        }),
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            conic_gradient: Some(krui_scene::ResolvedConicGradient {
+                from_angle_deg: 0.0,
+                center_dx: 0.0,
+                center_dy: 0.0,
+                repeating: true,
+                stops: krui_style::GradientStopsRef::Empty,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     let mut cr = TinySkiaRenderer::new(32, 32, GpuResourceLimits::default());
     let _ = cr.render_scene(&conic);
@@ -574,33 +552,32 @@ fn round14_renderer_wave_c_regressions() {
             width: 100.0,
             height: 100.0,
         },
-        clip: Some(LayoutRect {
-            x: 0.0,
-            y: 0.0,
-            width: 20.0,
-            height: 20.0,
-        }),
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
+        clip: Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 20.0,
+                height: 20.0,
+            },
+            [0.0; 4],
+        ))),
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::rgb(255, 0, 0),
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: Some(krui_style::BoxShadow {
-            offset_x: f32::NAN,
-            offset_y: 0.0,
-            blur_radius: 4.0,
-            spread_radius: f32::NAN,
-            color: Color::BLACK,
-            inset: false,
-        }),
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            box_shadow: Some(krui_style::BoxShadow {
+                offset_x: f32::NAN,
+                offset_y: 0.0,
+                blur_radius: 4.0,
+                spread_radius: f32::NAN,
+                color: Color::BLACK,
+                inset: false,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     let mut r = TinySkiaRenderer::new(100, 100, GpuResourceLimits::default());
     let _ = r.render_scene(&scene);

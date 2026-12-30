@@ -16,7 +16,7 @@ pub use self::commands::CanvasCommand;
 pub use self::paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
 use self::paint::{CanvasState, rect_to_path_segments, scale_color_alpha};
 pub use self::primitives::{
-    CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment, Size,
+    CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment, RedrawToken, Size,
 };
 use krui_style::{Affine2, Color};
 use std::rc::Rc;
@@ -38,6 +38,28 @@ impl CanvasDraw {
     /// Invokes the underlying drawing callback with `ctx` and its current layout `size`.
     pub fn draw(&self, ctx: &mut CanvasContext2D, size: Size) {
         (self.cb)(ctx, size);
+    }
+}
+
+impl Default for CanvasDraw {
+    fn default() -> Self {
+        Self::new(|_, _| {})
+    }
+}
+
+impl PartialEq for CanvasDraw {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.cb, &other.cb)
+    }
+}
+
+impl Eq for CanvasDraw {}
+
+impl std::fmt::Debug for CanvasDraw {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("CanvasDraw")
+            .field(&Rc::as_ptr(&self.cb))
+            .finish()
     }
 }
 

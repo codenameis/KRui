@@ -6,13 +6,27 @@ use super::tiny_skia_prim::{
 };
 use krui_style::{Affine2, BoxShadow, Color};
 
+const MAX_FINITE_SHADOW_COORD: f32 = 1e30;
+
+#[inline]
+pub(super) fn shadow_metrics_in_bounds(s: BoxShadow) -> bool {
+    s.blur_radius.is_finite()
+        && s.blur_radius.abs() <= MAX_FINITE_SHADOW_COORD
+        && s.spread_radius.is_finite()
+        && s.spread_radius.abs() <= MAX_FINITE_SHADOW_COORD
+        && s.offset_x.is_finite()
+        && s.offset_x.abs() <= MAX_FINITE_SHADOW_COORD
+        && s.offset_y.is_finite()
+        && s.offset_y.abs() <= MAX_FINITE_SHADOW_COORD
+}
+
 pub(super) fn render_box_shadow_skia(
     pixmap: &mut tiny_skia::Pixmap,
     shadow_cache: &mut super::tiny_skia_shadow_cache::ShadowPatchCache,
     ctx: &SkiaBoxEffectCtx<'_>,
     shadow: BoxShadow,
 ) {
-    if shadow.color.a == 0 || ctx.opacity <= 0.0 {
+    if shadow.color.a == 0 || ctx.opacity <= 0.0 || !shadow_metrics_in_bounds(shadow) {
         return;
     }
     if shadow_cache.try_draw_cached(pixmap, ctx, shadow) {

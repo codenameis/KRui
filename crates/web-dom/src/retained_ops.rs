@@ -6,59 +6,64 @@ use crate::tree::WebDomTree;
 impl WebDomTree {
     /// Registers a scoped stylesheet once per unique `scope_key`, returning `true` when inserted.
     pub fn register_scoped_stylesheet(&mut self, scope_key: &'static str, css: &str) -> bool {
-        let mut guard = self.inner.borrow_mut();
-        if !guard.registered_scopes.insert(scope_key) {
+        if !self.inner.borrow_mut().registered_scopes.insert(scope_key) {
             return false;
         }
-        guard.backend.inject_stylesheet(css, false);
+        self.run_backend_unborrowed(|backend| backend.inject_stylesheet(css, false));
         true
     }
 
     /// Creates a retained HTML or SVG element under `parent` and records form-value control semantics.
     pub fn create_html_element(&mut self, parent: Option<DomNodeId>, tag: &str) -> DomNodeId {
-        let is_value_control = matches!(tag, "input" | "textarea" | "select");
-        let is_svg = tag == "svg"
-            || parent.is_some_and(|pid| {
-                self.inner
-                    .borrow()
-                    .nodes
-                    .get(&pid)
-                    .is_some_and(|m| m.kind == crate::tree::DomNodeKind::Svg)
-            });
-        let id = {
-            let mut guard = self.inner.borrow_mut();
+        let kind = if matches!(tag, "input" | "textarea" | "select") {
+            crate::tree::DomNodeKind::ValueControl
+        } else {
+            crate::tree::DomNodeKind::Html
+        };
+        self.with_inner_unborrowed(|guard| {
+            let is_svg = tag == "svg"
+                || parent.is_some_and(|pid| {
+                    guard
+                        .nodes
+                        .get(&pid)
+                        .is_some_and(|m| m.kind == crate::tree::DomNodeKind::Svg)
+                });
             let id = if is_svg {
                 guard.backend.create_svg_element(tag)
             } else {
                 guard.backend.create_element(tag)
             };
+            let node_kind = if is_svg {
+                crate::tree::DomNodeKind::Svg
+            } else {
+                kind
+            };
+            crate::tree::record_created_node_locked(guard, id, parent, node_kind, None);
             guard.backend.append_child(parent, id);
             id
-        };
-        self.record_created_node(id, parent, is_value_control, None);
-        if is_svg && let Some(meta) = self.inner.borrow_mut().nodes.get_mut(&id) {
-            meta.kind = crate::tree::DomNodeKind::Svg;
-        }
-        id
+        })
     }
 
     /// Creates a zero-box comment anchor under `parent` for `<template if>` / `<template each>`.
     pub fn create_anchor_node(&mut self, parent: Option<DomNodeId>) -> DomNodeId {
-        let id = {
-            let mut guard = self.inner.borrow_mut();
+        self.with_inner_unborrowed(|guard| {
             let id = guard.backend.create_comment("anchor");
+            crate::tree::record_created_node_locked(
+                guard,
+                id,
+                parent,
+                crate::tree::DomNodeKind::Html,
+                None,
+            );
             guard.backend.append_child(parent, id);
             id
-        };
-        self.record_created_node(id, parent, false, None);
-        id
+        })
     }
 
     /// Removes an HTML attribute from `id` and syncs live IDL properties (`value`, `checked`, `disabled`, `id`).
     pub fn remove_node_attr(&mut self, id: DomNodeId, name: &str) {
         let low = name.to_ascii_lowercase();
-        let (prev_id, slots) = {
-            let mut guard = self.inner.borrow_mut();
+        self.with_inner_unborrowed(|guard| {
             let mut keep_attr = false;
             match low.as_str() {
                 "value" => guard.backend.set_input_value(id, ""),
@@ -68,23 +73,19 @@ impl WebDomTree {
                     if let Some(m) = guard.nodes.get_mut(&id) {
                         m.static_classes.clear();
                     }
-                    keep_attr = crate::bindings::sync_node_classes_locked(&mut guard, id);
+                    keep_attr = crate::bindings::sync_node_classes_locked(guard, id);
                 }
                 _ => {}
             }
             if !keep_attr {
                 guard.backend.remove_attr(id, &low);
             }
-            let prev = if low == "id" {
-                guard.nodes.get_mut(&id).and_then(|m| m.html_id.take())
-            } else {
-                None
-            };
-            (prev, std::rc::Rc::clone(&guard.slots))
-        };
-        if prev_id.is_some() {
-            crate::slots::notify_slot_unmounting(&slots, id);
-        }
+            if low == "id"
+                && let Some(m) = guard.nodes.get_mut(&id)
+            {
+                m.html_id = None;
+            }
+        });
     }
 
     /// Sets or updates a CSS custom property (`--name`) on `id`.
@@ -143,10 +144,7 @@ impl WebDomTree {
                     || is_bad_unicode(c)
             });
         if valid_name && safe_value {
-            self.inner
-                .borrow_mut()
-                .backend
-                .set_style_property(id, name, value);
+            self.run_backend_unborrowed(|backend| backend.set_style_property(id, name, value));
         }
     }
 

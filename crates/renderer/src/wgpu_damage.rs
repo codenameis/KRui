@@ -6,7 +6,8 @@ use crate::damage_expand::{
 };
 use krui_scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect};
+use krui_style::{Affine2, Color};
+use krui_ui_types::DamageRect;
 
 const FULL_REDRAW_AREA_PCT: u64 = 65;
 const MAX_GPU_DAMAGE_RECTS: usize = 8;
@@ -29,17 +30,8 @@ fn collect_external_texture_damage(
     out: &mut Vec<DamageRect>,
 ) {
     for prim in prims {
-        if let DrawPrimitive::Image {
-            rect,
-            transform,
-            opacity,
-            source: krui_ui_types::ImageSource::External { .. },
-            ..
-        } = prim
-            && opacity.is_finite()
-            && *opacity > 0.0
-        {
-            let bounds = transform_bounds_px(*rect, *transform, 3.0, scale, vp);
+        if let Some((rect, transform)) = prim.external_image_rect_and_transform() {
+            let bounds = transform_bounds_px(rect, transform, 3.0, scale, vp);
             if !bounds.is_empty() {
                 out.push(bounds);
             }
@@ -128,47 +120,44 @@ fn primitive_overlaps_rect(
     scale: f32,
     vp: (u32, u32),
 ) -> bool {
-    let bounds = match prim {
-        DrawPrimitive::StyledBox {
+    let bounds = match prim.bounds_kind() {
+        krui_scene::PrimBoundsKind::StyledBox {
             rect,
             transform,
             box_shadow,
             backdrop_blur_px,
             ..
         } => {
-            let local_sh = local_box_shadow_pad(*box_shadow);
-            let blur_pad = if backdrop_blur_px.is_finite() && *backdrop_blur_px > 0.5 {
-                dual_kawase_blur_pad_px(*backdrop_blur_px, scale) + 4.0
+            let local_sh = local_box_shadow_pad(box_shadow);
+            let blur_pad = if backdrop_blur_px.is_finite() && backdrop_blur_px > 0.5 {
+                dual_kawase_blur_pad_px(backdrop_blur_px, scale) + 4.0
             } else {
                 0.0
             };
-            transform_padded_bounds_px(*rect, local_sh, *transform, 3.0 + blur_pad, vp, scale)
+            transform_padded_bounds_px(rect, local_sh, transform, 3.0 + blur_pad, vp, scale)
         }
-        DrawPrimitive::Image {
-            rect, transform, ..
-        } => transform_bounds_px(*rect, *transform, 3.0, scale, vp),
-        DrawPrimitive::TextGlyphs {
+        krui_scene::PrimBoundsKind::Image { rect, transform } => {
+            transform_bounds_px(rect, transform, 3.0, scale, vp)
+        }
+        krui_scene::PrimBoundsKind::TextGlyphs {
             origin_x,
             origin_y,
             transform,
             glyphs,
-            ..
         } => {
-            let Some(r) = glyph_batch_bounds(*origin_x, *origin_y, glyphs, scale) else {
+            let Some(r) = glyph_batch_bounds(origin_x, origin_y, glyphs, scale) else {
                 return false;
             };
-            transform_bounds_px(r, *transform, 3.0, scale, vp)
+            transform_bounds_px(r, transform, 3.0, scale, vp)
         }
-        DrawPrimitive::CanvasBatch {
+        krui_scene::PrimBoundsKind::CanvasBatch {
             viewport,
             transform,
-            ..
-        } => transform_bounds_px(*viewport, *transform, 3.0, scale, vp),
-        DrawPrimitive::PushLayer {
+        } => transform_bounds_px(viewport, transform, 3.0, scale, vp),
+        krui_scene::PrimBoundsKind::PushLayer {
             bounds,
             perspective,
             filter,
-            ..
         } => {
             let pad = if filter.blur_px.is_finite() && filter.blur_px > 0.5 {
                 dual_kawase_blur_pad_px(filter.blur_px, scale) + 4.0
@@ -177,77 +166,71 @@ fn primitive_overlaps_rect(
             };
             let eff_bounds =
                 if let Some((wr, mat)) = perspective {
-                    krui_style::compute_projective_quad(*mat, wr.x, wr.y, wr.width, wr.height)
-                        .map_or(*bounds, |q| LayoutRect {
+                    krui_style::compute_projective_quad(mat, wr.x, wr.y, wr.width, wr.height)
+                        .map_or(bounds, |q| LayoutRect {
                             x: q.screen_aabb[0],
                             y: q.screen_aabb[1],
                             width: (q.screen_aabb[2] - q.screen_aabb[0]).max(0.0),
                             height: (q.screen_aabb[3] - q.screen_aabb[1]).max(0.0),
                         })
                 } else {
-                    *bounds
+                    bounds
                 };
             transform_bounds_px(eff_bounds, Affine2::IDENTITY, pad, scale, vp)
         }
-        DrawPrimitive::PopLayer => return false,
+        krui_scene::PrimBoundsKind::PopLayer => return false,
     };
     bounds.intersects(dmg)
 }
 
-/// Filters `prims` to those overlapping `dmg` while keeping `PushLayer`/`PopLayer` pairs balanced.
-pub(crate) fn filter_primitives_for_damage_indexed(
+/// Filters `prims` to indices overlapping `dmg` while keeping `PushLayer`/`PopLayer` pairs balanced.
+/// Zero `DrawPrimitive` clones; `None` represents a synthetic closing `PopLayer` for an unclosed hit layer.
+pub(crate) fn filter_primitives_for_damage_indices(
     prims: &[DrawPrimitive],
     dmg: DamageRect,
     scale: f32,
     vp: (u32, u32),
-) -> Vec<(Option<usize>, DrawPrimitive)> {
-    let mut out = Vec::with_capacity(prims.len().min(64));
+    out: &mut Vec<Option<usize>>,
+) {
+    out.clear();
     let mut layer_stack: Vec<(usize, bool)> = Vec::new();
     for (idx, prim) in prims.iter().enumerate() {
-        match prim {
-            DrawPrimitive::PushLayer { .. } => {
-                let start = out.len();
-                let hit = primitive_overlaps_rect(prim, dmg, scale, vp);
-                out.push((Some(idx), prim.clone()));
-                layer_stack.push((start, hit));
-            }
-            DrawPrimitive::PopLayer => {
-                if let Some((start, hit)) = layer_stack.pop() {
-                    if hit {
-                        out.push((Some(idx), DrawPrimitive::PopLayer));
-                        if let Some((_, parent_hit)) = layer_stack.last_mut() {
-                            *parent_hit = true;
-                        }
-                    } else {
-                        out.truncate(start);
+        if prim.is_push_layer() {
+            let start = out.len();
+            let hit = primitive_overlaps_rect(prim, dmg, scale, vp);
+            out.push(Some(idx));
+            layer_stack.push((start, hit));
+        } else if prim.is_pop_layer() {
+            if let Some((start, hit)) = layer_stack.pop() {
+                if hit {
+                    out.push(Some(idx));
+                    if let Some((_, parent_hit)) = layer_stack.last_mut() {
+                        *parent_hit = true;
                     }
+                } else {
+                    out.truncate(start);
                 }
             }
-            DrawPrimitive::StyledBox { .. }
-            | DrawPrimitive::TextGlyphs { .. }
-            | DrawPrimitive::CanvasBatch { .. }
-            | DrawPrimitive::Image { .. } => {
-                let inside_layer = !layer_stack.is_empty();
-                let hits = primitive_overlaps_rect(prim, dmg, scale, vp);
-                if inside_layer || hits {
-                    if hits {
-                        for (_, h) in &mut layer_stack {
-                            *h = true;
-                        }
+        } else {
+            let inside_layer = !layer_stack.is_empty();
+            let hits = primitive_overlaps_rect(prim, dmg, scale, vp);
+            if inside_layer || hits {
+                if hits {
+                    for (_, h) in &mut layer_stack {
+                        *h = true;
                     }
-                    out.push((Some(idx), prim.clone()));
                 }
+                out.push(Some(idx));
             }
         }
     }
     while let Some((start, hit)) = layer_stack.pop() {
         if hit {
-            out.push((None, DrawPrimitive::PopLayer));
+            out.push(None);
         } else {
             out.truncate(start);
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -257,9 +240,14 @@ pub(crate) fn filter_primitives_for_damage(
     scale: f32,
     vp: (u32, u32),
 ) -> Vec<DrawPrimitive> {
-    filter_primitives_for_damage_indexed(prims, dmg, scale, vp)
+    let mut indices = Vec::new();
+    filter_primitives_for_damage_indices(prims, dmg, scale, vp, &mut indices);
+    indices
         .into_iter()
-        .map(|(_, p)| p)
+        .map(|o| match o {
+            Some(i) => prims[i].clone(),
+            None => DrawPrimitive::PopLayer,
+        })
         .collect()
 }
 
@@ -272,18 +260,18 @@ mod tests {
         let mut scene = PaintScene::new(w, h, Color::BLACK);
         scene.primitives.push(DrawPrimitive::Image {
             rect: img_rect,
-            uv_rect: [0.0, 0.0, 1.0, 1.0],
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
-            border_radius: 0.0,
-            source: krui_ui_types::ImageSource::External {
-                id: krui_ui_types::ExternalTextureId(42),
-                width: img_rect.width as u32,
-                height: img_rect.height as u32,
-            },
+            payload: std::sync::Arc::new(krui_scene::ImagePayload {
+                source: krui_ui_types::ImageSource::External {
+                    id: krui_ui_types::ExternalTextureId(42),
+                    width: img_rect.width as u32,
+                    height: img_rect.height as u32,
+                },
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
+                border_radius: 0.0,
+            }),
         });
         scene
     }
@@ -355,20 +343,13 @@ mod tests {
                 height: 40.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::WHITE,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         };
         let miss_layer = DrawPrimitive::PushLayer {
             bounds: LayoutRect {
@@ -378,13 +359,8 @@ mod tests {
                 height: 40.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
-            local_clip: None,
-            clip_path: None,
-            perspective: None,
             opacity: 0.5,
-            filter: krui_style::CssFilterEffect::IDENTITY,
+            extras: None,
         };
         let dmg = DamageRect::new(0, 0, 80, 80);
         let dropped =
@@ -399,13 +375,8 @@ mod tests {
                 height: 40.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
-            local_clip: None,
-            clip_path: None,
-            perspective: None,
             opacity: 0.5,
-            filter: krui_style::CssFilterEffect::IDENTITY,
+            extras: None,
         };
         let closed = filter_primitives_for_damage(&[hit_layer], dmg, 1.0, (400, 300));
         assert_eq!(closed.len(), 2);
@@ -415,13 +386,7 @@ mod tests {
 
     #[test]
     fn diagonal_scroll_shift_falls_back_to_full_repaint() {
-        let scene = PaintScene {
-            width: 400,
-            height: 300,
-            scale_factor: 1.0,
-            clear_color: Color::rgb(12, 16, 20),
-            primitives: Vec::new(),
-        };
+        let scene = PaintScene::new(400, 300, Color::rgb(12, 16, 20));
         let shift = ScrollShiftHint {
             clip_rect_px: DamageRect::new(0, 0, 200, 200),
             dx_px: 4,
@@ -448,29 +413,25 @@ mod tests {
                 height: 40.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color::WHITE,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 5000.0,
+            effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                backdrop_blur_px: 5000.0,
+                ..krui_scene::BoxEffects::default()
+            })),
         };
         let dmg = DamageRect::new(0, 0, 20, 20);
         assert!(!primitive_overlaps_rect(&offscreen, dmg, 1.0, (800, 600)));
         let mut inf_box = offscreen;
-        if let DrawPrimitive::StyledBox {
-            backdrop_blur_px, ..
-        } = &mut inf_box
-        {
-            *backdrop_blur_px = f32::INFINITY;
+        if let DrawPrimitive::StyledBox { effects, .. } = &mut inf_box {
+            *effects = Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                backdrop_blur_px: f32::INFINITY,
+                ..krui_scene::BoxEffects::default()
+            }));
         }
         assert!(!primitive_overlaps_rect(&inf_box, dmg, 1.0, (800, 600)));
     }
@@ -495,5 +456,32 @@ mod tests {
         c.bypass_budget = true;
         assert!(c.try_reserve(4, 6, &limits));
         assert_eq!((c.verts, c.indices, c.clamped), (4, 6, 1));
+    }
+
+    #[test]
+    fn plan_damage_render_forces_full_repaint_on_translucent_clear_color() {
+        for clear in [
+            Color::TRANSPARENT,
+            Color {
+                r: 10,
+                g: 20,
+                b: 30,
+                a: 128,
+            },
+        ] {
+            let scene = PaintScene::new(200, 120, clear);
+            let plan = plan_damage_render(
+                &scene,
+                &[DamageRect::new(10, 10, 20, 20)],
+                &[],
+                (200, 120, 1_000),
+                1.0,
+                Some(clear),
+            );
+            assert!(
+                matches!(plan, DamagePlan::FullRepaint),
+                "expected FullRepaint for translucent clear {clear:?}"
+            );
+        }
     }
 }

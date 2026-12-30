@@ -5,7 +5,7 @@ use crate::color::Color;
 use crate::font::FontFamilyStack;
 use crate::typography::FontVariationList;
 
-/// Shared rich-text inline run stored on `krui-layout::TextContext` and shaped by `krui-text`.
+/// Shared rich-text inline run stored on `krui-css-engine::layout::TextContext` and shaped by `krui-text`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyledTextSpan {
     /// Text content of this inline run.

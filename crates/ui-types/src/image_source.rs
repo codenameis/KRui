@@ -10,7 +10,7 @@ static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 pub struct ImageId(pub u64);
 
 /// Opaque host-owned external GPU texture slot identifier (`VkImage` / `SurfaceTexture` / engine pass).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExternalTextureId(pub u32);
 
 /// Decoded RGBA8 raster image payload shared via `Arc<[u8]>`.

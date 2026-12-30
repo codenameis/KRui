@@ -82,11 +82,7 @@ pub(super) fn draw_polyline_batch(
     ctx: &web_sys::CanvasRenderingContext2d,
     spec: &PolylineStrokeSpec<'_>,
 ) {
-    if spec.points.len() < 2
-        || !spec.line_width.is_finite()
-        || spec.line_width <= 0.0
-        || !spec.dash_offset.is_finite()
-    {
+    if spec.points.len() < 2 || !spec.line_width.is_finite() || spec.line_width <= 0.0 {
         return;
     }
     match spec.paint {
@@ -109,7 +105,12 @@ pub(super) fn draw_polyline_batch(
         }
         if arr.length() > 0 {
             drop(ctx.set_line_dash(&arr));
-            ctx.set_line_dash_offset(spec.dash_offset as f64);
+            let offset = if spec.dash_offset.is_finite() {
+                spec.dash_offset as f64
+            } else {
+                0.0
+            };
+            ctx.set_line_dash_offset(offset);
             applied_dash = true;
         }
     }

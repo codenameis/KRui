@@ -5,15 +5,15 @@ mod input;
 use crate::view_tree::{NodeId, ViewTree};
 use krui_a11y::AccessTree;
 use krui_host_api::{
-    ClipboardRequest, EngineHudExt, Frame, HostEnvPatch, HostInputEvent, HostedApp, ImeOutput,
-    ImeSessionState, InputOutcome, NextFrame, PlatformOutput, PointerInteractionState, PollOutcome,
+    ClipboardRequest, EngineHudExt, FrameCommit, HostEnvPatch, HostInputEvent, HostedApp,
+    ImeOutput, ImeSessionState, InputOutcome, NextFrame, PlatformOutput, PointerInteractionState,
+    PollOutcome,
 };
-use krui_scene::{
-    DynamicSlotBuffer, DynamicSlotOverride, FrameDamageOutput, PaintScene, PaintScenePool,
-};
+use krui_scene::{DynamicSlotBuffer, DynamicSlotOverride, PaintScene};
 use krui_signals::{FrameClock, ReactiveSession, poll_async_tasks};
-use krui_style::{Color, DamageTrackingMode, DynamicSlotId, LayoutRect};
+use krui_style::{Color, LayoutRect};
 use krui_ui_reactive::set_ui_waker;
+use krui_ui_types::{DamageTrackingMode, DynamicSlotId};
 use krui_ui_types::{ExternalTextureId, Size, Timestamp, UiWaker};
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,7 +59,14 @@ struct PendingOutputs {
     damage_invalidated: bool,
 }
 
-/// Non-`Clone` host session owning a [`ViewTree`], [`FrameClock`], ping-pong [`PaintScenePool`],
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum CommitState {
+    #[default]
+    Initial,
+    Committed,
+}
+
+/// Non-`Clone` host session owning a [`ViewTree`], [`FrameClock`], retained [`PaintScene`],
 /// [`DynamicSlotBuffer`], and accumulated one-shot [`PlatformOutput`] side effects.
 ///
 /// Field declaration order guarantees `tree` and `clock` drop before `lifecycle` resets an
@@ -67,12 +74,14 @@ struct PendingOutputs {
 pub struct CoreApp {
     tree: ViewTree,
     clock: FrameClock,
-    scene_pool: PaintScenePool,
-    last_damage: FrameDamageOutput,
+    retained_scene: PaintScene,
+    retained_scene_gen: u64,
+    last_commit_capacity: usize,
+    commit_state: CommitState,
+    last_presented_at: Option<Timestamp>,
     dynamic_slots: DynamicSlotBuffer,
     viewport_px: (u32, u32),
     scale_factor: f32,
-    clear_color: Color,
     last_frame_ts: Option<Timestamp>,
     left_mouse_down: bool,
     pending: PendingOutputs,
@@ -109,21 +118,25 @@ impl CoreApp {
     }
 
     fn build(session: ReactiveSession, isolated: bool, tree: ViewTree) -> Self {
-        let scene_pool = PaintScenePool::new(
+        let mut retained_scene = PaintScene::new(
             DEFAULT_VIEWPORT_WIDTH,
             DEFAULT_VIEWPORT_HEIGHT,
             Color::TRANSPARENT,
-            DEFAULT_PRIMITIVE_CAPACITY,
         );
+        retained_scene
+            .primitives
+            .reserve(DEFAULT_PRIMITIVE_CAPACITY);
         Self {
             tree,
             clock: FrameClock::new(),
-            scene_pool,
-            last_damage: FrameDamageOutput::default(),
+            retained_scene,
+            retained_scene_gen: 0,
+            last_commit_capacity: DEFAULT_PRIMITIVE_CAPACITY,
+            commit_state: CommitState::Initial,
+            last_presented_at: None,
             dynamic_slots: DynamicSlotBuffer::default(),
             viewport_px: (DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
             scale_factor: 1.0,
-            clear_color: Color::TRANSPARENT,
             last_frame_ts: None,
             left_mouse_down: false,
             pending: PendingOutputs::default(),
@@ -131,22 +144,22 @@ impl CoreApp {
         }
     }
 
-    /// Sets the scene clear background color used when assembling frames.
+    /// Sets the fallback scene clear background color used when no root CSS background is resolved.
     #[must_use]
-    pub const fn with_clear_color(mut self, color: Color) -> Self {
-        self.clear_color = color;
+    pub fn with_clear_color(mut self, color: Color) -> Self {
+        self.tree.set_fallback_clear_color(color);
         self
     }
 
-    /// Reallocates the ping-pong scene pool with a custom initial primitive capacity.
+    /// Pre-reserves primitive slots on the retained [`PaintScene`].
     #[must_use]
     pub fn with_initial_primitive_capacity(mut self, capacity: usize) -> Self {
-        self.scene_pool = PaintScenePool::new(
-            self.viewport_px.0,
-            self.viewport_px.1,
-            self.clear_color,
-            capacity,
-        );
+        if self.retained_scene.primitives.capacity() < capacity {
+            self.retained_scene
+                .primitives
+                .reserve(capacity - self.retained_scene.primitives.len());
+        }
+        self.last_commit_capacity = self.last_commit_capacity.max(capacity);
         self
     }
 
@@ -258,21 +271,40 @@ enum DamageState {
     Invalidated,
 }
 
+enum DeferredDelayMode {
+    Peek,
+    Take,
+}
+
 fn compute_next_frame(
     tree: &mut ViewTree,
     clock: &FrameClock,
     left_mouse_down: bool,
     damage_state: DamageState,
     now: Timestamp,
+    delay_mode: DeferredDelayMode,
 ) -> (bool, NextFrame) {
     let drag_autoscroll = left_mouse_down && tree.is_text_drag_selecting();
-    let animating =
-        clock.has_active_animations() || tree.has_active_transitions() || drag_autoscroll;
     let dirty = matches!(damage_state, DamageState::Invalidated) || tree.is_paint_dirty();
-    if animating || dirty {
-        (true, NextFrame::Immediate)
-    } else if let Some(delay) = tree.take_deferred_redraw_delay() {
-        let wake_us = now.as_micros().saturating_add(delay.as_micros() as u64);
+    if clock.has_active_animations()
+        || drag_autoscroll
+        || dirty
+        || tree.has_active_ui_scroll_anims(now)
+    {
+        (true, NextFrame::Active)
+    } else if let Some(wake_ms) = tree.next_animation_wake_ms() {
+        if wake_ms == 0 {
+            (true, NextFrame::Active)
+        } else {
+            let wake_us = now.as_micros().saturating_add(wake_ms.saturating_mul(1000));
+            (false, NextFrame::WakeAt(Timestamp::from_micros(wake_us)))
+        }
+    } else if let Some(delay) = match delay_mode {
+        DeferredDelayMode::Peek => tree.peek_deferred_redraw_delay(),
+        DeferredDelayMode::Take => tree.take_deferred_redraw_delay(),
+    } {
+        let d_us = u64::try_from(delay.as_micros()).unwrap_or(u64::MAX);
+        let wake_us = now.as_micros().saturating_add(d_us);
         (false, NextFrame::WakeAt(Timestamp::from_micros(wake_us)))
     } else {
         (false, NextFrame::Idle)
@@ -343,6 +375,11 @@ impl HostedApp for CoreApp {
         self.lifecycle.session.enter(|| tree.trim_idle_memory());
     }
 
+    fn run_cold(&mut self, budget: krui_host_api::ColdBudget) -> krui_host_api::ColdOutcome {
+        let tree = &mut self.tree;
+        self.lifecycle.session.enter(|| tree.run_cold(budget))
+    }
+
     fn poll(&mut self, now: Timestamp) -> PollOutcome {
         let tree = &mut self.tree;
         let clock = &self.clock;
@@ -355,7 +392,14 @@ impl HostedApp for CoreApp {
         let (needs_frame, next_frame) = self.lifecycle.session.enter(|| {
             let _ = poll_async_tasks();
             tree.flush_pending_restyle_if_dirty();
-            compute_next_frame(tree, clock, left_mouse_down, damage_state, now)
+            compute_next_frame(
+                tree,
+                clock,
+                left_mouse_down,
+                damage_state,
+                now,
+                DeferredDelayMode::Peek,
+            )
         });
         let platform = self.take_platform_output();
         PollOutcome {
@@ -377,20 +421,24 @@ impl HostedApp for CoreApp {
         }
     }
 
-    fn frame(&mut self, now: Timestamp) -> Frame<'_> {
+    fn note_presented(&mut self, at: Timestamp) {
+        self.last_presented_at = Some(at);
+        self.tree.set_presented_timestamp(at);
+    }
+
+    fn commit(&mut self, now: Timestamp, slot: &mut FrameCommit) {
         let dt_secs = compute_dt_secs(self.last_frame_ts, now);
         self.last_frame_ts = Some(now);
         let (lw, lh, scale) = self.logical_size_and_scale();
-        let clear = self.clear_color;
         let force_full = std::mem::take(&mut self.pending.damage_invalidated);
+        let has_committed = self.commit_state == CommitState::Committed;
         let tree = &mut self.tree;
         let clock = &mut self.clock;
-        let scene_pool = &mut self.scene_pool;
+        let retained_scene = &mut self.retained_scene;
         let dynamic_slots = &self.dynamic_slots;
-        let last_damage = &mut self.last_damage;
         let left_mouse_down = self.left_mouse_down;
 
-        let (did_relayout, next_frame) = self.lifecycle.session.enter(|| {
+        let (did_relayout, damage, next_frame) = self.lifecycle.session.enter(|| {
             let _ = poll_async_tasks();
             if clock.has_active_animations() && dt_secs > 0.0 {
                 clock.tick(dt_secs);
@@ -403,26 +451,54 @@ impl HostedApp for CoreApp {
             if left_mouse_down && tree.is_text_drag_selecting() && dt_secs > 0.0 {
                 let _ = tree.tick_pointer_drag_autoscroll(dt_secs);
             }
-            let back = scene_pool.acquire_back(lw, lh, clear, scale);
-            let (relayout, mut damage) = tree.build_paint_scene_with_damage_into(lw, lh, back);
-            if force_full {
+            // [Perf Why]: Keep `retained_scene` intact across commits so `PaintSlotTable`
+            // sees the real N-1 snapshot length and fires No-Op / slot_patch / ScrollShiftHint (H9).
+            tree.set_commit_timestamp(now);
+            retained_scene.scale_factor = scale;
+            let (relayout, mut damage) =
+                tree.build_paint_scene_with_damage_into(lw, lh, retained_scene);
+            if force_full || !has_committed {
                 damage.full_repaint = true;
             }
-            dynamic_slots.apply_to_scene(back);
-            *last_damage = damage;
-            let _ = scene_pool.publish_back();
-            let (_, next) =
-                compute_next_frame(tree, clock, left_mouse_down, DamageState::Clean, now);
-            (relayout, next)
+            let (_, next) = compute_next_frame(
+                tree,
+                clock,
+                left_mouse_down,
+                DamageState::Clean,
+                now,
+                DeferredDelayMode::Take,
+            );
+            (relayout, damage, next)
         });
-        let platform = self.take_platform_output();
-        Frame {
-            scene: self.scene_pool.front(),
-            damage: &self.last_damage,
-            did_relayout,
-            next_frame,
-            platform,
+        let scene_dirty = did_relayout
+            || damage.full_repaint
+            || !damage.rects.is_empty()
+            || damage.scroll_shift.is_some()
+            || !dynamic_slots.is_empty()
+            || !has_committed;
+        if scene_dirty {
+            self.retained_scene_gen = self.retained_scene_gen.wrapping_add(1).max(1);
         }
+        let scene_unchanged = !scene_dirty
+            && self.retained_scene_gen != 0
+            && slot.scene_gen == self.retained_scene_gen;
+        if !scene_unchanged {
+            slot.scene.copy_from_reusing_capacity(&self.retained_scene);
+            dynamic_slots.apply_to_scene(&mut slot.scene);
+            slot.scene_gen = self.retained_scene_gen;
+        }
+        slot.damage.rects.clear();
+        slot.damage.rects.extend_from_slice(&damage.rects);
+        slot.damage.scroll_shift = damage.scroll_shift;
+        slot.damage.full_repaint = damage.full_repaint;
+        slot.scene_unchanged = scene_unchanged;
+        slot.did_relayout = did_relayout;
+        slot.next_frame = next_frame;
+        slot.platform = self.take_platform_output();
+        self.tree
+            .copy_compositor_commit(&mut slot.layers, &mut slot.anims);
+        self.last_commit_capacity = slot.scene.primitives.capacity();
+        self.commit_state = CommitState::Committed;
     }
 
     fn semantics(&mut self) -> AccessTree {
@@ -462,15 +538,21 @@ impl EngineHudExt for CoreApp {
     }
 
     fn current_scene(&self) -> &PaintScene {
-        self.scene_pool.front()
+        &self.retained_scene
     }
 
     fn scene_pool_capacities(&self) -> [usize; 2] {
-        self.scene_pool.capacities()
+        let r = self.retained_scene.primitives.capacity();
+        [r, self.last_commit_capacity.max(r)]
     }
 
     fn reserve_scene_capacity(&mut self, capacity: usize) {
-        self.scene_pool.reserve_primitives(capacity);
+        if self.retained_scene.primitives.capacity() < capacity {
+            self.retained_scene
+                .primitives
+                .reserve(capacity - self.retained_scene.primitives.len());
+        }
+        self.last_commit_capacity = self.last_commit_capacity.max(capacity);
     }
 
     fn relayout_passes(&self) -> u64 {
@@ -578,41 +660,32 @@ mod tests {
 
     #[test]
     fn pointer_up_releases_when_move_returns_true_and_preserves_deferred_redraw() {
+        let mk_style = |w, h, bg| CompiledStyle {
+            layout: LayoutStyle {
+                width: Dimension::Px(w),
+                height: Dimension::Px(h),
+                ..LayoutStyle::default()
+            },
+            paint: PaintStyle {
+                background_color: bg,
+                ..PaintStyle::default()
+            },
+            ..CompiledStyle::default()
+        };
         let mut tree = ViewTree::new();
+        let attrs = crate::ElementAttrs::default();
         let root = tree.create_compiled_node(
             None,
             "div",
-            crate::ElementAttrs::default(),
-            CompiledStyle {
-                layout: LayoutStyle {
-                    width: Dimension::Px(200.0),
-                    height: Dimension::Px(100.0),
-                    ..LayoutStyle::default()
-                },
-                paint: PaintStyle {
-                    background_color: Color::BLACK,
-                    ..PaintStyle::default()
-                },
-                ..CompiledStyle::default()
-            },
+            attrs.clone(),
+            mk_style(200.0, 100.0, Color::BLACK),
             ElementRoleFlags::NONE,
         );
         let btn = tree.create_compiled_node(
             Some(root),
             "button",
-            crate::ElementAttrs::default(),
-            CompiledStyle {
-                layout: LayoutStyle {
-                    width: Dimension::Px(120.0),
-                    height: Dimension::Px(40.0),
-                    ..LayoutStyle::default()
-                },
-                paint: PaintStyle {
-                    background_color: Color::WHITE,
-                    ..PaintStyle::default()
-                },
-                ..CompiledStyle::default()
-            },
+            attrs,
+            mk_style(120.0, 40.0, Color::WHITE),
             ElementRoleFlags::BUTTON,
         );
         let clicked = std::rc::Rc::new(std::cell::Cell::new(0_u32));
@@ -628,24 +701,97 @@ mod tests {
             1.0,
         );
         assert_eq!(compute_dt_secs(None, Timestamp::from_millis(500)), 0.0);
-        drop(app.frame(Timestamp::from_millis(500)));
-        drop(app.input(HostInputEvent::PointerDown { x: 20.0, y: 20.0 }));
-        drop(app.input(HostInputEvent::PointerUp {
-            x: Some(30.0),
-            y: Some(20.0),
+        let mut commit = FrameCommit::default();
+        app.commit(Timestamp::from_millis(500), &mut commit);
+        drop(app.input(HostInputEvent::PointerButton {
+            x: 20.0,
+            y: 20.0,
+            button: krui_ui_types::PointerButton::Primary,
+            pressed: true,
+            mods: krui_ui_types::Mods::default(),
+            now: Timestamp::from_millis(500),
+        }));
+        drop(app.input(HostInputEvent::PointerButton {
+            x: 30.0,
+            y: 20.0,
+            button: krui_ui_types::PointerButton::Primary,
+            pressed: false,
+            mods: krui_ui_types::Mods::default(),
+            now: Timestamp::from_millis(500),
         }));
         assert_eq!(clicked.get(), 1);
 
         app.schedule_deferred_redraw(50);
         app.invalidate_damage();
         let dirty_poll = app.poll(Timestamp::from_millis(500));
-        assert_eq!(dirty_poll.next_frame, NextFrame::Immediate);
-        let rendered = app.frame(Timestamp::from_millis(500));
+        assert_eq!(dirty_poll.next_frame, NextFrame::Active);
+        app.commit(Timestamp::from_millis(500), &mut commit);
         assert_eq!(
-            rendered.next_frame,
+            commit.next_frame,
             NextFrame::WakeAt(Timestamp::from_millis(550))
         );
         let wake_poll = app.poll(Timestamp::from_millis(500));
         assert_eq!(wake_poll.next_frame, NextFrame::Idle);
+
+        app.schedule_deferred_redraw(50);
+        assert_eq!(
+            app.poll(Timestamp::from_millis(500)).next_frame,
+            NextFrame::WakeAt(Timestamp::from_millis(550))
+        );
+        app.commit(Timestamp::from_millis(500), &mut commit);
+        assert_eq!(
+            commit.next_frame,
+            NextFrame::WakeAt(Timestamp::from_millis(550))
+        );
+        assert_eq!(
+            app.poll(Timestamp::from_millis(500)).next_frame,
+            NextFrame::Idle
+        );
+    }
+
+    #[test]
+    fn sticky_descendant_demotes_compositor_scroll_to_ui_lane_without_cancelling() {
+        let mut tree = ViewTree::new();
+        let scroller = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+        tree.set_inline_style(scroller, "width: 200px; height: 100px; overflow-y: scroll;");
+        let sticky =
+            tree.create_element_node(Some(scroller), "div", None, None, ElementRoleFlags::NONE);
+        tree.set_inline_style(sticky, "position: sticky; top: 0px; height: 20px;");
+        let tall =
+            tree.create_element_node(Some(scroller), "div", None, None, ElementRoleFlags::NONE);
+        tree.set_inline_style(tall, "height: 500px;");
+        tree.start_compositor_anim(krui_scene::CompositorAnimSpec {
+            layer_id: krui_scene::LayerId(scroller.index),
+            target: krui_scene::AnimTarget::ScrollY,
+            start_at: Timestamp(0),
+            duration_us: 400_000,
+            from: 0.0,
+            to: 200.0,
+            curve: krui_scene::AnimCurve::Linear,
+        });
+        let mut app = CoreApp::from_tree(tree);
+        app.resize(Size::new(200.0, 100.0), 1.0);
+        let mut commit = FrameCommit::default();
+
+        app.commit(Timestamp(0), &mut commit);
+        assert!(commit.anims.is_empty());
+        assert_eq!(commit.next_frame, NextFrame::Active);
+        assert!((app.tree().scroll_offset_y(scroller).unwrap_or(-1.0) - 0.0).abs() < 1e-2);
+
+        app.commit(Timestamp::from_micros(200_000), &mut commit);
+        assert_eq!(commit.next_frame, NextFrame::Active);
+        assert!((app.tree().scroll_offset_y(scroller).unwrap_or(-1.0) - 100.0).abs() < 1.0);
+
+        app.commit(Timestamp::from_micros(400_000), &mut commit);
+        assert_eq!(commit.next_frame, NextFrame::Idle);
+        assert!((app.tree().scroll_offset_y(scroller).unwrap_or(-1.0) - 200.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn with_clear_color_applies_fallback_when_root_css_background_is_transparent() {
+        let mut app = CoreApp::new().with_clear_color(Color::rgb(12, 34, 56));
+        let mut commit = FrameCommit::default();
+        app.commit(Timestamp(0), &mut commit);
+        assert_eq!(commit.scene.clear_color, Color::rgb(12, 34, 56));
     }
 }

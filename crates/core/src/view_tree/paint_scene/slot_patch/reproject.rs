@@ -12,7 +12,8 @@ use crate::view_tree::style_bridge::perspective_geom::{
 use crate::view_tree::style_bridge::stacking_env::{StackingNodeRole, creates_stacking_context};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_scene::{DrawPrimitive, PaintScene};
-use krui_style::{Affine2, DamageRect};
+use krui_style::Affine2;
+use krui_ui_types::DamageRect;
 use std::collections::HashMap;
 
 pub(super) struct PreparedSlotPatch {
@@ -32,9 +33,7 @@ pub(super) struct PreparedSlotPatch {
 }
 
 fn slice_has_no_layers(prims: &[DrawPrimitive]) -> bool {
-    !prims
-        .iter()
-        .any(|p| matches!(p, DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer))
+    !prims.iter().any(DrawPrimitive::is_layer_op)
 }
 
 fn frame_allows_slot_patch(
@@ -101,28 +100,7 @@ fn reproject_primitive(
     delta: Affine2,
     expected_clip: Option<krui_style::LayoutRect>,
 ) -> Option<DrawPrimitive> {
-    let mut cloned = prim.clone();
-    match &mut cloned {
-        DrawPrimitive::StyledBox {
-            clip, transform, ..
-        }
-        | DrawPrimitive::TextGlyphs {
-            clip, transform, ..
-        }
-        | DrawPrimitive::CanvasBatch {
-            clip, transform, ..
-        }
-        | DrawPrimitive::Image {
-            clip, transform, ..
-        } => {
-            if *clip != expected_clip {
-                return None;
-            }
-            *transform = delta * *transform;
-            Some(cloned)
-        }
-        DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer => None,
-    }
+    prim.try_reproject(delta, expected_clip)
 }
 
 #[derive(Clone, Copy)]
@@ -299,7 +277,7 @@ fn union_non_empty(a: DamageRect, b: DamageRect) -> DamageRect {
 pub(super) fn commit_fast_patch_entries(
     inner: &mut ViewTreeInner,
     scene: &mut PaintScene,
-    mut staged: Vec<PreparedSlotPatch>,
+    staged: &mut Vec<PreparedSlotPatch>,
     scale: f32,
     (phys_w, phys_h): (u32, u32),
 ) -> bool {
@@ -313,7 +291,7 @@ pub(super) fn commit_fast_patch_entries(
     let mut splices = Vec::new();
     let mut updated = Vec::with_capacity(staged.len());
     let mut meta = Vec::with_capacity(staged.len());
-    for mut entry in staged {
+    for mut entry in staged.drain(..) {
         let cur_start = entry.old_start.saturating_add_signed(shift);
         let new_len = entry.patched.len();
         inner.dirty.splice_damage_snapshot_range(
@@ -429,7 +407,8 @@ pub(super) fn shift_scroll_slots(
 mod tests {
     use crate::view_tree::ViewTree;
     use krui_scene::{DrawPrimitive, PaintScene};
-    use krui_style::{Affine2, DamageTrackingMode, TransitionMask};
+    use krui_style::{Affine2, TransitionMask};
+    use krui_ui_types::DamageTrackingMode;
 
     #[test]
     fn container_hover_background_transition_hits_slot_fast_patch() {
@@ -496,12 +475,14 @@ mod tests {
     }
 
     fn prim_transform(p: &DrawPrimitive) -> Option<Affine2> {
-        match p {
-            DrawPrimitive::StyledBox { transform, .. }
-            | DrawPrimitive::TextGlyphs { transform, .. }
-            | DrawPrimitive::CanvasBatch { transform, .. }
-            | DrawPrimitive::Image { transform, .. } => Some(*transform),
-            DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer => None,
+        match p.bounds_kind() {
+            krui_scene::PrimBoundsKind::StyledBox { transform, .. }
+            | krui_scene::PrimBoundsKind::TextGlyphs { transform, .. }
+            | krui_scene::PrimBoundsKind::CanvasBatch { transform, .. }
+            | krui_scene::PrimBoundsKind::Image { transform, .. } => Some(transform),
+            krui_scene::PrimBoundsKind::PushLayer { .. } | krui_scene::PrimBoundsKind::PopLayer => {
+                None
+            }
         }
     }
 

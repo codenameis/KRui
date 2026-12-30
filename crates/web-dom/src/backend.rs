@@ -15,6 +15,29 @@ pub struct DomNodeId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ListenerId(pub u64);
 
+/// Deferred DOM side-effect executed outside `WebDomTree`'s `RefCell` borrow (`I11`).
+pub type DeferredDomEffect = Box<dyn FnOnce()>;
+
+/// Controls whether a [`DomBackend`] runs live DOM side-effects inline or defers them (`I11`).
+///
+/// Precondition: callers enabling [`Self::Deferred`] must drain and execute deferred effects
+/// after each single operation before issuing dependent structural mutations (such as
+/// `insert_before`) whose validation inspects live DOM ancestry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EffectDispatchMode {
+    #[default]
+    Immediate,
+    Deferred,
+}
+
+/// Single-op outcome returned by [`DomBackend::step_batch_flush`].
+pub enum BatchFlushStep {
+    /// No more queued operations remain for this flush pass.
+    Done,
+    /// One op updated backend state and yielded live DOM/callback effects to run unborrowed.
+    Applied(Vec<DeferredDomEffect>),
+}
+
 /// Legacy/recorded DOM mutation event emitted by [`crate::WebMount`] and diagnostic hooks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DomMutation {
@@ -157,6 +180,23 @@ pub enum DomEventCallback {
     LongPress(Rc<dyn Fn(LongPressEvent) -> bool>),
 }
 
+/// Replayed DOM order adjustment emitted after a batched `insert_before` fallback so
+/// `WebDomTree` logical sibling order remains synchronized with live DOM order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReconciledDomOrderOp {
+    /// Moves `child` to the end of `parent`'s children (or mount roots if `None`).
+    Append {
+        parent: Option<DomNodeId>,
+        child: DomNodeId,
+    },
+    /// Moves `child` directly before `anchor` inside `parent` (or mount roots if `None`).
+    InsertBefore {
+        parent: Option<DomNodeId>,
+        child: DomNodeId,
+        anchor: DomNodeId,
+    },
+}
+
 /// Platform abstraction for mutating live DOM trees, CSS rules, 2D `<canvas>`, and `<svg>` icons.
 pub trait DomBackend {
     /// Creates an HTML element with normalized tag `tag`.
@@ -184,6 +224,58 @@ pub trait DomBackend {
 
     /// Detaches `id` and recursively releases listeners/observers in its subtree.
     fn remove_node(&mut self, id: DomNodeId);
+
+    /// Detaches event listeners and observers for `id` before an ancestor is removed from DOM.
+    fn clear_node_listeners(&mut self, _id: DomNodeId) {}
+
+    /// Releases Rust-side state for a descendant whose ancestor is already being detached (`W4`).
+    fn remove_node_detached(&mut self, id: DomNodeId) {
+        self.remove_node(id);
+    }
+
+    /// Starts a stepwise batch flush (`W6` / `I11`); returns `false` if empty or already flushing.
+    fn begin_batch_flush(&mut self) -> bool {
+        false
+    }
+
+    /// Applies one queued batch op with inner live effects deferred outside `RefCell` borrows (`I11`).
+    fn step_batch_flush(&mut self) -> BatchFlushStep {
+        BatchFlushStep::Done
+    }
+
+    /// Finishes or aborts a stepwise batch flush scope (`I11`).
+    fn end_batch_flush(&mut self) {}
+
+    /// Returns `true` when queued batch operations remain unapplied (for example after hitting
+    /// the per-flush re-entrant wave cap).
+    fn has_pending_batch(&self) -> bool {
+        false
+    }
+
+    /// Switches live DOM side-effect dispatch between inline execution and deferred capture (`I11`).
+    ///
+    /// See [`EffectDispatchMode`] for the single-op drain precondition.
+    fn set_effect_dispatch_mode(&mut self, _mode: EffectDispatchMode) {}
+
+    /// Drains any deferred DOM side-effects recorded during [`EffectDispatchMode::Deferred`] (`I11`).
+    fn drain_deferred_effects(&mut self) -> Vec<DeferredDomEffect> {
+        Vec::new()
+    }
+
+    /// Drains order reconciliation ops emitted after a batched `insert_before` fallback.
+    fn drain_reconciled_order_ops(&mut self) -> Vec<ReconciledDomOrderOp> {
+        Vec::new()
+    }
+
+    /// Flushes any queued DOM mutation batch (`W6` / `I11`), returning applied op count.
+    fn flush_batch(&mut self) -> usize {
+        0
+    }
+
+    /// Takes any one-shot hook executed outside `WebDomTree.inner` borrow before batch replay (`I11`).
+    fn take_before_flush_hook(&mut self) -> Option<Box<dyn FnMut()>> {
+        None
+    }
 
     /// Updates the text content of an element or `Text` node.
     fn set_text(&mut self, id: DomNodeId, text: &str);
@@ -251,7 +343,7 @@ pub trait DomBackend {
     fn remove_event_listener(&mut self, id: DomNodeId, listener_id: ListenerId);
 
     /// Returns the current logical CSS `(width, height)` of `<canvas>` node `id`.
-    fn canvas_logical_size(&self, id: DomNodeId) -> Size;
+    fn canvas_logical_size(&mut self, id: DomNodeId) -> Size;
 
     /// Attaches a resize observer to `<canvas>` node `id` that invokes `on_resize` outside backend borrows.
     fn attach_canvas_resize_observer(&mut self, id: DomNodeId, on_resize: Rc<dyn Fn()>);
@@ -267,6 +359,11 @@ pub trait DomBackend {
     /// Optional runtime downcast handle for deterministic unit-test inspection.
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
+    }
+
+    /// Optional downcast handle penetrating wrapper backends such as `BatchedDomBackend`.
+    fn inner_any(&self) -> Option<&dyn std::any::Any> {
+        self.as_any()
     }
 
     /// Optional mutable runtime downcast handle for deterministic event simulation in tests.

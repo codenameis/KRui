@@ -51,11 +51,10 @@ pub(super) fn emit_canvas_commands_to_scene(
         )
     });
     if !has_rich {
+        let clip_arc = scene.intern_clip(clip.rect, clip.radii);
         scene.primitives.push(DrawPrimitive::CanvasBatch {
             viewport: world_rect,
-            clip: clip.rect,
-            clip_radius: clip.max_radius(),
-            clip_radii: clip.radii,
+            clip: clip_arc,
             transform: effective_transform,
             opacity: effective_opacity,
             commands,
@@ -109,11 +108,10 @@ impl CanvasEmitState {
         }
         let cmds: Arc<[CanvasCommand]> = Arc::from(std::mem::take(&mut self.pending));
         self.pending_seeded = false;
+        let clip_arc = scene.intern_clip(clip.rect, clip.radii);
         scene.primitives.push(DrawPrimitive::CanvasBatch {
             viewport: world_rect,
-            clip: clip.rect,
-            clip_radius: clip.max_radius(),
-            clip_radii: clip.radii,
+            clip: clip_arc,
             transform: effective_transform,
             opacity: effective_opacity,
             commands: cmds,
@@ -268,22 +266,16 @@ fn emit_interleaved_fill_rect(
     let eff_clip = intersect_active_rect_clips(ctx.clip, ctx.canvas_origin, &state.clips);
     let prim_tx = ctx.canvas_origin * state.local_tx;
     let r = radius.max(0.0);
+    let clip_arc = scene.intern_clip(eff_clip.rect, eff_clip.radii);
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect,
-        clip: eff_clip.rect,
-        clip_radius: eff_clip.max_radius(),
-        clip_radii: eff_clip.radii,
+        clip: clip_arc,
         transform: prim_tx,
         opacity: ctx.effective_opacity,
         background_color: color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: krui_style::Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: r,
         corner_radii: [r; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
 }

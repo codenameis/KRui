@@ -15,6 +15,9 @@ pub(crate) fn build_js_canvas_gradient(
 ) -> Option<web_sys::CanvasGradient> {
     let js_grad = match grad {
         CanvasGradient::Linear { x0, y0, x1, y1, .. } => {
+            if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+                return None;
+            }
             Ok(ctx.create_linear_gradient(*x0 as f64, *y0 as f64, *x1 as f64, *y1 as f64))
         }
         CanvasGradient::Radial {
@@ -25,14 +28,35 @@ pub(crate) fn build_js_canvas_gradient(
             y1,
             r1,
             ..
-        } => ctx.create_radial_gradient(
-            *x0 as f64, *y0 as f64, *r0 as f64, *x1 as f64, *y1 as f64, *r1 as f64,
-        ),
+        } => {
+            if !(x0.is_finite()
+                && y0.is_finite()
+                && r0.is_finite()
+                && x1.is_finite()
+                && y1.is_finite()
+                && r1.is_finite()
+                && *r0 >= 0.0
+                && *r1 >= 0.0)
+            {
+                return None;
+            }
+            ctx.create_radial_gradient(
+                *x0 as f64, *y0 as f64, *r0 as f64, *x1 as f64, *y1 as f64, *r1 as f64,
+            )
+        }
     };
     let g = js_grad.ok()?;
+    let al = if alpha.is_finite() {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     for stop in grad.stops() {
+        if !stop.offset.is_finite() || !(0.0..=1.0).contains(&stop.offset) {
+            continue;
+        }
         let mut c = stop.color;
-        c.a = ((c.a as f32) * alpha.clamp(0.0, 1.0)).round() as u8;
+        c.a = ((c.a as f32) * al).round() as u8;
         drop(g.add_color_stop(stop.offset, &color_css(c)));
     }
     Some(g)

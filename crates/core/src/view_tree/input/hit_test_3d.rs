@@ -6,12 +6,18 @@ use crate::view_tree::hit_test::{HitFilter, node_matches_role};
 use crate::view_tree::hit_test_geom::{point_inside_clip, point_inside_rounded_rect};
 use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::style_bridge::perspective_geom::{
-    PerspectiveEval, compute_child_3d_context, compute_node_3d_mat, evaluate_perspective_layer,
+    Child3dMode, PerspectiveEval, affine2_to_mat4, compute_child_3d_context, compute_node_3d_mat,
+    evaluate_perspective_layer, planar_has_perspective,
 };
-use crate::view_tree::style_bridge::stacking_env::{StackEnv, is_top_layer_node};
+use crate::view_tree::style_bridge::stacking_env::{
+    StackEnv, compute_top_layer_env, is_top_layer_node,
+};
 use crate::view_tree::{NodeId, ViewTreeInner};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, DisplayMode, Mat4, PaintStyle, PositionMode, inverse_project_point};
+use krui_style::{
+    Affine2, DisplayMode, Mat4, PaintStyle, PositionMode, compute_projective_quad,
+    inverse_project_point,
+};
 
 /// Walks ancestors of occluded node `occ` to find the nearest visible matching node for `filter`.
 pub(super) fn resolve_occluded_ancestor(
@@ -45,7 +51,7 @@ pub(super) fn resolve_occluded_ancestor(
 pub(crate) enum ScHit3dProjection {
     Flat2D { flat_affine: Option<Affine2> },
     Projected { inv_h: [f32; 9] },
-    CulledBackface,
+    CulledBackface { flat_affine: Option<Affine2> },
 }
 
 /// Precomputed 3D hit-test state attached to [`super::stacking::hit::ScHitPrepared`].
@@ -62,7 +68,7 @@ impl ScHit3d {
     }
 
     pub(crate) const fn is_self_culled(self) -> bool {
-        matches!(self.projection, ScHit3dProjection::CulledBackface)
+        matches!(self.projection, ScHit3dProjection::CulledBackface { .. })
     }
 
     pub(crate) const fn is_culled_all(self) -> bool {
@@ -72,16 +78,70 @@ impl ScHit3d {
     pub(crate) const fn inv_homography(self) -> Option<[f32; 9]> {
         match self.projection {
             ScHit3dProjection::Projected { inv_h } => Some(inv_h),
-            ScHit3dProjection::Flat2D { .. } | ScHit3dProjection::CulledBackface => None,
+            ScHit3dProjection::Flat2D { .. } | ScHit3dProjection::CulledBackface { .. } => None,
         }
     }
 
     pub(crate) const fn flat_affine(self) -> Option<Affine2> {
         match self.projection {
-            ScHit3dProjection::Flat2D { flat_affine } => flat_affine,
-            ScHit3dProjection::Projected { .. } | ScHit3dProjection::CulledBackface => None,
+            ScHit3dProjection::Flat2D { flat_affine }
+            | ScHit3dProjection::CulledBackface { flat_affine } => flat_affine,
+            ScHit3dProjection::Projected { .. } => None,
         }
     }
+}
+
+#[inline]
+fn compositor_world_step(base_aff: Affine2, anim_tx: Option<Affine2>) -> Option<Affine2> {
+    let a = anim_tx?;
+    Some(if base_aff == Affine2::IDENTITY {
+        a
+    } else if let Some(inv) = base_aff.inverse() {
+        base_aff * a * inv
+    } else {
+        a
+    })
+}
+
+pub(super) fn pre_3d_for_mat4(
+    parent_aff: Affine2,
+    m: Mat4,
+    ep: &PaintStyle,
+    wr: LayoutRect,
+) -> Affine2 {
+    if !planar_has_perspective(m) {
+        m.to_affine2_projected()
+    } else {
+        parent_aff * ep.effective_affine_for_rect(wr.x, wr.y, wr.width, wr.height)
+    }
+}
+
+pub(super) fn apply_compositor_to_mat4(
+    parent_aff: Affine2,
+    combined_3d: Mat4,
+    anim_tx: Option<Affine2>,
+) -> Mat4 {
+    compositor_world_step(parent_aff, anim_tx)
+        .map_or(combined_3d, |w| affine2_to_mat4(w) * combined_3d)
+}
+
+fn project_with_compositor(
+    parent_aff: Affine2,
+    combined_3d: Mat4,
+    base_inv_h: [f32; 9],
+    wr: LayoutRect,
+    ep: &PaintStyle,
+    anim_tx: Option<Affine2>,
+) -> (Mat4, Option<[f32; 9]>) {
+    let pre_3d = parent_aff * ep.effective_affine_for_rect(wr.x, wr.y, wr.width, wr.height);
+    let anim_m = apply_compositor_to_mat4(pre_3d, combined_3d, anim_tx);
+    if anim_tx.is_none() {
+        return (anim_m, Some(base_inv_h));
+    }
+    let inv_h = compute_projective_quad(anim_m, wr.x, wr.y, wr.width, wr.height)
+        .filter(|q| ep.standalone_transform.backface_visible || !q.is_backface)
+        .map(|q| q.inv_homography);
+    (anim_m, inv_h)
 }
 
 /// Evaluates 3D hit state for `prepare_sc_hit_node`.
@@ -91,42 +151,86 @@ pub(super) fn eval_sc_hit_3d(
     world_rect: LayoutRect,
     eff_transform: Affine2,
     flattens_3d: bool,
+    anim_tx: Option<Affine2>,
 ) -> ScHit3d {
     let preserve_3d = eff_paint.standalone_transform.preserve_3d && !flattens_3d;
     match evaluate_perspective_layer(env.parent_3d, env.affine, eff_paint, world_rect) {
-        PerspectiveEval::CulledBackface => ScHit3d {
-            child_3d: if preserve_3d {
-                let m = compute_node_3d_mat(env.parent_3d, env.affine, eff_paint, world_rect);
-                compute_child_3d_context(m, false, eff_paint, world_rect, eff_transform)
-            } else {
-                None
-            },
-            projection: ScHit3dProjection::CulledBackface,
-            preserve_3d,
+        PerspectiveEval::CulledBackface if !preserve_3d => ScHit3d {
+            child_3d: None,
+            projection: ScHit3dProjection::CulledBackface { flat_affine: None },
+            preserve_3d: false,
         },
+        PerspectiveEval::CulledBackface => {
+            let m = compute_node_3d_mat(env.parent_3d, env.affine, eff_paint, world_rect);
+            let pre_3d = pre_3d_for_mat4(env.affine, m, eff_paint, world_rect);
+            let ws = compositor_world_step(pre_3d, anim_tx);
+            let flat = (env.parent_3d.is_some() && !planar_has_perspective(m))
+                .then(|| ws.map_or(pre_3d, |w| w * pre_3d));
+            let child_m = ws.map_or(m, |w| affine2_to_mat4(w) * m);
+            ScHit3d {
+                child_3d: compute_child_3d_context(
+                    child_m,
+                    Child3dMode::Preserve3d,
+                    eff_paint,
+                    world_rect,
+                    flat.unwrap_or(eff_transform),
+                ),
+                projection: ScHit3dProjection::CulledBackface { flat_affine: flat },
+                preserve_3d: true,
+            }
+        }
         PerspectiveEval::Project {
             combined_3d, quad, ..
-        } => ScHit3d {
-            child_3d: compute_child_3d_context(
+        } => {
+            let (anim_m, inv_h) = project_with_compositor(
+                env.affine,
                 combined_3d,
-                !preserve_3d,
-                eff_paint,
+                quad.inv_homography,
                 world_rect,
-                eff_transform,
-            ),
-            projection: ScHit3dProjection::Projected {
-                inv_h: quad.inv_homography,
-            },
-            preserve_3d,
-        },
+                eff_paint,
+                anim_tx,
+            );
+            let projection = inv_h.map_or(
+                ScHit3dProjection::CulledBackface { flat_affine: None },
+                |h| ScHit3dProjection::Projected { inv_h: h },
+            );
+            ScHit3d {
+                child_3d: compute_child_3d_context(
+                    anim_m,
+                    if preserve_3d {
+                        Child3dMode::Preserve3d
+                    } else {
+                        Child3dMode::FlatOffscreen
+                    },
+                    eff_paint,
+                    world_rect,
+                    eff_transform,
+                ),
+                projection,
+                preserve_3d,
+            }
+        }
         PerspectiveEval::Flat2D { combined_3d } => {
+            let base_aff = combined_3d.to_affine2_projected();
+            let world_step = compositor_world_step(base_aff, anim_tx);
             let flat = env
                 .parent_3d
                 .is_some()
-                .then(|| combined_3d.to_affine2_projected());
+                .then(|| world_step.map_or(base_aff, |w| w * base_aff));
+            let child_m = world_step.map_or(combined_3d, |w| affine2_to_mat4(w) * combined_3d);
             let eff = flat.unwrap_or(eff_transform);
             ScHit3d {
-                child_3d: compute_child_3d_context(combined_3d, false, eff_paint, world_rect, eff),
+                child_3d: compute_child_3d_context(
+                    child_m,
+                    if preserve_3d {
+                        Child3dMode::Preserve3d
+                    } else {
+                        Child3dMode::FlatInPlane
+                    },
+                    eff_paint,
+                    world_rect,
+                    eff,
+                ),
                 projection: ScHit3dProjection::Flat2D { flat_affine: flat },
                 preserve_3d,
             }
@@ -177,7 +281,9 @@ pub(crate) fn point_inside_box_with_3d(
 struct AncestorCursor {
     scroll: (f32, f32),
     aff: Affine2,
+    non_scroll_aff: Affine2,
     p3d: Option<Mat4>,
+    non_scroll_p3d: Option<Mat4>,
     clip: ClipState,
     opacity: f32,
     pt: (f32, f32),
@@ -211,6 +317,38 @@ pub(super) fn ancestor_clip_path_allows(
     })
 }
 
+fn apply_ancestor_positioning(
+    inner: &ViewTreeInner,
+    cid: NodeId,
+    pos: PositionMode,
+    cur: &mut AncestorCursor,
+) {
+    if is_top_layer_node(inner, cid) {
+        let (sc, aff) = compute_top_layer_env(inner, cid);
+        *cur = AncestorCursor {
+            scroll: sc,
+            aff,
+            non_scroll_aff: aff,
+            p3d: None,
+            non_scroll_p3d: None,
+            clip: ClipState::NONE,
+            opacity: cur.opacity,
+            pt: cur.pt,
+        };
+    } else if pos == PositionMode::Fixed {
+        *cur = AncestorCursor {
+            scroll: (0.0, 0.0),
+            aff: cur.non_scroll_aff,
+            non_scroll_aff: cur.non_scroll_aff,
+            p3d: None,
+            non_scroll_p3d: None,
+            clip: ClipState::NONE,
+            opacity: cur.opacity,
+            pt: cur.pt,
+        };
+    }
+}
+
 fn step_ancestor_3d(
     inner: &ViewTreeInner,
     cid: NodeId,
@@ -223,18 +361,7 @@ fn step_ancestor_3d(
     if n.style.layout.display == DisplayMode::Contents {
         return AncestorStep::Continue;
     }
-    if n.style.layout.position == PositionMode::Fixed {
-        *cur = AncestorCursor {
-            scroll: (0.0, 0.0),
-            aff: cur.aff,
-            p3d: None,
-            clip: ClipState::NONE,
-            opacity: cur.opacity,
-            pt: cur.pt,
-        };
-    } else if is_top_layer_node(inner, cid) {
-        cur.clip = ClipState::NONE;
-    }
+    apply_ancestor_positioning(inner, cid, n.style.layout.position, cur);
     let ep = inner.active_transition_paint(cid, n.style.paint);
     let mut wr = n.world_rect;
     (wr.x, wr.y) = (wr.x - cur.scroll.0, wr.y - cur.scroll.1);
@@ -244,57 +371,181 @@ fn step_ancestor_3d(
     cur.scroll = (cur.scroll.0 - sticky_d.0, cur.scroll.1 - sticky_d.1);
     let eff_opacity = cur.opacity * ep.opacity.clamp(0.0, 1.0);
     let flattens_3d = n.style.layout.clips_overflow()
-        || eff_opacity < 1.0 - 1e-4
+        || ep.opacity < 1.0 - 1e-4
+        || inner.dirty.has_compositor_opacity_for(cid)
         || !ep.filter.is_identity()
         || ep.clip_path.is_some();
     let preserve_3d = ep.standalone_transform.preserve_3d && !flattens_3d;
     let eval = evaluate_perspective_layer(cur.p3d, cur.aff, &ep, wr);
-    let mut next_aff = cur.aff * ep.effective_affine_for_rect(wr.x, wr.y, wr.width, wr.height);
-    if let PerspectiveEval::Flat2D { combined_3d } = eval
+    let anim_tx = inner.scroll_invariant_compositor_affine(cid, wr);
+    let mut next_aff = inner.compose_node_affine(cur.aff, cid, &ep, wr);
+    let mut next_non_scroll_aff = inner.compose_node_affine(cur.non_scroll_aff, cid, &ep, wr);
+    let planar_3d = match eval {
+        PerspectiveEval::Flat2D { combined_3d } => Some(combined_3d),
+        PerspectiveEval::CulledBackface if preserve_3d => {
+            let m = compute_node_3d_mat(cur.p3d, cur.aff, &ep, wr);
+            (!planar_has_perspective(m)).then_some(m)
+        }
+        PerspectiveEval::CulledBackface | PerspectiveEval::Project { .. } => None,
+    };
+    if let Some(m) = planar_3d
         && cur.p3d.is_some()
     {
-        next_aff = combined_3d.to_affine2_projected();
+        let was_equal = cur.aff == cur.non_scroll_aff && cur.p3d == cur.non_scroll_p3d;
+        next_aff = inner.apply_interactive_compositor_affine(cid, m.to_affine2_projected(), wr);
+        if was_equal {
+            next_non_scroll_aff = next_aff;
+        } else if cur.non_scroll_p3d.is_some() {
+            let ns_m = compute_node_3d_mat(cur.non_scroll_p3d, cur.non_scroll_aff, &ep, wr);
+            let ns_base = pre_3d_for_mat4(cur.non_scroll_aff, ns_m, &ep, wr);
+            next_non_scroll_aff = inner.apply_interactive_compositor_affine(cid, ns_base, wr);
+        }
     }
+    let role = if is_target {
+        AncestorRole::Target
+    } else {
+        AncestorRole::Container
+    };
+    let Some(outcome) = eval_ancestor_3d_step(cur, eval, role, preserve_3d, (&ep, wr, anim_tx))
+    else {
+        return AncestorStep::Hit(false);
+    };
     if is_target {
-        let inv_h = match eval {
-            PerspectiveEval::CulledBackface => return AncestorStep::Hit(false),
-            PerspectiveEval::Project { quad, .. } => Some(quad.inv_homography),
-            PerspectiveEval::Flat2D { .. } => None,
-        };
         return AncestorStep::Hit(point_inside_box_with_3d(
-            cur.pt, cur.clip, next_aff, inv_h, wr, &ep,
+            cur.pt,
+            cur.clip,
+            next_aff,
+            outcome.inv_h,
+            wr,
+            &ep,
         ));
     }
-    let (projected, inv_h, combined) = match eval {
-        PerspectiveEval::CulledBackface if !preserve_3d => return AncestorStep::Hit(false),
-        PerspectiveEval::CulledBackface => {
-            (false, None, compute_node_3d_mat(cur.p3d, cur.aff, &ep, wr))
-        }
-        PerspectiveEval::Flat2D { combined_3d } => (false, None, combined_3d),
-        PerspectiveEval::Project {
-            combined_3d, quad, ..
-        } => (true, Some(quad.inv_homography), combined_3d),
+    if !ancestor_clip_path_allows(cur.pt, next_aff, outcome.inv_h, wr, &ep) {
+        return AncestorStep::Hit(false);
+    }
+    let p3d_flat = outcome.projected && !preserve_3d;
+    if !advance_ancestor_3d_clip(
+        cur,
+        p3d_flat,
+        outcome.inv_h,
+        (wr, next_aff),
+        &ep,
+        &n.style.layout,
+    ) {
+        return AncestorStep::Hit(false);
+    }
+    let child_3d_mode = if preserve_3d {
+        Child3dMode::Preserve3d
+    } else if outcome.projected {
+        Child3dMode::FlatOffscreen
+    } else {
+        Child3dMode::FlatInPlane
     };
-    if !ancestor_clip_path_allows(cur.pt, next_aff, inv_h, wr, &ep) {
-        return AncestorStep::Hit(false);
-    }
-    let p3d_flat = projected && !preserve_3d;
-    if !advance_ancestor_3d_clip(cur, p3d_flat, inv_h, (wr, next_aff), &ep, &n.style.layout) {
-        return AncestorStep::Hit(false);
-    }
-    cur.p3d = compute_child_3d_context(combined, p3d_flat, &ep, wr, next_aff);
-    cur.aff = if projected {
+    let next_p3d = compute_child_3d_context(outcome.combined, child_3d_mode, &ep, wr, next_aff);
+    cur.non_scroll_p3d = advance_non_scroll_p3d(
+        cur,
+        next_p3d,
+        (child_3d_mode, next_non_scroll_aff),
+        (&ep, wr, anim_tx),
+    );
+    cur.p3d = next_p3d;
+    cur.aff = if outcome.projected {
         Affine2::IDENTITY
     } else {
         next_aff
     };
+    cur.non_scroll_aff = if outcome.projected {
+        Affine2::IDENTITY
+    } else {
+        next_non_scroll_aff
+    };
     cur.opacity = eff_opacity;
-    if n.style.layout.is_scroll_container()
-        && let Some(sc) = inner.scroll(cid)
-    {
-        cur.scroll = (cur.scroll.0 + sc.scroll_x, cur.scroll.1 + sc.scroll_y);
+    if n.style.layout.is_scroll_container() {
+        let (sx, sy) = inner.effective_scroll_offset(cid);
+        cur.scroll = (cur.scroll.0 + sx, cur.scroll.1 + sy);
+        cur.aff = inner.apply_interactive_compositor_scroll_affine(cid, cur.aff);
     }
     AncestorStep::Continue
+}
+
+#[derive(Clone, Copy)]
+enum AncestorRole {
+    Target,
+    Container,
+}
+
+struct Ancestor3dOutcome {
+    projected: bool,
+    inv_h: Option<[f32; 9]>,
+    combined: Mat4,
+}
+
+fn eval_ancestor_3d_step(
+    cur: &AncestorCursor,
+    eval: PerspectiveEval,
+    role: AncestorRole,
+    preserve_3d: bool,
+    (ep, wr, anim_tx): (&PaintStyle, LayoutRect, Option<Affine2>),
+) -> Option<Ancestor3dOutcome> {
+    let is_target = matches!(role, AncestorRole::Target);
+    match eval {
+        PerspectiveEval::CulledBackface if is_target || !preserve_3d => None,
+        PerspectiveEval::CulledBackface => {
+            let m = compute_node_3d_mat(cur.p3d, cur.aff, ep, wr);
+            let pre_3d = pre_3d_for_mat4(cur.aff, m, ep, wr);
+            Some(Ancestor3dOutcome {
+                projected: false,
+                inv_h: None,
+                combined: apply_compositor_to_mat4(pre_3d, m, anim_tx),
+            })
+        }
+        PerspectiveEval::Flat2D { combined_3d } => Some(Ancestor3dOutcome {
+            projected: false,
+            inv_h: None,
+            combined: apply_compositor_to_mat4(
+                combined_3d.to_affine2_projected(),
+                combined_3d,
+                anim_tx,
+            ),
+        }),
+        PerspectiveEval::Project {
+            combined_3d, quad, ..
+        } => {
+            let (anim_m, inv_h) =
+                project_with_compositor(cur.aff, combined_3d, quad.inv_homography, wr, ep, anim_tx);
+            if inv_h.is_some() {
+                Some(Ancestor3dOutcome {
+                    projected: true,
+                    inv_h,
+                    combined: anim_m,
+                })
+            } else if is_target || !preserve_3d {
+                None
+            } else {
+                Some(Ancestor3dOutcome {
+                    projected: false,
+                    inv_h: None,
+                    combined: anim_m,
+                })
+            }
+        }
+    }
+}
+
+fn advance_non_scroll_p3d(
+    cur: &AncestorCursor,
+    next_p3d: Option<Mat4>,
+    (mode, next_non_scroll_aff): (Child3dMode, Affine2),
+    (ep, wr, anim_tx): (&PaintStyle, LayoutRect, Option<Affine2>),
+) -> Option<Mat4> {
+    if cur.aff == cur.non_scroll_aff && cur.p3d == cur.non_scroll_p3d {
+        return next_p3d;
+    }
+    next_p3d?;
+    let ns_m = compute_node_3d_mat(cur.non_scroll_p3d, cur.non_scroll_aff, ep, wr);
+    let pre_3d = pre_3d_for_mat4(cur.non_scroll_aff, ns_m, ep, wr);
+    let ns_m = apply_compositor_to_mat4(pre_3d, ns_m, anim_tx);
+    compute_child_3d_context(ns_m, mode, ep, wr, next_non_scroll_aff)
 }
 
 fn advance_ancestor_3d_clip(
@@ -347,7 +598,9 @@ pub(crate) fn node_contains_point_3d(
     let mut cur = AncestorCursor {
         scroll: (0.0, 0.0),
         aff: Affine2::IDENTITY,
+        non_scroll_aff: Affine2::IDENTITY,
         p3d: None,
+        non_scroll_p3d: None,
         clip: ClipState::NONE,
         opacity: 1.0,
         pt: (x, y),
@@ -436,6 +689,109 @@ mod tests {
             child,
             20.0,
             20.0
+        ));
+    }
+
+    #[test]
+    fn node_contains_point_3d_backface_flipped_and_culled_preserve3d_use_single_left_conjugation() {
+        let mut tree = crate::view_tree::ViewTree::new();
+        tree.set_unstyled(true);
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(root, "width: 400px; height: 300px;");
+        let p = tree.create_element_node(
+            Some(root),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(
+            p,
+            "position: absolute; left: 0px; top: 0px; width: 100px; height: 60px; transform: perspective(400px) rotateY(30deg); transform-style: preserve-3d; transform-origin: 0 0; backface-visibility: hidden;",
+        );
+        let c = tree.create_element_node(
+            Some(p),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(
+            c,
+            "width: 100px; height: 60px; transform: rotateY(180deg); transform-origin: 0 0; backface-visibility: hidden;",
+        );
+        let p2 = tree.create_element_node(
+            Some(root),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(
+            p2,
+            "position: absolute; left: 200px; top: 100px; width: 40px; height: 20px; transform: perspective(400px) rotateY(120deg); transform-style: preserve-3d; transform-origin: 0 0; backface-visibility: hidden;",
+        );
+        let c2 = tree.create_element_node(
+            Some(p2),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(
+            c2,
+            "width: 40px; height: 20px; transform: rotateY(180deg); transform-origin: 0 0;",
+        );
+        drop(tree.build_paint_scene(400, 300));
+        tree.start_compositor_anim(krui_scene::CompositorAnimSpec {
+            layer_id: krui_scene::LayerId(p.index),
+            target: krui_scene::AnimTarget::ScaleX,
+            start_at: krui_ui_types::Timestamp(0),
+            duration_us: 1_000_000,
+            from: 1.0,
+            to: -1.0,
+            curve: krui_scene::AnimCurve::Linear,
+        });
+        tree.set_presented_timestamp(krui_ui_types::Timestamp::from_micros(1_000_000));
+        assert!(node_contains_point_3d(
+            &tree.inner.borrow(),
+            c,
+            46.188,
+            32.0
+        ));
+        assert!(!node_contains_point_3d(
+            &tree.inner.borrow(),
+            c,
+            -46.188,
+            32.0
+        ));
+        tree.start_compositor_anim(krui_scene::CompositorAnimSpec {
+            layer_id: krui_scene::LayerId(p2.index),
+            target: krui_scene::AnimTarget::TranslateX,
+            start_at: krui_ui_types::Timestamp(0),
+            duration_us: 1_000_000,
+            from: 0.0,
+            to: 400.0,
+            curve: krui_scene::AnimCurve::Linear,
+        });
+        tree.set_presented_timestamp(krui_ui_types::Timestamp::from_micros(500_000));
+        assert!(node_contains_point_3d(
+            &tree.inner.borrow(),
+            c2,
+            110.453,
+            110.453
+        ));
+        assert!(!node_contains_point_3d(
+            &tree.inner.borrow(),
+            c2,
+            135.24,
+            107.2
         ));
     }
 }

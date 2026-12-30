@@ -3,8 +3,8 @@
 use crate::backend::ListenerId;
 use krui_ui_types::Mods;
 use std::any::Any;
-use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
 
 pub(crate) struct RegisteredListener {
     pub(crate) id: ListenerId,
@@ -56,6 +56,24 @@ pub(crate) fn read_local_xy(target: &web_sys::Node, client_x: f32, client_y: f32
     };
     let rect = el.get_bounding_client_rect();
     (client_x - rect.left() as f32, client_y - rect.top() as f32)
+}
+
+/// Uses `offsetX/Y + clientLeft/Top` on direct hits to align to border-box without `DOMRect` allocation.
+pub(crate) fn read_local_xy_for_pointer(
+    target: &web_sys::Node,
+    ev: &web_sys::PointerEvent,
+) -> (f32, f32) {
+    if ev
+        .target()
+        .is_some_and(|t| t.as_ref() as &JsValue == target.as_ref() as &JsValue)
+        && let Some(el) = target.dyn_ref::<web_sys::Element>()
+    {
+        return (
+            ev.offset_x() as f32 + el.client_left() as f32,
+            ev.offset_y() as f32 + el.client_top() as f32,
+        );
+    }
+    read_local_xy(target, ev.client_x() as f32, ev.client_y() as f32)
 }
 
 pub(crate) fn mods_from_pointer(ev: &web_sys::PointerEvent) -> Mods {

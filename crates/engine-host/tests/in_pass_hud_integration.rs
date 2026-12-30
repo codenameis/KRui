@@ -226,3 +226,53 @@ fn bevy_mode_b_rejects_non_finite_pointer_and_wheel_inputs() {
     assert!(!hud.inject_mouse_wheel(f32::NAN, 10.0, 0.0, 1.0, Mods::default()));
     assert!(!hud.inject_mouse_wheel(10.0, 10.0, f32::INFINITY, 1.0, Mods::default()));
 }
+
+#[test]
+fn bevy_mode_b_render_overlay_applies_dynamic_slot_override() {
+    use krui_scene::{DrawPrimitive, DynamicSlotOverride};
+    use krui_ui_types::DynamicSlotId;
+
+    let gpu = GpuContext::try_new().expect("wgpu adapter required");
+    let mut hud = EngineUiHost::new(
+        CoreApp::from_tree(build_hud_tree()),
+        EngineHostConfig {
+            width: 160,
+            height: 120,
+            scale_factor: 1.0,
+            target_format: wgpu::TextureFormat::Rgba8Unorm,
+            ..EngineHostConfig::default()
+        },
+    );
+    hud.attach_gpu_context(gpu.clone());
+    let (scene, _) = hud.tick(1.0 / 60.0);
+    let red_idx = scene
+        .primitives
+        .iter()
+        .position(|p| {
+            matches!(
+                p,
+                DrawPrimitive::StyledBox { background_color, .. } if background_color.r > 200
+            )
+        })
+        .expect("red bar primitive");
+    let slot = DynamicSlotId(0);
+    hud.bind_dynamic_slot(slot, red_idx);
+    hud.set_dynamic_slot_override(
+        slot,
+        DynamicSlotOverride {
+            transform: None,
+            opacity: None,
+            background_color: Some(Color::rgb(20, 230, 40)),
+        },
+    );
+    let _ = hud.tick(1.0 / 60.0);
+    let (tex_3d, view_3d) = create_cleared_3d_target(gpu.device(), gpu.queue());
+    let _ = hud.render_overlay_to_view(&view_3d).expect("composite HUD");
+    let px = read_rgba_texture(gpu.device(), gpu.queue(), &tex_3d, 160, 120);
+    let hud_idx = (10 * 160 + 20) * 4;
+    assert!(
+        px[hud_idx + 1] > 200 && px[hud_idx] < 60,
+        "expected green dynamic-slot override, got {:?}",
+        &px[hud_idx..hud_idx + 4]
+    );
+}

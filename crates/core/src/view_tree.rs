@@ -1,6 +1,7 @@
 //! Retained `ViewTree` core structure, node lifecycle, and CSS cascade integration.
 
 pub(crate) mod a11y;
+mod cold_queue;
 pub(crate) mod controls;
 pub(crate) mod dom;
 mod facade;
@@ -19,7 +20,7 @@ pub(crate) use input::hit_test_geom;
 pub(crate) use input::{
     events, focus_pointer, hit_test, key_routing, pointer_capture, pointer_events, scroll, touch,
 };
-pub(crate) use mutations::{control_flow, directives, media_nodes, router_outlet};
+pub(crate) use mutations::{for_reconcile, media_nodes};
 pub(crate) use paint_scene::paint;
 pub(crate) use paint_scene::{
     paint_box_layers, paint_canvas, paint_text, paint_text_decorations, stacking, tooltip_paint,
@@ -31,8 +32,8 @@ pub(crate) use style_bridge::{
 };
 pub(crate) use style_bridge::{insets, sync};
 
-pub use control_flow::BranchMountFn;
-pub use directives::{DirectiveContext, ElementHandle};
+pub use cold_queue::{ColdPriority, ColdQueueStats};
+pub use for_reconcile::BranchMountFn;
 pub(crate) use form_submit::ButtonKind;
 pub use grapheme::TextEditSnapshot;
 pub use ime_actions::{CARET_RIGHT_MARGIN, caret_rect};
@@ -44,14 +45,11 @@ pub use node::{
     ElementAttrs, ElementRoleFlags, FocusOrigin, HoveredCursorKind, ImeState, ViewFragment,
 };
 pub(crate) use pointer_events::{PointerEvent, PointerTarget};
-pub use router_outlet::{
-    Navigator, RouteEntryMeta, Router, RouterOutlet, create_router, use_navigator,
-};
 pub use touch::TOUCH_SLOP_PX;
 
 use krui_a11y::AccessibilityEngine;
 use krui_css_engine::layout::LayoutEngine;
-use krui_signals::{FrameClock, Scope, Signal};
+use krui_signals::Scope;
 use krui_text::TextEngine;
 use node::ElementNode;
 use std::cell::RefCell;
@@ -67,6 +65,7 @@ pub(crate) struct ViewTreeInner {
     pub(crate) interaction: input::interaction_state::InteractionState,
     pub(crate) style: style_bridge::style_state::StyleSyncState,
     pub(crate) dirty: paint_scene::dirty_tracker::DirtyTracker,
+    pub(crate) cold: cold_queue::ColdQueue,
 }
 
 impl ViewTreeInner {
@@ -120,6 +119,7 @@ impl ViewTree {
                 interaction: input::interaction_state::InteractionState::default(),
                 style,
                 dirty,
+                cold: cold_queue::ColdQueue::default(),
             })),
         }
     }
@@ -202,41 +202,5 @@ impl ViewTree {
         }
         let fragment = next_scope.run(build);
         next_scope.run(|| fragment.mount(self, None))
-    }
-
-    /// Replaces the current root view with `fragment` and triggers a page transition.
-    pub fn transition_to(&mut self, clock: &mut FrameClock, fragment: ViewFragment) -> Vec<NodeId> {
-        self.transition_to_with(clock, |_| fragment)
-    }
-
-    /// Replaces the current root view by running `build` inside a fresh page `root_scope`.
-    pub fn transition_to_with(
-        &mut self,
-        clock: &mut FrameClock,
-        build: impl FnOnce(&mut FrameClock) -> ViewFragment,
-    ) -> Vec<NodeId> {
-        let next_scope = Scope::new();
-        let (old_scope, leftover_effects, leftover_scopes) =
-            self.inner.borrow_mut().reset_for_replace_root(next_scope);
-        old_scope.dispose();
-        for eff in leftover_effects {
-            eff.dispose();
-        }
-        for scope in leftover_scopes {
-            scope.dispose();
-        }
-        let fragment = next_scope.run(|| build(clock));
-        let roots = next_scope.run(|| fragment.mount(self, None));
-        next_scope.run(|| {
-            let slide_target = Signal::new(0.0_f32);
-            let fade_target = Signal::new(1.0_f32);
-            let slide_x = clock.spring_to(32.0_f32, slide_target, 260.0, 26.0);
-            let fade_alpha = clock.spring_to(0.12_f32, fade_target, 220.0, 24.0);
-            for &root_id in &roots {
-                self.bind_paint_translate_x(root_id, slide_x);
-                self.bind_paint_opacity(root_id, fade_alpha);
-            }
-        });
-        roots
     }
 }

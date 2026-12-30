@@ -2,47 +2,97 @@
 
 use crate::backend::DomNodeId;
 use crate::tree::WebDomTree;
-use krui_signals::Effect;
-use krui_ui_types::CanvasContext2D;
+use krui_ui_types::{CanvasContext2D, CanvasRedrawMode};
 use std::rc::Rc;
 
 impl WebDomTree {
     pub(crate) fn redraw_canvas_tracked(&self, id: DomNodeId) {
-        let (draw, watcher, size) = {
+        if self.has_pending_dom_batch() {
+            let _ = self.flush_dom_batch();
+        }
+        let (draw, size, token_gen) = {
             let mut guard = self.inner.borrow_mut();
             let size = guard.backend.canvas_logical_size(id);
             let Some(meta) = guard.nodes.get_mut(&id) else {
                 return;
             };
+            let token_gen = match &meta.canvas.mode {
+                CanvasRedrawMode::Token(tok) => Some(tok.generation()),
+                CanvasRedrawMode::Reactive | CanvasRedrawMode::PerFrame => None,
+            };
             meta.canvas.dirty = false;
             let Some(draw) = meta.canvas.draw.clone() else {
                 return;
             };
-            (draw, meta.canvas.watcher, size)
+            (draw, size, token_gen)
         };
         let mut ctx = CanvasContext2D::with_size(size.width, size.height);
-        match watcher {
-            Some(w) => w.run_tracked(|| draw.draw(&mut ctx, size)),
-            None => draw.draw(&mut ctx, size),
+        draw.draw(&mut ctx, size);
+        {
+            let mut guard = self.inner.borrow_mut();
+            let Some(meta) = guard.nodes.get_mut(&id) else {
+                return;
+            };
+            if let Some(g) = token_gen {
+                meta.canvas.last_token_gen = g;
+            }
         }
-        self.inner
-            .borrow_mut()
-            .backend
-            .submit_canvas_commands(id, size, ctx.commands());
+        if self.has_pending_dom_batch() {
+            let _ = self.flush_dom_batch();
+        }
+        self.run_backend_unborrowed(|backend| {
+            backend.submit_canvas_commands(id, size, ctx.commands());
+        });
+    }
+
+    /// Marks a bound `<canvas>` node dirty and schedules a coalesced browser `rAF` redraw.
+    pub fn mark_canvas_dirty(&self, id: DomNodeId) {
+        #[cfg(target_arch = "wasm32")]
+        if is_browser_backend(self) {
+            let weak = Rc::downgrade(&self.inner);
+            wasm_raf::schedule_node_dirty(&weak, id);
+            return;
+        }
+        let should_redraw_now = {
+            let mut guard = self.inner.borrow_mut();
+            if let Some(meta) = guard.nodes.get_mut(&id) {
+                meta.canvas.dirty = true;
+                !guard.backend.has_pending_batch()
+            } else {
+                false
+            }
+        };
+        if should_redraw_now {
+            self.redraw_canvas_tracked(id);
+        }
     }
 
     /// Redraws every dirty `<canvas>` node synchronously for single-`rAF` lockstep frames.
-    pub fn flush_dirty_canvases(&self) {
+    /// Returns `true` when at least one live `PerFrame` canvas requires another `rAF` tick (`#12`).
+    pub fn flush_dirty_canvases(&self) -> bool {
         let dirty_ids: Vec<DomNodeId> = self
             .inner
             .borrow()
             .nodes
             .iter()
-            .filter_map(|(&id, m)| (m.canvas.dirty && m.canvas.draw.is_some()).then_some(id))
+            .filter_map(|(&id, m)| {
+                let token_dirty = matches!(
+                    &m.canvas.mode,
+                    CanvasRedrawMode::Token(tok) if tok.generation() != m.canvas.last_token_gen
+                );
+                let per_frame = matches!(m.canvas.mode, CanvasRedrawMode::PerFrame);
+                (m.canvas.draw.is_some() && (m.canvas.dirty || per_frame || token_dirty))
+                    .then_some(id)
+            })
             .collect();
         for id in dirty_ids {
             self.redraw_canvas_tracked(id);
         }
+        self.inner
+            .borrow()
+            .nodes
+            .values()
+            .any(|m| m.canvas.draw.is_some() && matches!(m.canvas.mode, CanvasRedrawMode::PerFrame))
     }
 }
 
@@ -50,9 +100,8 @@ impl WebDomTree {
 mod wasm_raf {
     use crate::backend::DomNodeId;
     use crate::tree::{WebDomInner, WebDomTree};
-    use krui_signals::Effect;
     use std::cell::{Cell, RefCell};
-    use std::rc::{Rc, Weak};
+    use std::rc::Weak;
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
 
@@ -60,31 +109,6 @@ mod wasm_raf {
         static RAF_PENDING: Cell<bool> = const { Cell::new(false) };
         static RAF_TREES: RefCell<Vec<Weak<RefCell<WebDomInner>>>> = const { RefCell::new(Vec::new()) };
         static RAF_CB: RefCell<Option<Closure<dyn FnMut()>>> = const { RefCell::new(None) };
-    }
-
-    pub(super) fn bind_browser_canvas(tree: &mut WebDomTree, id: DomNodeId) {
-        let weak = Rc::downgrade(&tree.inner);
-        let weak_dirty = Weak::clone(&weak);
-        let watcher = Effect::new_deferred(move || {
-            schedule_node_dirty(&weak_dirty, id);
-        });
-        let (prev_watcher, missing) = {
-            let mut guard = tree.inner.borrow_mut();
-            if let Some(meta) = guard.nodes.get_mut(&id) {
-                meta.canvas.dirty = true;
-                (meta.canvas.watcher.replace(watcher), None)
-            } else {
-                (None, Some(watcher))
-            }
-        };
-        if let Some(old) = prev_watcher {
-            old.dispose();
-        }
-        if let Some(unused) = missing {
-            unused.dispose();
-            return;
-        }
-        enqueue_raf(&weak);
     }
 
     pub(super) fn schedule_node_dirty(weak: &Weak<RefCell<WebDomInner>>, id: DomNodeId) {
@@ -103,6 +127,12 @@ mod wasm_raf {
     }
 
     fn enqueue_raf(weak: &Weak<RefCell<WebDomInner>>) {
+        // [Domain Why]: Reuse the unified `web_launch` rAF loop when active so DOM flushes and
+        // canvas redraws execute in strict lockstep within a single frame callback (`I11`).
+        if crate::browser_launch::is_browser_raf_loop_active() {
+            crate::browser_launch::schedule_browser_raf_turn();
+            return;
+        }
         let Some(win) = web_sys::window() else {
             return;
         };
@@ -140,35 +170,31 @@ mod wasm_raf {
             let Some(rc) = w.upgrade() else {
                 continue;
             };
-            let session = rc.borrow().session.clone();
             let tree = WebDomTree { inner: rc };
-            session.enter(|| tree.flush_dirty_canvases());
+            if tree.flush_dirty_canvases() {
+                enqueue_raf(&w);
+            }
         }
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn is_browser_backend(tree: &WebDomTree) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        tree.inner
-            .borrow()
-            .backend
-            .as_any()
-            .and_then(|a| a.downcast_ref::<crate::browser_backend::BrowserDomBackend>())
-            .is_some()
-            && web_sys::window().is_some()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = tree;
-        false
-    }
+    (crate::browser_launch::is_browser_raf_loop_active()
+        || tree.inner.borrow().backend.as_any().is_some_and(|a| {
+            a.downcast_ref::<crate::browser_backend::BrowserDomBackend>()
+                .is_some()
+                || a.downcast_ref::<crate::batched_backend::BatchedDomBackend<
+                    crate::browser_backend::BrowserDomBackend,
+                >>()
+                .is_some()
+        }))
+        && web_sys::window().is_some()
 }
 
-/// Attaches ResizeObserver + VSync-coalesced (browser) or immediate (mock test) reactive canvas updates.
-pub(crate) fn bind_reactive_canvas(tree: &mut WebDomTree, id: DomNodeId, attach_observer: bool) {
+/// Attaches ResizeObserver + VSync-coalesced (browser) or immediate (mock) canvas updates.
+pub(crate) fn bind_canvas_observer(tree: &mut WebDomTree, id: DomNodeId, attach_observer: bool) {
     if attach_observer {
-        let session = tree.inner.borrow().session.clone();
         let weak = Rc::downgrade(&tree.inner);
         tree.inner
             .borrow_mut()
@@ -180,43 +206,9 @@ pub(crate) fn bind_reactive_canvas(tree: &mut WebDomTree, id: DomNodeId, attach_
                         return;
                     };
                     let t = WebDomTree { inner: rc };
-                    session.enter(move || {
-                        krui_signals::untracked(|| t.redraw_canvas_tracked(id));
-                    });
+                    t.redraw_canvas_tracked(id);
                 }),
             );
     }
-    #[cfg(target_arch = "wasm32")]
-    if is_browser_backend(tree) {
-        wasm_raf::bind_browser_canvas(tree, id);
-        return;
-    }
-    let _ = is_browser_backend(tree);
-    let weak = Rc::downgrade(&tree.inner);
-    let eff = Effect::new_deferred(move || {
-        let Some(rc) = weak.upgrade() else {
-            return;
-        };
-        let t = WebDomTree { inner: rc };
-        if !t.has_node(id) {
-            return;
-        }
-        t.request_canvas_redraw(id);
-    });
-    let (prev_watcher, missing) = {
-        let mut guard = tree.inner.borrow_mut();
-        if let Some(meta) = guard.nodes.get_mut(&id) {
-            (meta.canvas.watcher.replace(eff), None)
-        } else {
-            (None, Some(eff))
-        }
-    };
-    if let Some(old) = prev_watcher {
-        old.dispose();
-    }
-    if let Some(unused) = missing {
-        unused.dispose();
-        return;
-    }
-    tree.request_canvas_redraw(id);
+    tree.mark_canvas_dirty(id);
 }

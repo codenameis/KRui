@@ -7,45 +7,27 @@ use crate::ime_bridge::{
 };
 use krui_a11y::AccessTree;
 use krui_host_api::{
-    Frame, HostEnvPatch, HostInputEvent, HostedApp, ImeOutput, InputOutcome, NextFrame,
-    PlatformOutput, PollOutcome,
+    ColdBudget, FrameCommit, HostEnvPatch, HostInputEvent, HostedApp, ImeOutput, InputOutcome,
+    NextFrame, PlatformOutput, PollOutcome,
 };
 use krui_renderer::AdaptiveRenderer;
-use krui_scene::{FrameDamageOutput, GpuResourceLimits, PaintScene, RenderBackendPreference};
+use krui_scene::{GpuResourceLimits, RenderBackendPreference};
 use krui_style::{Color, ColorScheme};
-use krui_ui_types::{Size, Timestamp, UiWaker, ViewportInsets};
+use krui_ui_types::{DamageRect, Size, Timestamp, UiWaker, ViewportInsets};
 use std::sync::Arc;
 
-struct EmptyHostedApp {
-    scene: PaintScene,
-    damage: FrameDamageOutput,
-}
+struct EmptyHostedApp;
 
 impl EmptyHostedApp {
-    fn new(w: u32, h: u32) -> Self {
-        Self {
-            scene: PaintScene::new(w.max(1), h.max(1), Color::TRANSPARENT),
-            damage: FrameDamageOutput::default(),
-        }
+    fn new(_w: u32, _h: u32) -> Self {
+        Self
     }
 }
 
 impl HostedApp for EmptyHostedApp {
     fn set_waker(&mut self, _waker: Arc<dyn UiWaker>) {}
 
-    fn resize(&mut self, size: Size, _scale: f32) {
-        let w = if size.width.is_finite() {
-            size.width.round().max(1.0) as u32
-        } else {
-            1
-        };
-        let h = if size.height.is_finite() {
-            size.height.round().max(1.0) as u32
-        } else {
-            1
-        };
-        self.scene = PaintScene::new(w, h, Color::TRANSPARENT);
-    }
+    fn resize(&mut self, _size: Size, _scale: f32) {}
 
     fn configure(&mut self, _patch: HostEnvPatch) {}
     fn invalidate_damage(&mut self) {}
@@ -59,14 +41,12 @@ impl HostedApp for EmptyHostedApp {
         InputOutcome::default()
     }
 
-    fn frame(&mut self, _now: Timestamp) -> Frame<'_> {
-        Frame {
-            scene: &self.scene,
-            damage: &self.damage,
-            did_relayout: false,
-            next_frame: NextFrame::Idle,
-            platform: PlatformOutput::default(),
-        }
+    fn commit(&mut self, _now: Timestamp, slot: &mut FrameCommit) {
+        slot.clear_for_reuse();
+        slot.scene.clear_color = Color::TRANSPARENT;
+        slot.scene.primitives.clear();
+        slot.next_frame = NextFrame::Idle;
+        slot.platform = PlatformOutput::default();
     }
 
     fn semantics(&mut self) -> AccessTree {
@@ -80,6 +60,18 @@ impl HostedApp for EmptyHostedApp {
     fn ime_output(&self) -> ImeOutput {
         ImeOutput::default()
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SurfacePaintPhase {
+    NeedsFullRepaint,
+    Clean,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnimComposePhase {
+    Idle,
+    Active,
 }
 
 /// Complete Android-hosted KRui session wrapping any [`HostedApp`], recoverable
@@ -96,8 +88,12 @@ pub struct AndroidSession {
     logical_height: u32,
     insets: ViewportInsets,
     surface_alive: bool,
+    surface_paint: SurfacePaintPhase,
+    anim_phase: AnimComposePhase,
     preview_address: Option<String>,
     argb_scratch: Vec<i32>,
+    commit_slot: FrameCommit,
+    last_presented_at: Timestamp,
     elapsed_us: u64,
 }
 
@@ -146,8 +142,17 @@ impl AndroidSession {
             logical_height,
             insets: ViewportInsets::default(),
             surface_alive: true,
+            surface_paint: SurfacePaintPhase::NeedsFullRepaint,
+            anim_phase: AnimComposePhase::Idle,
             preview_address: None,
             argb_scratch: Vec::new(),
+            commit_slot: FrameCommit::with_capacity(
+                logical_width,
+                logical_height,
+                Color::TRANSPARENT,
+                256,
+            ),
+            last_presented_at: Timestamp::default(),
             elapsed_us: 0,
         };
         session.sync_ime_from_output(&initial_poll.platform.ime);
@@ -209,6 +214,8 @@ impl AndroidSession {
                 GpuResourceLimits::default(),
             ));
         }
+        self.app.invalidate_damage();
+        self.surface_paint = SurfacePaintPhase::NeedsFullRepaint;
         self.app.configure(HostEnvPatch {
             viewport_insets: Some(self.insets),
             ..HostEnvPatch::default()
@@ -222,6 +229,7 @@ impl AndroidSession {
     /// Updates logical size when Android `SurfaceHolder.surfaceChanged` fires.
     pub fn on_surface_resized(&mut self, width_px: u32, height_px: u32, scale_factor: f32) -> bool {
         self.update_dimensions(width_px, height_px, scale_factor);
+        self.surface_paint = SurfacePaintPhase::NeedsFullRepaint;
         self.app.configure(HostEnvPatch {
             viewport_insets: Some(self.insets),
             ..HostEnvPatch::default()
@@ -235,6 +243,8 @@ impl AndroidSession {
     pub fn on_surface_destroyed(&mut self) -> bool {
         self.renderer = None;
         self.surface_alive = false;
+        self.surface_paint = SurfacePaintPhase::NeedsFullRepaint;
+        self.anim_phase = AnimComposePhase::Idle;
         true
     }
 
@@ -279,6 +289,7 @@ impl AndroidSession {
         if !x_px.is_finite() || !y_px.is_finite() {
             return false;
         }
+        self.app.note_presented(self.last_presented_at);
         let outcome = self.app.input(crate::input_translate::translate_touch(
             pointer_id,
             phase,
@@ -302,20 +313,107 @@ impl AndroidSession {
             .elapsed_us
             .saturating_add((dt * 1_000_000.0).round() as u64);
         let now_ts = self.now_ts();
-        let frame = self.app.frame(now_ts);
+        self.app.commit(now_ts, &mut self.commit_slot);
+        let mut presented = false;
         if let Some(r) = self.renderer.as_mut() {
-            let _ = r.render_scene(frame.scene);
+            let dmg = &self.commit_slot.damage;
+            let pending_glyphs = r.pending_glyphs();
+            let has_tagged_anims = !self.commit_slot.anims.is_empty()
+                && !self.commit_slot.scene.prim_layer_ids.is_empty();
+            let active_anims = has_tagged_anims && self.commit_slot.anims.has_active(now_ts);
+            let use_anim_compose =
+                has_tagged_anims && (active_anims || self.anim_phase == AnimComposePhase::Active);
+            let settling_cleared_anim =
+                self.anim_phase == AnimComposePhase::Active && !has_tagged_anims;
+            let force_full = dmg.full_repaint
+                || self.surface_paint == SurfacePaintPhase::NeedsFullRepaint
+                || settling_cleared_anim;
+            let comp_input = krui_renderer::CompositorSceneInput {
+                scene: &self.commit_slot.scene,
+                layers: &self.commit_slot.layers,
+                anims: &self.commit_slot.anims,
+                now: now_ts,
+            };
+            if use_anim_compose || (force_full && has_tagged_anims) {
+                let out = r.compose_scene_with_anims(
+                    comp_input.scene,
+                    comp_input.layers,
+                    comp_input.anims,
+                    comp_input.now,
+                );
+                if out.was_presented() {
+                    self.anim_phase = if out.active_anims {
+                        AnimComposePhase::Active
+                    } else {
+                        AnimComposePhase::Idle
+                    };
+                    self.surface_paint = SurfacePaintPhase::Clean;
+                    presented = true;
+                }
+            } else if force_full {
+                let stats = r.render_scene(&self.commit_slot.scene);
+                let total = self.commit_slot.scene.primitives.len();
+                if r.framebuffer_dimensions().is_some()
+                    && (total == 0 || stats.draw_primitives_clamped < total)
+                {
+                    self.anim_phase = AnimComposePhase::Idle;
+                    self.surface_paint = SurfacePaintPhase::Clean;
+                    presented = true;
+                }
+            } else if (!self.commit_slot.scene_unchanged
+                && (!dmg.rects.is_empty() || dmg.scroll_shift.is_some()))
+                || pending_glyphs
+            {
+                let (rects, shifts) = if self.commit_slot.scene_unchanged {
+                    (&[][..], &[][..])
+                } else {
+                    (dmg.rects.as_slice(), dmg.scroll_shift.as_slice())
+                };
+                let out = r.compose_scene_with_anims_damaged(comp_input, rects, shifts);
+                presented = out.was_presented();
+                if presented {
+                    self.anim_phase = AnimComposePhase::Idle;
+                    self.surface_paint = SurfacePaintPhase::Clean;
+                }
+            } else if !self.commit_slot.scene_unchanged {
+                let pw = ((self.logical_width.max(1) as f32) * self.scale_factor).round() as u32;
+                let ph = ((self.logical_height.max(1) as f32) * self.scale_factor).round() as u32;
+                let full = [DamageRect::new(0, 0, pw.max(1), ph.max(1))];
+                let out = r.compose_scene_with_anims_damaged(comp_input, &full, &[]);
+                presented = out.was_presented();
+                if presented {
+                    self.anim_phase = AnimComposePhase::Idle;
+                    self.surface_paint = SurfacePaintPhase::Clean;
+                }
+            }
+            if presented {
+                self.last_presented_at = now_ts;
+                self.app.note_presented(now_ts);
+            }
         }
-        let ime = frame.platform.ime;
+        let _ = self.app.run_cold(ColdBudget::post_present_small());
+        let ime = if presented && !self.commit_slot.anims.is_empty() {
+            self.app.ime_output()
+        } else {
+            std::mem::take(&mut self.commit_slot.platform.ime)
+        };
         self.sync_ime_from_output(&ime);
         true
     }
 
     /// Polls async work and reports whether another frame needs scheduling.
     pub fn poll_needs_frame(&mut self) -> bool {
-        let poll = self.app.poll(self.now_ts());
+        let now_ts = self.now_ts();
+        let poll = self.app.poll(now_ts);
         self.sync_ime_from_output(&poll.platform.ime);
-        poll.needs_frame || matches!(poll.next_frame, NextFrame::Immediate)
+        poll.needs_frame
+            || matches!(poll.next_frame, NextFrame::Active)
+            || (!self.commit_slot.scene.prim_layer_ids.is_empty()
+                && self.commit_slot.anims.has_active(now_ts))
+            || self
+                .renderer
+                .as_ref()
+                .is_some_and(AdaptiveRenderer::pending_glyphs)
     }
 
     /// Synchronizes `ime_host` from live app state and returns `true` when Android's soft keyboard should be active.
@@ -436,25 +534,70 @@ const fn backend_preference(prefer_gpu: bool) -> RenderBackendPreference {
     }
 }
 
+const fn build_unpremul_recip() -> [u32; 256] {
+    let mut table = [0_u32; 256];
+    let mut a = 1_usize;
+    while a < 256 {
+        table[a] = (255_u32 << 20).div_ceil(a as u32);
+        a += 1;
+    }
+    table
+}
+
+const UNPREMUL_RECIP: [u32; 256] = build_unpremul_recip();
+
+#[inline]
+fn argb_from_premul(r: u8, g: u8, b: u8, a: u8) -> i32 {
+    let argb = match a {
+        255 => (0xFF_u32 << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+        0 => 0,
+        alpha => {
+            let recip = u64::from(UNPREMUL_RECIP[alpha as usize]);
+            let ur = (((u64::from(r) * recip + (1 << 19)) >> 20) as u32).min(255);
+            let ug = (((u64::from(g) * recip + (1 << 19)) >> 20) as u32).min(255);
+            let ub = (((u64::from(b) * recip + (1 << 19)) >> 20) as u32).min(255);
+            (u32::from(alpha) << 24) | (ur << 16) | (ug << 8) | ub
+        }
+    };
+    argb as i32
+}
+
 pub(crate) fn pack_premultiplied_rgba_to_argb8888(
     rgba: &[u8],
     pixel_count: usize,
     out: &mut Vec<i32>,
 ) {
-    out.clear();
-    out.reserve(pixel_count);
-    for &[r, g, b, a] in rgba[..pixel_count * 4].as_chunks::<4>().0 {
-        let argb = match a {
-            255 => (0xFF_u32 << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
-            0 => 0,
-            alpha => {
-                let ur = u32::from(crate::factories::unpremultiply_channel(r, alpha));
-                let ug = u32::from(crate::factories::unpremultiply_channel(g, alpha));
-                let ub = u32::from(crate::factories::unpremultiply_channel(b, alpha));
-                (u32::from(alpha) << 24) | (ur << 16) | (ug << 8) | ub
-            }
-        };
-        out.push(argb as i32);
+    out.resize(pixel_count, 0);
+    let src = &rgba[..pixel_count * 4];
+    let (src_chunks, src_rem) = src.as_chunks::<16>();
+    let (dst_chunks, dst_rem) = out[..pixel_count].as_chunks_mut::<4>();
+    for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
+        if (s[3] & s[7] & s[11] & s[15]) == 255 {
+            d[0] = ((0xFF_u32 << 24)
+                | (u32::from(s[0]) << 16)
+                | (u32::from(s[1]) << 8)
+                | u32::from(s[2])) as i32;
+            d[1] = ((0xFF_u32 << 24)
+                | (u32::from(s[4]) << 16)
+                | (u32::from(s[5]) << 8)
+                | u32::from(s[6])) as i32;
+            d[2] = ((0xFF_u32 << 24)
+                | (u32::from(s[8]) << 16)
+                | (u32::from(s[9]) << 8)
+                | u32::from(s[10])) as i32;
+            d[3] = ((0xFF_u32 << 24)
+                | (u32::from(s[12]) << 16)
+                | (u32::from(s[13]) << 8)
+                | u32::from(s[14])) as i32;
+        } else {
+            d[0] = argb_from_premul(s[0], s[1], s[2], s[3]);
+            d[1] = argb_from_premul(s[4], s[5], s[6], s[7]);
+            d[2] = argb_from_premul(s[8], s[9], s[10], s[11]);
+            d[3] = argb_from_premul(s[12], s[13], s[14], s[15]);
+        }
+    }
+    for (&[r, g, b, a], out_px) in src_rem.as_chunks::<4>().0.iter().zip(dst_rem.iter_mut()) {
+        *out_px = argb_from_premul(r, g, b, a);
     }
 }
 
@@ -474,5 +617,28 @@ mod tests {
         assert_eq!(out[0] as u32, 0x80_FF_00_00);
         assert_eq!(out[1] as u32, 0xFF_0C_22_38);
         assert_eq!(out[2] as u32, 0x00_00_00_00);
+    }
+
+    #[test]
+    fn unpremul_recip_and_4px_chunks_match_reference() {
+        for a in 1_u8..=255 {
+            for c in 0..=a {
+                let ref_ch = crate::factories::unpremultiply_channel(c, a);
+                let fast_ch = (((u64::from(c) * u64::from(super::UNPREMUL_RECIP[a as usize])
+                    + (1 << 19))
+                    >> 20) as u32)
+                    .min(255) as u8;
+                assert_eq!(fast_ch, ref_ch);
+            }
+        }
+        let rgba: Vec<u8> = [
+            10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255, 64, 32, 16, 128,
+        ]
+        .to_vec();
+        let mut out = Vec::new();
+        pack_premultiplied_rgba_to_argb8888(&rgba, 5, &mut out);
+        assert_eq!(out[0] as u32, 0xFF_0A_14_1E);
+        assert_eq!(out[3] as u32, 0xFF_64_6E_78);
+        assert_eq!(out[4] as u32, 0x80_80_40_20);
     }
 }

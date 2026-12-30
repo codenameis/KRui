@@ -68,19 +68,15 @@ fn reset_single_control(inner: &mut ViewTreeInner, cid: NodeId, out: &mut FormAc
             }
             text_changed
         }
-        SemanticRole::ComboBox => reset_combobox_node(inner, cid, out),
-        _ => reset_text_node(inner, cid, role, out),
+        SemanticRole::ComboBox => reset_combobox_node(inner, cid),
+        _ => reset_text_node(inner, cid, role),
     };
     if need_sync {
         sync_node_text_context(inner, cid);
     }
 }
 
-fn reset_combobox_node(
-    inner: &mut ViewTreeInner,
-    cid: NodeId,
-    out: &mut FormActionCallbacks,
-) -> bool {
+fn reset_combobox_node(inner: &mut ViewTreeInner, cid: NodeId) -> bool {
     let (init_val, next_sel_idx) = {
         let Some(ctrl) = inner.control(cid) else {
             return false;
@@ -107,25 +103,12 @@ fn reset_combobox_node(
         node.set_text_dirty(true);
     }
     if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&cid) {
-        ed.committed_value_on_focus = init_val.clone();
-    }
-    if let Some(l) = inner.listeners(cid) {
-        if let Some(cb) = l.on_input.clone() {
-            out.input_cbs.push((cb, init_val.clone()));
-        }
-        if let Some(cb) = l.on_change.clone() {
-            out.change_cbs.push((cb, init_val));
-        }
+        ed.committed_value_on_focus = init_val;
     }
     true
 }
 
-fn reset_text_node(
-    inner: &mut ViewTreeInner,
-    cid: NodeId,
-    role: SemanticRole,
-    out: &mut FormActionCallbacks,
-) -> bool {
+fn reset_text_node(inner: &mut ViewTreeInner, cid: NodeId, role: SemanticRole) -> bool {
     let init_txt = inner
         .control(cid)
         .and_then(|c| c.initial_text.clone())
@@ -180,9 +163,6 @@ fn reset_text_node(
         inner.interaction.set_ime_target(None);
     }
     crate::view_tree::sync::notify_selector_state_change(inner, cid);
-    if let Some(cb) = inner.listeners(cid).and_then(|l| l.on_input.clone()) {
-        out.input_cbs.push((cb, init_txt));
-    }
     true
 }
 

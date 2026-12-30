@@ -7,6 +7,7 @@ use crate::wgpu_frame_resources::WgpuFrameResources;
 #[derive(Clone, Copy)]
 pub(crate) struct BlurOutputSpec<'a> {
     pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) view_cache_key: Option<u64>,
     pub(crate) size: (u32, u32),
     pub(crate) use_swapchain_scene: bool,
     pub(crate) sampleable: bool,
@@ -19,6 +20,7 @@ pub(crate) fn prepare_blur_resources(
 ) {
     let BlurOutputSpec {
         view: out_view,
+        view_cache_key,
         size: (vw, vh),
         use_swapchain_scene,
         sampleable: out_is_sampleable,
@@ -57,8 +59,11 @@ pub(crate) fn prepare_blur_resources(
             sc.blur_src_bg = Some((epoch, bg));
         }
     } else if out_is_sampleable {
-        let bg = blur.create_source_bind_group(ctx.device(), out_view, &chain.uniform_buf);
-        res.root_blur_src_bg = Some((epoch, bg));
+        let want_key = view_cache_key.map(|vk| (epoch, vk));
+        if want_key.is_none() || res.root_blur_src_bg.as_ref().map(|(k, _)| *k) != want_key {
+            let bg = blur.create_source_bind_group(ctx.device(), out_view, &chain.uniform_buf);
+            res.root_blur_src_bg = Some(((epoch, view_cache_key.unwrap_or(0)), bg));
+        }
     } else {
         res.root_blur_src_bg = None;
     }
@@ -124,6 +129,7 @@ pub(crate) fn encode_blur_step(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    crate::hot_path_counters::record_render_pass();
     if ex > sx && ey > sy {
         let blur = ctx.blur();
         let pipe = if step.is_upsample {
@@ -134,6 +140,7 @@ pub(crate) fn encode_blur_step(
         rpass.set_pipeline(pipe);
         rpass.set_bind_group(0, src_bg, &[step.dynamic_offset]);
         rpass.set_scissor_rect(sx, sy, ex - sx, ey - sy);
+        crate::hot_path_counters::record_draw_call();
         rpass.draw(0..3, 0..1);
     }
     true

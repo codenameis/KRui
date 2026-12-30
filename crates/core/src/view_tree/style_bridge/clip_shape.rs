@@ -313,20 +313,37 @@ fn rect_avoids_outer_rounded_corners(
     tl_ok && tr_ok && br_ok && bl_ok
 }
 
-/// Computes child clip state and promotes nested rounded or rotated rounded clips to `PushLayer.local_clip`.
+/// Controls whether `compute_child_clip_layer` passes through, promotes only when nested/rotated,
+/// or unconditionally promotes to a compositor-movable `PushLayer.local_clip`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClipLayerMode {
+    PassThrough,
+    FlatOrPromote,
+    ForcePromote,
+}
+
+/// Computes child clip state and promotes nested rounded, rotated, or compositor-owned clips to `PushLayer.local_clip`.
 pub(crate) fn compute_child_clip_layer(
-    clips_self: bool,
+    mode: ClipLayerMode,
     world_rect: LayoutRect,
     eff_paint: &PaintStyle,
     layout: &LayoutStyle,
     eff_transform: Affine2,
     outer_clip: ClipState,
 ) -> ChildClipLayer {
-    if !clips_self {
+    if mode == ClipLayerMode::PassThrough {
         return (outer_clip, None, None);
     }
     let (pad_rect, pad_radii) = compute_padding_box_clip(world_rect, eff_paint, layout);
     let pad_aabb = transform_rect_aabb(eff_transform, pad_rect);
+    if mode == ClipLayerMode::ForcePromote {
+        let bounds_opt = (pad_aabb.width > 0.5 && pad_aabb.height > 0.5).then_some(pad_aabb);
+        return (
+            outer_clip,
+            Some((pad_rect, pad_radii, eff_transform)),
+            bounds_opt,
+        );
+    }
     let has_rot_or_skew = eff_transform.b.abs() > 1e-4 || eff_transform.c.abs() > 1e-4;
     let inner_rounded = pad_radii.iter().any(|&r| r > 0.5);
     let outer_rounded = outer_clip.rect.is_some() && outer_clip.radii.iter().any(|&r| r > 0.5);

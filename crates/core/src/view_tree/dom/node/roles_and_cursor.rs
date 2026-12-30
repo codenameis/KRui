@@ -110,7 +110,7 @@ enum FragmentMountInner {
     Repeatable(RepeatableFragmentFn),
 }
 
-/// Composable view fragment returned by widget builders and `RouterOutlet`.
+/// Composable view fragment returned by widget builders.
 pub struct ViewFragment {
     mount_fn: FragmentMountInner,
 }
@@ -125,7 +125,7 @@ impl ViewFragment {
         }
     }
 
-    /// Creates a reusable Keep-Alive `ViewFragment` from an `Fn` mount closure (`RouterOutlet` remounts).
+    /// Creates a reusable Keep-Alive `ViewFragment` from an `Fn` mount closure.
     pub fn repeatable(
         mount_fn: impl Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId> + 'static,
     ) -> Self {

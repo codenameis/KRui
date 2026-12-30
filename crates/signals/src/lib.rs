@@ -19,19 +19,10 @@
 )]
 
 mod arena;
-mod async_backbone;
-mod async_command;
-#[cfg(not(all(feature = "tokio", not(target_arch = "wasm32"))))]
-mod async_local;
-mod async_query;
-mod async_subscription;
-mod async_watch;
 mod callback;
-mod context;
 mod derived;
 mod frame_clock;
 mod read_signal;
-mod resource;
 pub(crate) mod runtime;
 mod signal_ops;
 mod spring;
@@ -40,23 +31,13 @@ pub(crate) mod tokio_bridge;
 mod update_guard;
 mod waker;
 
-pub use async_backbone::{AsyncStatus, MaybeSend};
-pub use async_command::{AsyncCommand, CommandPolicy};
-pub use async_query::AsyncQuery;
-pub use async_subscription::AsyncSubscription;
-pub use async_watch::AsyncWatch;
 pub use callback::Callback;
-pub use context::{
-    computed, effect, on_frame, provide_service, provide_shared, resource, signal, try_use_service,
-    try_use_shared, use_service, use_service_or_default, use_shared, with_service,
-};
 pub use derived::{Computed, Effect};
 pub use frame_clock::{
     FrameClock, FrameTick, poll_async_tasks, register_async_poller,
     register_async_poller_with_retention, step_analytical_spring,
 };
 pub use read_signal::ReadSignal;
-pub use resource::{LocalFutureSpawner, Resource, register_local_future_spawner};
 pub use runtime::session_hub::{
     ReactiveSession, SessionWakeHandle, current_runtime_id, current_wake_handle,
 };
@@ -67,9 +48,7 @@ pub use runtime::{
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio_bridge::{
-    AsyncRuntimeMode, AsyncTaskHandle, StreamSink, init_async_runtime_mode, spawn_tokio_interval,
-    spawn_tokio_stream, spawn_tokio_task, spawn_tokio_task_with_status, try_tokio_handle,
-    try_tokio_runtime,
+    AsyncRuntimeMode, init_async_runtime_mode, try_tokio_handle, try_tokio_runtime,
 };
 pub use waker::{WakeCallback, set_wake_callback, wake_ui_loop};
 
@@ -203,13 +182,6 @@ impl<T: 'static> Signal<T> {
     /// Returns a zero-overhead read-only [`ReadSignal<T>`] handle backed by this signal.
     pub const fn read_only(self) -> ReadSignal<T> {
         ReadSignal::from_signal(self)
-    }
-
-    pub(crate) const fn from_id(id: SignalId) -> Self {
-        Self {
-            id,
-            _marker: PhantomData,
-        }
     }
 
     pub(crate) const fn debug_value(self) -> DebugSignalAdapter<T> {

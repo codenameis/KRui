@@ -142,7 +142,6 @@ pub(super) fn encode_segment_op(
         SegmentOp::DrawPass {
             target_id,
             load_clear,
-            pass_scissor,
             items,
         } => {
             let Some((view, pass_pipes, target_srgb)) = resolve_segment_target(
@@ -155,8 +154,6 @@ pub(super) fn encode_segment_op(
             ) else {
                 return;
             };
-            let eff_scissor =
-                pass_scissor.filter(|_| *target_id == 0 && !seg_ctx.use_swapchain_scene);
             encode_draw_pass(
                 encoder,
                 res,
@@ -168,7 +165,7 @@ pub(super) fn encode_segment_op(
                     load_clear: *load_clear,
                     target_is_srgb: target_srgb,
                     vp_size: seg_ctx.vp_size,
-                    pass_scissor: eff_scissor,
+                    ignore_item_scissor: *target_id != 0 || seg_ctx.use_swapchain_scene,
                 },
                 items,
             );

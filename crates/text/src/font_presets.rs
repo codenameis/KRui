@@ -345,6 +345,8 @@ pub(crate) fn generic_fallback_family(font_family: FontFamilyStack) -> Family<'s
 mod resolve;
 #[cfg(all(feature = "system-fonts", test))]
 use self::resolve::deferred_font_path_matches_family;
+#[cfg(feature = "system-fonts")]
+pub(crate) use self::resolve::has_matching_deferred_family_file;
 #[cfg(all(feature = "system-fonts", any(test, not(target_arch = "wasm32"))))]
 pub(crate) use self::resolve::is_font_file_extension;
 #[cfg(feature = "system-fonts")]

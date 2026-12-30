@@ -9,6 +9,7 @@ description = "Dual wgpu + tiny-skia rendering engine, lyon 2D canvas tessellato
 [features]
 default = ["gpu"]
 gpu = ["dep:bytemuck", "dep:lyon_tessellation", "dep:lyon_path", "dep:pollster", "dep:wgpu"]
+test-harness = []
 
 [dependencies]
 krui-scene = { workspace = true }

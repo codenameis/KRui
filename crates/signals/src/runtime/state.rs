@@ -149,26 +149,6 @@ impl ReactiveRuntime {
         (old, ResetCleanups { scope, deferred })
     }
 
-    pub(crate) fn read_active_scope_id(&self) -> ScopeId {
-        for &entry in self.scope_stack.iter().rev() {
-            match entry {
-                ScopeStackEntry::Real(id) if self.is_scope_alive(id) => return id,
-                ScopeStackEntry::LazyEffectRun {
-                    sub_id,
-                    owner_scope,
-                } if self.is_subscriber_alive(sub_id) => {
-                    return if self.is_scope_alive(owner_scope) {
-                        owner_scope
-                    } else {
-                        ScopeId::ROOT
-                    };
-                }
-                _ => {}
-            }
-        }
-        ScopeId::ROOT
-    }
-
     pub(crate) fn active_scope_id_mut(&mut self) -> ScopeId {
         for idx in (0..self.scope_stack.len()).rev() {
             match self.scope_stack[idx] {

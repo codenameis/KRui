@@ -105,7 +105,57 @@ pub(super) struct ImageSkiaArgs<'a> {
     pub border_radius: f32,
     pub scale: f32,
     pub scale_tx: Affine2,
+    pub tile_origin: (i32, i32),
     pub source: &'a ImageSource,
+}
+
+fn try_clip_sharp_image(
+    rect: LayoutRect,
+    uv_rect: [f32; 4],
+    clip: LayoutRect,
+    transform: Affine2,
+) -> Option<(LayoutRect, [f32; 4])> {
+    if transform.b.abs() > 1e-5
+        || transform.c.abs() > 1e-5
+        || transform.a <= 1e-5
+        || transform.d <= 1e-5
+    {
+        return None;
+    }
+    let cx0 = (clip.x - transform.tx) / transform.a;
+    let cy0 = (clip.y - transform.ty) / transform.d;
+    let cx1 = (clip.x + clip.width - transform.tx) / transform.a;
+    let cy1 = (clip.y + clip.height - transform.ty) / transform.d;
+    let nx0 = rect.x.max(cx0);
+    let ny0 = rect.y.max(cy0);
+    let nx1 = (rect.x + rect.width).min(cx1);
+    let ny1 = (rect.y + rect.height).min(cy1);
+    if nx1 <= nx0 || ny1 <= ny0 || rect.width <= 0.0 || rect.height <= 0.0 {
+        return Some((
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+            uv_rect,
+        ));
+    }
+    let du = uv_rect[2] - uv_rect[0];
+    let dv = uv_rect[3] - uv_rect[1];
+    let u0 = uv_rect[0] + du * ((nx0 - rect.x) / rect.width);
+    let u1 = uv_rect[0] + du * ((nx1 - rect.x) / rect.width);
+    let v0 = uv_rect[1] + dv * ((ny0 - rect.y) / rect.height);
+    let v1 = uv_rect[1] + dv * ((ny1 - rect.y) / rect.height);
+    Some((
+        LayoutRect {
+            x: nx0,
+            y: ny0,
+            width: nx1 - nx0,
+            height: ny1 - ny0,
+        },
+        [u0, v0, u1, v1],
+    ))
 }
 
 /// Renders a decoded `<img>` into `pixmap` with `uv_rect` cropping and `border_radius` clipping.
@@ -113,7 +163,7 @@ pub(super) fn render_image_skia(
     pixmap: &mut tiny_skia::Pixmap,
     mask_cache: &mut ClipMaskCache,
     image_cache: &mut SkiaImageCache,
-    a: ImageSkiaArgs<'_>,
+    mut a: ImageSkiaArgs<'_>,
 ) -> (usize, usize) {
     if a.rect.width <= 0.0 || a.rect.height <= 0.0 || !a.opacity.is_finite() || a.opacity <= 0.0 {
         return (0, 0);
@@ -122,6 +172,24 @@ pub(super) fn render_image_skia(
         ImageSource::Decoded(img) => img,
         ImageSource::External { .. } => return (0, 0),
     };
+    if let Some(c) = a.clip
+        && a.border_radius <= 0.05
+        && super::tiny_skia_clip_cache::is_axis_aligned_rect_clip(
+            c,
+            a.clip_radius,
+            a.clip_radii,
+            a.scale,
+        )
+        && let Some((clipped_rect, clipped_uv)) =
+            try_clip_sharp_image(a.rect, a.uv_rect, c, a.transform)
+    {
+        if clipped_rect.width <= 0.0 || clipped_rect.height <= 0.0 {
+            return (0, 0);
+        }
+        a.rect = clipped_rect;
+        a.uv_rect = clipped_uv;
+        a.clip = None;
+    }
     let Some(path) = build_skia_round_rect(
         a.rect.x,
         a.rect.y,
@@ -131,17 +199,40 @@ pub(super) fn render_image_skia(
     ) else {
         return (0, 0);
     };
-    let mask = mask_cache.get_or_build_4(
-        (pixmap.width(), pixmap.height()),
-        a.clip,
-        a.clip_radius,
-        a.clip_radii,
-        a.scale,
-    );
+    let scaled_tx = a.scale_tx * a.transform;
+    let needs_mask = if a.clip.is_some() {
+        let hw = 0.5 * a.rect.width;
+        let hh = 0.5 * a.rect.height;
+        let (scx, scy) = scaled_tx.transform_point(a.rect.x + hw, a.rect.y + hh);
+        let rx = scaled_tx.a.abs() * (hw + 1.5) + scaled_tx.c.abs() * (hh + 1.5);
+        let ry = scaled_tx.b.abs() * (hw + 1.5) + scaled_tx.d.abs() * (hh + 1.5);
+        !(scx.is_finite() && scy.is_finite() && rx.is_finite() && ry.is_finite())
+            || super::tiny_skia_clip_cache::aabb_needs_clip_mask_offset(
+                a.clip,
+                a.clip_radius,
+                a.clip_radii,
+                (scx - rx, scy - ry, scx + rx, scy + ry),
+                a.scale,
+                a.tile_origin,
+            )
+    } else {
+        false
+    };
+    let mask = if needs_mask {
+        mask_cache.get_or_build_4_offset(
+            (pixmap.width(), pixmap.height()),
+            a.tile_origin,
+            a.clip,
+            (a.clip_radius, a.clip_radii),
+            a.scale,
+        )
+    } else {
+        None
+    };
     let Some(pattern_tx) = compute_uv_pattern_transform(a.rect, a.uv_rect, img) else {
         return (0, 0);
     };
-    let path_tx = to_skia_transform(a.scale_tx * a.transform);
+    let path_tx = to_skia_transform(scaled_tx);
     draw_decoded_image_pattern(
         pixmap,
         image_cache,
@@ -253,6 +344,7 @@ fn build_clip_path_mask(
     cp: &ResolvedClipPath,
     outer: Option<&tiny_skia::Mask>,
     scale: f32,
+    origin: (i32, i32),
 ) -> Option<tiny_skia::Mask> {
     let path = build_skia_path(&cp.segments)?;
     let mut mask = tiny_skia::Mask::new(w, h)?;
@@ -260,7 +352,11 @@ fn build_clip_path_mask(
         ClipFillRule::NonZero => tiny_skia::FillRule::Winding,
         ClipFillRule::EvenOdd => tiny_skia::FillRule::EvenOdd,
     };
-    let tx = to_skia_transform(Affine2::scale(scale, scale) * cp.transform);
+    let tx = to_skia_transform(
+        Affine2::translation(-(origin.0 as f32), -(origin.1 as f32))
+            * Affine2::scale(scale, scale)
+            * cp.transform,
+    );
     mask.fill_path(&path, rule, true, tx);
     if let Some(om) = outer {
         for (dst_b, &src_b) in mask.data_mut().iter_mut().zip(om.data().iter()) {
@@ -270,27 +366,36 @@ fn build_clip_path_mask(
     Some(mask)
 }
 
+/// Destination pixel coverage produced by [`composite_layer_skia`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CompositeCoverage {
+    Empty,
+    Unchanged,
+    Projected([u32; 4]),
+}
+
 pub(super) fn composite_layer_skia(
     dst: &mut tiny_skia::Pixmap,
     src: &tiny_skia::Pixmap,
     mask_cache: &mut ClipMaskCache,
     (clip, clip_radius, clip_radii, local_clip, clip_path): LayerCompositeClip,
     perspective: Option<(LayoutRect, Mat4)>,
-    (opacity, scale): (f32, f32),
-) {
+    (opacity, scale, origin): (f32, f32, (i32, i32)),
+) -> CompositeCoverage {
     if !(opacity.is_finite() && opacity > 0.0) {
-        return;
+        return CompositeCoverage::Empty;
     }
-    let mask = mask_cache.get_or_build_4(
+    let mask = mask_cache.get_or_build_4_offset(
         (dst.width(), dst.height()),
+        origin,
         clip,
-        clip_radius,
-        clip_radii,
+        (clip_radius, clip_radii),
         scale,
     );
     let cp_mask = if let Some(cp) = clip_path.as_ref() {
-        let Some(built) = build_clip_path_mask(dst.width(), dst.height(), cp, mask, scale) else {
-            return;
+        let Some(built) = build_clip_path_mask(dst.width(), dst.height(), cp, mask, scale, origin)
+        else {
+            return CompositeCoverage::Empty;
         };
         Some(built)
     } else {
@@ -298,25 +403,27 @@ pub(super) fn composite_layer_skia(
     };
     let eff_mask = cp_mask.as_ref().or(mask);
     if let Some((src_rect, mat4)) = perspective {
-        super::tiny_skia_perspective::composite_perspective_layer_skia(
+        return super::tiny_skia_perspective::composite_perspective_layer_skia(
             dst,
             src,
             eff_mask,
             (src_rect, mat4),
             opacity,
             scale,
-        );
-        return;
+        )
+        .map_or(CompositeCoverage::Empty, CompositeCoverage::Projected);
     }
     if let Some((lrect, lradii, ltx)) = local_clip {
         let Some(path) =
             build_skia_round_rect_4(lrect.x, lrect.y, lrect.width, lrect.height, lradii)
         else {
-            return;
+            return CompositeCoverage::Empty;
         };
-        let full_tx = Affine2::scale(scale, scale) * ltx;
+        let full_tx = Affine2::translation(-(origin.0 as f32), -(origin.1 as f32))
+            * Affine2::scale(scale, scale)
+            * ltx;
         let Some(inv_tx) = full_tx.inverse() else {
-            return;
+            return CompositeCoverage::Empty;
         };
         fill_with_pixmap(
             dst,
@@ -326,7 +433,7 @@ pub(super) fn composite_layer_skia(
             opacity,
             eff_mask,
         );
-        return;
+        return CompositeCoverage::Unchanged;
     }
     let paint = tiny_skia::PixmapPaint {
         opacity: crate::radii::clamp01_finite(opacity),
@@ -341,6 +448,7 @@ pub(super) fn composite_layer_skia(
         tiny_skia::Transform::identity(),
         eff_mask,
     );
+    CompositeCoverage::Unchanged
 }
 
 fn fill_with_pixmap(
@@ -398,14 +506,15 @@ mod tests {
             fill_rule: ClipFillRule::NonZero,
             transform: Affine2::IDENTITY,
         };
-        composite_layer_skia(
+        let cov = composite_layer_skia(
             &mut dst,
             &src,
             &mut cache,
             (None, 0.0, [0.0; 4], None, Some(empty_clip)),
             None,
-            (1.0, 1.0),
+            (1.0, 1.0, (0, 0)),
         );
+        assert_eq!(cov, CompositeCoverage::Empty);
         assert!(dst.data().iter().all(|&b| b == 0));
     }
 
@@ -426,14 +535,15 @@ mod tests {
             width: 16.0,
             height: 16.0,
         };
-        composite_layer_skia(
+        let cov = composite_layer_skia(
             &mut dst,
             &src,
             &mut cache,
             (None, 0.0, [0.0; 4], None, Some(empty_clip)),
             Some((src_rect, Mat4::IDENTITY)),
-            (1.0, 1.0),
+            (1.0, 1.0, (0, 0)),
         );
+        assert_eq!(cov, CompositeCoverage::Empty);
         assert!(dst.data().iter().all(|&b| b == 0));
     }
 }

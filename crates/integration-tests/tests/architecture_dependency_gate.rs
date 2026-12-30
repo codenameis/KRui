@@ -13,7 +13,8 @@ use architecture_dependency_gate::ast_scan::{
     scan_sans_io_file, verify_text_font_loader_gating,
 };
 use architecture_dependency_gate::metadata_graph::{
-    find_sccs, find_transitive_path, parse_internal_deps, parse_publish_flags,
+    filter_out_proc_macro_edges, find_sccs, find_transitive_path, parse_internal_deps,
+    parse_proc_macro_crates, parse_publish_flags,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -108,17 +109,12 @@ const ALLOWED_INTERNAL_DEPS: &[AllowedCrateEntry] = &[
     entry(
         "krui-charts",
         "R4(opt-dep): optional Sans-IO 2D/3D chart user control",
-        &["krui-ui-types", "krui-signals", "krui-style"],
+        &["ui", "krui-ui-types", "krui-signals", "krui-style"],
     ),
     entry(
         "krui-web",
         "R4(target): wasm32 browser DOM + canvas island backend",
-        &[
-            "krui-ui-reactive",
-            "krui-ui-types",
-            "krui-signals",
-            "krui-style",
-        ],
+        &["krui-ui-types", "krui-style"],
     ),
     entry(
         "krui-assets",
@@ -192,6 +188,7 @@ const ALLOWED_INTERNAL_DEPS: &[AllowedCrateEntry] = &[
         "krui-bevy",
         "R4(opt-dep): isolates optional bevy_ecs/bevy_app/viewport",
         &[
+            "ui",
             "krui-host-api",
             "krui-renderer",
             "krui-signals",
@@ -251,6 +248,7 @@ const FORBIDDEN_UI_FRONTEND_TARGETS: &[&str] = &[
 
 const FORBIDDEN_TRANSITIVE_DEPS: &[(&str, &[&str])] = &[
     ("krui-ui-types", &["krui-signals"]),
+    ("krui-web", &["krui-signals", "krui-ui-reactive"]),
     ("krui-winit", FORBIDDEN_HOST_AND_RENDER_TARGETS),
     ("krui-engine-host", FORBIDDEN_HOST_AND_RENDER_TARGETS),
     ("krui-kms", FORBIDDEN_HOST_AND_RENDER_TARGETS),
@@ -380,8 +378,14 @@ fn workspace_internal_dependencies_match_section4_allowlist() {
         "§4 dependency / DAG violations:\n{}",
         violations.join("\n")
     );
+    let proc_macros = parse_proc_macro_crates(&json).expect("parse proc-macro crates");
+    assert!(
+        proc_macros.contains("ui-macros"),
+        "expected ui-macros to be identified as a proc-macro crate: {proc_macros:?}"
+    );
+    let runtime_graph = filter_out_proc_macro_edges(&graph, &proc_macros);
     let transitive_violations =
-        validate_forbidden_transitive_deps(&graph, FORBIDDEN_TRANSITIVE_DEPS);
+        validate_forbidden_transitive_deps(&runtime_graph, FORBIDDEN_TRANSITIVE_DEPS);
     assert!(
         transitive_violations.is_empty(),
         "§4 forbidden transitive reachability violations:\n{}",

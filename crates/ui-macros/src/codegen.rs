@@ -117,6 +117,8 @@ fn emit_state_and_impl(input: StateImplInput<'_>) -> TokenStream {
             {
                 owner_id: ::ui::__private::ComponentId,
                 external_classes: ::std::vec::Vec<::std::string::String>,
+                __ui_self_dirty: bool,
+                __ui_child_dirty: bool,
                 #(#mount_fields,)*
                 _ctx: ::std::marker::PhantomData<fn(&__Ctx)>,
             }
@@ -249,6 +251,14 @@ fn emit_component_impl_body(
 
         #job_and_emit
 
+        fn needs_reconcile(&self, __state: &Self::MountState) -> bool {
+            __state.__ui_self_dirty || __state.__ui_child_dirty
+        }
+
+        fn mark_self_dirty(&mut self, __state: &mut Self::MountState) {
+            __state.__ui_self_dirty = true;
+        }
+
         fn reconcile(
             &mut self,
             __state: &mut Self::MountState,
@@ -256,7 +266,13 @@ fn emit_component_impl_body(
             __ctx: &__Ctx,
             __runtime: &::ui::__private::RuntimeHandle,
         ) {
+            if !__state.__ui_self_dirty && !__state.__ui_child_dirty {
+                return;
+            }
+            ::ui::__private::__record_turn_diff_visit();
             #reconcile
+            __state.__ui_self_dirty = false;
+            __state.__ui_child_dirty = false;
         }
 
         fn unmount(
@@ -283,6 +299,7 @@ fn emit_job_and_emit_methods(
             mut __job: ::ui::__private::CompletedJob,
         ) -> ::std::option::Option<::ui::__private::CompletedJob> {
             if __job.owner_id == __state.owner_id {
+                __state.__ui_self_dirty = true;
                 match __job.slot_id {
                     #(#self_job_arms,)*
                     _ => {}
@@ -330,6 +347,8 @@ fn emit_mount_and_lifecycle(
             #mount_state_ident {
                 owner_id: __owner_id,
                 external_classes,
+                __ui_self_dirty: true,
+                __ui_child_dirty: false,
                 #(#field_inits,)*
                 _ctx: ::std::marker::PhantomData,
             }

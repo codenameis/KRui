@@ -25,12 +25,8 @@ pub(super) fn emit_outline_layer(f: &NodePaintFrame, corners: [f32; 4], scene: &
     if rw <= 0.5 || rh <= 0.5 {
         return;
     }
-    let radius = if p.border_radius > 0.0 {
-        (p.border_radius + expand).max(0.0)
-    } else {
-        0.0
-    };
     let expanded_corners = corners.map(|c| if c > 0.0 { (c + expand).max(0.0) } else { 0.0 });
+    let clip_arc = scene.intern_clip(clip.rect, clip.radii);
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect: LayoutRect {
             x: world_rect.x - expand,
@@ -38,21 +34,14 @@ pub(super) fn emit_outline_layer(f: &NodePaintFrame, corners: [f32; 4], scene: &
             width: rw,
             height: rh,
         },
-        clip: clip.rect,
-        clip_radius: clip.max_radius(),
-        clip_radii: clip.radii,
+        clip: clip_arc,
         transform,
         opacity,
         background_color: Color::TRANSPARENT,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: p.outline_color,
         border_width: p.outline_width,
-        border_radius: radius,
         corner_radii: expanded_corners,
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
 }
 
@@ -81,7 +70,6 @@ pub(in crate::view_tree::paint_scene) fn emit_base_and_shadow_boxes(
     let corners = f
         .effective_paint
         .resolve_corner_radii(f.world_rect.width, f.world_rect.height);
-    let max_corner_r = corners.into_iter().fold(0.0_f32, f32::max);
     let background_gradient = f.effective_paint.background_gradient.map(|mut lg| {
         if !lg.extra_stops.is_empty() {
             let rad = lg.angle_deg.to_radians();
@@ -121,27 +109,29 @@ pub(in crate::view_tree::paint_scene) fn emit_base_and_shadow_boxes(
                     .map_or(f.effective_paint.border_color, |c| c[0]),
             )
         };
-        scene.primitives.push(DrawPrimitive::StyledBox {
-            rect: f.world_rect,
-            clip: f.clip.rect,
-            clip_radius: f.clip.max_radius(),
-            clip_radii: f.clip.radii,
-            transform: f.effective_transform,
-            opacity: f.effective_opacity,
-            background_color: f.effective_paint.background_color,
+        let fx = krui_scene::BoxEffects {
             background_gradient,
             radial_gradient: f.radial_gradient,
             conic_gradient: f.conic_gradient,
-            border_color: bc,
-            border_width: bw,
-            border_radius: max_corner_r,
-            corner_radii: corners,
             box_shadow: if has_stack {
                 stack_base_sh
             } else {
                 f.effective_paint.box_shadow
             },
             backdrop_blur_px: f.effective_paint.backdrop_blur_px.max(0.0),
+        };
+        let clip_arc = scene.intern_clip(f.clip.rect, f.clip.radii);
+        let effects = (!fx.is_empty()).then(|| std::sync::Arc::new(fx));
+        scene.primitives.push(DrawPrimitive::StyledBox {
+            rect: f.world_rect,
+            clip: clip_arc,
+            transform: f.effective_transform,
+            opacity: f.effective_opacity,
+            background_color: f.effective_paint.background_color,
+            border_color: bc,
+            border_width: bw,
+            corner_radii: corners,
+            effects,
         });
     }
     if has_stack {
@@ -161,23 +151,20 @@ fn push_shadow_only_box(
     shadow: krui_style::BoxShadow,
     scene: &mut PaintScene,
 ) {
+    let clip_arc = scene.intern_clip(f.clip.rect, f.clip.radii);
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect: f.world_rect,
-        clip: f.clip.rect,
-        clip_radius: f.clip.max_radius(),
-        clip_radii: f.clip.radii,
+        clip: clip_arc,
         transform: f.effective_transform,
         opacity: f.effective_opacity,
         background_color: Color::TRANSPARENT,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: f.effective_paint.border_radius,
         corner_radii: corners,
-        box_shadow: Some(shadow),
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            box_shadow: Some(shadow),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
 }
 

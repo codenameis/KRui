@@ -1,4 +1,4 @@
-//! Compositor-only fast-path `FrameClock` transform helpers (`shake`, `nudge`).
+//! Compositor-only fast-path `FrameClock` transform helper (`shake_transform`).
 
 use krui_signals::{FrameClock, Signal};
 use krui_style::FastPathTransform;
@@ -76,65 +76,6 @@ pub fn shake_transform(
             transform_sig.set(FastPathTransform {
                 translate_x: dx,
                 translate_y: dy,
-                ..FastPathTransform::IDENTITY
-            });
-        } else {
-            remaining_cell.set(0.0);
-            transform_sig.set_if_changed(FastPathTransform::IDENTITY);
-        }
-    });
-
-    (transform_sig, trigger_sig)
-}
-
-/// Creates a fast-path directional nudge impulse animation signal pre-wired to compositor-only
-/// [`FastPathTransform`].
-pub fn nudge_transform(
-    clock: &mut FrameClock,
-    offset_x: f32,
-    offset_y: f32,
-    duration_seconds: f32,
-) -> (Signal<FastPathTransform>, Signal<bool>) {
-    let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
-    let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
-    let dur = if duration_seconds.is_finite() {
-        duration_seconds.max(MIN_ANIM_DURATION_SECONDS)
-    } else {
-        MIN_ANIM_DURATION_SECONDS
-    };
-    let transform_sig = Signal::new_frame_driven(FastPathTransform::IDENTITY);
-    let trigger_sig = Signal::new(false);
-    let remaining_cell = Rc::new(Cell::new(0.0_f32));
-
-    let rem_for_check = remaining_cell.clone();
-    clock.register_active_check(move || {
-        trigger_sig.get_untracked()
-            || rem_for_check.get() > 0.0
-            || transform_sig.get_untracked() != FastPathTransform::IDENTITY
-    });
-
-    clock.on_frame(move |tick| {
-        if !tick.dt_seconds.is_finite() || tick.dt_seconds < 0.0 {
-            return;
-        }
-        let mut remaining = remaining_cell.get();
-        if trigger_sig.get_untracked() {
-            remaining = dur;
-            trigger_sig.set(false);
-        }
-
-        if remaining > 0.0 {
-            remaining = (remaining - tick.dt_seconds).max(0.0);
-            remaining_cell.set(remaining);
-            if remaining == 0.0 {
-                transform_sig.set_if_changed(FastPathTransform::IDENTITY);
-                return;
-            }
-            let t = 1.0 - (remaining / dur);
-            let envelope = (t * std::f32::consts::PI).sin();
-            transform_sig.set(FastPathTransform {
-                translate_x: ox * envelope,
-                translate_y: oy * envelope,
                 ..FastPathTransform::IDENTITY
             });
         } else {

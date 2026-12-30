@@ -1,7 +1,7 @@
 //! Swapchain `PresentMode` selection, surface configuration, and texture acquisition.
 
 use krui_scene::GpuResourceLimits;
-use krui_style::FramePacingMode;
+use krui_ui_types::FramePacingMode;
 
 /// Selects the optimal `wgpu::PresentMode` from `available` for `pacing`.
 pub fn select_present_mode(
@@ -112,24 +112,29 @@ pub(super) fn acquire_surface_texture(
     surface: &wgpu::Surface<'static>,
     device: &wgpu::Device,
     config: &wgpu::SurfaceConfiguration,
-) -> Option<wgpu::SurfaceTexture> {
+) -> (Option<wgpu::SurfaceTexture>, bool) {
     match surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(frame)
-        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
-        wgpu::CurrentSurfaceTexture::Outdated
-        | wgpu::CurrentSurfaceTexture::Lost
-        | wgpu::CurrentSurfaceTexture::Validation => {
+        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (Some(frame), false),
+        wgpu::CurrentSurfaceTexture::Lost => {
+            surface.configure(device, config);
+            (None, true)
+        }
+        wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Validation => {
             surface.configure(device, config);
             match surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
-                wgpu::CurrentSurfaceTexture::Timeout
-                | wgpu::CurrentSurfaceTexture::Occluded
-                | wgpu::CurrentSurfaceTexture::Outdated
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (Some(frame), false),
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    (None, false)
+                }
+                wgpu::CurrentSurfaceTexture::Outdated
                 | wgpu::CurrentSurfaceTexture::Lost
-                | wgpu::CurrentSurfaceTexture::Validation => None,
+                | wgpu::CurrentSurfaceTexture::Validation => (None, true),
             }
         }
-        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => None,
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+            (None, false)
+        }
     }
 }

@@ -9,6 +9,7 @@ description = "BiDi-aware, CJK/Korean/Emoji-capable text shaping and glyph raste
 [features]
 default = ["system-fonts"]
 system-fonts = ["cosmic-text/fontconfig"]
+test-harness = []
 
 [dependencies]
 krui-style = { workspace = true }

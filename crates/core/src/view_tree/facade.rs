@@ -8,10 +8,8 @@ use super::{
     A11yId, ElementAttrs, ElementRoleFlags, InputKind, NodeId, ViewTree, focus_pointer, node,
     semantics,
 };
-use krui_style::{
-    ColorDepthBits, CompiledStyle, DisplayShape, ReducedMotionPreference, RootProfileAttrs,
-    TierProfile,
-};
+use krui_style::{CompiledStyle, ReducedMotionPreference};
+use krui_ui_types::{ColorDepthBits, DisplayShape, RootProfileAttrs, TierProfile};
 use std::rc::Rc;
 
 impl ViewTree {
@@ -225,6 +223,12 @@ impl ViewTree {
             .schedule_deferred_redraw(delay);
     }
 
+    /// Peeks any pending deferred redraw delay without clearing it.
+    #[must_use]
+    pub fn peek_deferred_redraw_delay(&self) -> Option<std::time::Duration> {
+        self.inner.borrow().dirty.peek_deferred_redraw_delay()
+    }
+
     /// Takes and clears any pending deferred redraw delay scheduled during the last frame.
     pub fn take_deferred_redraw_delay(&mut self) -> Option<std::time::Duration> {
         self.inner.borrow_mut().dirty.take_deferred_redraw_delay()
@@ -366,5 +370,50 @@ mod tests {
             .expect("scrolled btn hotspot");
         assert!((after.y - 60.0).abs() < 1e-2, "got {after:?}");
         assert!((after.height - 40.0).abs() < 1e-2, "got {after:?}");
+    }
+
+    #[test]
+    fn cold_queue_protects_and_prioritizes_remaining_system_fonts_sentinel() {
+        use super::super::cold_queue::{
+            ColdKey, ColdPayload, ColdPriority, ColdQueue, DEFAULT_COLD_QUEUE_CAP,
+        };
+        let mut q = ColdQueue::default();
+        let star = "*".to_owned();
+        drop(q.enqueue(
+            ColdKey::FontFamily(star.clone()),
+            ColdPriority::Visible,
+            ColdPayload::FontFamily(star),
+        ));
+        for i in 0..DEFAULT_COLD_QUEUE_CAP {
+            let name = format!("F{i}");
+            drop(q.enqueue(
+                ColdKey::FontFamily(name.clone()),
+                ColdPriority::Visible,
+                ColdPayload::FontFamily(name),
+            ));
+        }
+        assert!(matches!(
+            q.pop_highest_font_key(),
+            Some(ColdKey::FontFamily(ref f)) if f == "*"
+        ));
+        // N1: incoming "*" at Prefetch must still enter a queue full of Visible fonts.
+        let mut full = ColdQueue::default();
+        for i in 0..DEFAULT_COLD_QUEUE_CAP {
+            let name = format!("V{i}");
+            drop(full.enqueue(
+                ColdKey::FontFamily(name.clone()),
+                ColdPriority::Visible,
+                ColdPayload::FontFamily(name),
+            ));
+        }
+        drop(full.enqueue(
+            ColdKey::FontFamily("*".to_owned()),
+            ColdPriority::Prefetch,
+            ColdPayload::FontFamily("*".to_owned()),
+        ));
+        assert!(matches!(
+            full.pop_highest_font_key(),
+            Some(ColdKey::FontFamily(ref f)) if f == "*"
+        ));
     }
 }

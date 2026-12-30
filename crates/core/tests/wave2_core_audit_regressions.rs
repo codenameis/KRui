@@ -5,10 +5,9 @@
 use krui_core::{ElementRoleFlags, ViewTree};
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_signals::ReactiveSession;
-use krui_style::{Color, DamageTrackingMode};
+use krui_style::Color;
+use krui_ui_types::DamageTrackingMode;
 use krui_ui_types::{A11yId, CanvasCommand, CanvasContext2D, NodeId, TouchPhaseKind};
-use std::cell::Cell;
-use std::rc::Rc;
 
 fn elem(tree: &mut ViewTree, parent: Option<NodeId>, tag: &'static str) -> NodeId {
     tree.create_element_node(parent, tag, None, None, ElementRoleFlags::NONE)
@@ -147,11 +146,6 @@ fn remote_image_without_loader_records_explicit_media_error() {
     ReactiveSession::new().enter(|| {
         let mut tree = ViewTree::new();
         let img = elem(&mut tree, None, "img");
-        let err = tree.set_node_image_file(img, "https://example.invalid/pic.png");
-        assert!(err.is_err());
-        assert!(tree.node_media_error(img).is_some());
-        assert!(!tree.take_media_diagnostics().is_empty());
-
         tree.load_node_image_src_async(img, "https://example.invalid/pic2.png");
         assert!(
             tree.node_media_error(img)
@@ -172,16 +166,7 @@ fn reentrant_unmount_cleanup_and_two_finger_pinch_release_capture() {
         drop(tree.build_paint_scene(300, 300));
 
         assert!(tree.set_node_pointer_capture(child));
-        let cleaned = Rc::new(Cell::new(false));
-        let cleaned_c = Rc::clone(&cleaned);
-        tree.attach_bare_directive(child, move |ctx: krui_core::DirectiveContext| {
-            let cleaned_inner = Rc::clone(&cleaned_c);
-            ctx.on_cleanup(move || {
-                cleaned_inner.set(true);
-            });
-        });
         assert!(tree.unmount(child));
-        assert!(cleaned.get());
         assert!(!tree.release_node_pointer_capture(child));
 
         let mut clock = krui_signals::FrameClock::new();

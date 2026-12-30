@@ -2,7 +2,8 @@
 //! steady-state frame submission (`krui-engine-host` 120 FPS & `krui-kms` CPU partial refresh).
 
 use crate::primitives::{DrawPrimitive, PaintScene};
-use krui_style::{Affine2, Color, DynamicSlotId};
+use krui_style::{Affine2, Color};
+use krui_ui_types::DynamicSlotId;
 
 /// Double-buffered `PaintScene` pool that retains heap `Vec<DrawPrimitive>` capacity across frames
 /// via `.clear()`, achieving zero steady-state allocations at 120 FPS.
@@ -40,6 +41,7 @@ impl PaintScenePool {
         back.clear_color = clear_color;
         back.scale_factor = scale_factor;
         back.primitives.clear();
+        back.prim_layer_ids.clear();
         back
     }
 
@@ -93,6 +95,12 @@ impl DynamicSlotBuffer {
     /// Clears primitive index bindings before rebuilding a scene while retaining buffer capacity.
     pub fn clear(&mut self) {
         self.slots.clear();
+    }
+
+    /// Returns `true` when no dynamic slot overrides are currently registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
     }
 
     /// Associates `slot` with primitive index `prim_idx` in the active [`PaintScene`].
@@ -182,8 +190,6 @@ mod tests {
                 height: 20.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: Color {
@@ -192,15 +198,10 @@ mod tests {
                 b: 30,
                 a: 255,
             },
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         }
     }
 

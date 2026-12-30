@@ -287,6 +287,49 @@ pub(crate) fn parse_internal_deps(
     Ok(graph)
 }
 
+/// Returns the set of workspace crate names that define a `proc-macro` target.
+pub(crate) fn parse_proc_macro_crates(json: &str) -> Result<BTreeSet<String>, String> {
+    let pkgs = parse_metadata_packages(json)?;
+    let mut proc_macros = BTreeSet::new();
+    for obj in &pkgs {
+        let Some(JsonVal::Str(name)) = obj.get("name") else {
+            continue;
+        };
+        let Some(JsonVal::Array(targets)) = obj.get("targets") else {
+            continue;
+        };
+        let has_proc_macro = targets.iter().any(|t| {
+            let JsonVal::Object(tobj) = t else {
+                return false;
+            };
+            matches!(tobj.get("kind"), Some(JsonVal::Array(kinds)) if kinds.iter().any(|k| matches!(k, JsonVal::Str(s) if s == "proc-macro")))
+        });
+        if has_proc_macro {
+            proc_macros.insert(name.clone());
+        }
+    }
+    Ok(proc_macros)
+}
+
+/// Returns a copy of `graph` with edges into `proc_macros` removed so transitive runtime
+/// reachability checks ignore compile-time proc-macro host crates (e.g. `ui-macros`).
+pub(crate) fn filter_out_proc_macro_edges(
+    graph: &BTreeMap<String, BTreeSet<String>>,
+    proc_macros: &BTreeSet<String>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    graph
+        .iter()
+        .map(|(pkg, deps)| {
+            let kept = deps
+                .iter()
+                .filter(|d| !proc_macros.contains(d.as_str()))
+                .cloned()
+                .collect();
+            (pkg.clone(), kept)
+        })
+        .collect()
+}
+
 /// Returns `pkg -> is_unpublished` where Cargo represents `publish = false` as `"publish": []`.
 pub(crate) fn parse_publish_flags(json: &str) -> Result<BTreeMap<String, bool>, String> {
     let pkgs = parse_metadata_packages(json)?;

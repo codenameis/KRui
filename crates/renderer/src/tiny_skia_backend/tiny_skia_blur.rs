@@ -35,7 +35,10 @@ pub(super) fn render_backdrop_blur_skia(
     blur_px: f32,
     scale: f32,
 ) {
-    let radius = ((blur_px * scale * 0.5).round() as i32).clamp(1, 48);
+    if !blur_px.is_finite() {
+        return;
+    }
+    let radius = ((blur_px.clamp(0.0, 64.0) * scale * 0.5).round() as i32).clamp(1, 48);
     let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
     let Some(BlurBounds {
         inv,

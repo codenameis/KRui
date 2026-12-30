@@ -2,8 +2,10 @@
 //! Vulkan-first `wgpu` vs low-power `ANativeWindow` CPU partial mode, and ambient pause state).
 
 use krui_host_api::{HostEnvPatch, HostedApp};
-use krui_style::{ColorDepthBits, DamageTrackingMode, DisplayShape, RootProfileAttrs, TierProfile};
-use krui_ui_types::{FocusableCandidate, NodeId, SpatialNavDirection, next_spatial_focus};
+use krui_ui_types::{
+    ColorDepthBits, DamageTrackingMode, DisplayShape, FocusableCandidate, NodeId, RootProfileAttrs,
+    SpatialNavDirection, TierProfile, next_spatial_focus,
+};
 
 /// Wear OS rendering strategy selected according to screen complexity (scrolling vs static watchface).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,19 +111,26 @@ impl WearHostState {
             SpatialNavDirection::Prev
         };
         let steps = detent_delta.unsigned_abs().min(32);
-        let mut cur = self.runtime.focused_node;
-        for _ in 0..steps {
-            if let Some(next_nid) = next_spatial_focus(candidates, cur, dir) {
-                cur = Some(next_nid);
-                if app
-                    .input(crate::input_translate::translate_focus_node(next_nid))
-                    .handled
-                {
-                    self.runtime.focused_node = Some(next_nid);
-                }
+        let mut probe = self.runtime.focused_node;
+        let mut accepted = 0_u32;
+        let mut consecutive_rejects = 0_usize;
+        while accepted < steps && consecutive_rejects < candidates.len() {
+            let Some(next_nid) = next_spatial_focus(candidates, probe, dir) else {
+                break;
+            };
+            probe = Some(next_nid);
+            if app
+                .input(crate::input_translate::translate_focus_node(next_nid))
+                .handled
+            {
+                self.runtime.focused_node = Some(next_nid);
+                accepted += 1;
+                consecutive_rejects = 0;
+            } else {
+                consecutive_rejects += 1;
             }
         }
-        cur
+        self.runtime.focused_node
     }
 
     fn sync_app_profile(&self, app: &mut dyn HostedApp, animations_paused: Option<bool>) {
@@ -217,5 +226,48 @@ mod tests {
         assert!(app.tree().animations_paused());
         wear.set_display_mode(&mut app, WearDisplayMode::Active);
         assert!(!app.tree().animations_paused());
+    }
+
+    #[test]
+    fn rotary_detent_skips_rejected_candidate_and_never_returns_rejected_focus() {
+        let mut tree = ViewTree::new();
+        let b0 = focusable_button(&mut tree);
+        let ghost = NodeId::new(99_999, 1);
+        let b1 = focusable_button(&mut tree);
+        let mut app = CoreApp::from_tree(tree);
+        let rect = |y: f32| LayoutRect {
+            x: 40.0,
+            y,
+            width: 120.0,
+            height: 44.0,
+        };
+        let candidates = [
+            FocusableCandidate {
+                node: b0,
+                rect: rect(20.0),
+                order_hint: 0,
+            },
+            FocusableCandidate {
+                node: ghost,
+                rect: rect(80.0),
+                order_hint: 1,
+            },
+            FocusableCandidate {
+                node: b1,
+                rect: rect(140.0),
+                order_hint: 2,
+            },
+        ];
+        let mut wear = WearHostState::new(&mut app, WearHostConfig::default());
+        assert_eq!(wear.on_rotary_detent(&mut app, 1, &candidates), Some(b0));
+        assert_eq!(wear.on_rotary_detent(&mut app, 1, &candidates), Some(b1));
+        assert_eq!(wear.runtime.focused_node, Some(b1));
+
+        let rejected_only = [FocusableCandidate {
+            node: ghost,
+            rect: rect(80.0),
+            order_hint: 0,
+        }];
+        assert_eq!(wear.on_rotary_detent(&mut app, 1, &rejected_only), Some(b1));
     }
 }

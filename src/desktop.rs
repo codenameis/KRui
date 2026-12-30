@@ -106,6 +106,13 @@ pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(
     };
     let mut session =
         EngineSession::with_config(app, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, config);
-    krui_winit::run_headless_session(&mut session, &mut (), frames);
+    krui_winit::run_headless_session(
+        &mut session,
+        &mut (),
+        krui_winit::HeadlessStepConfig {
+            frames,
+            step_dt_secs: 0.0,
+        },
+    );
     Ok(())
 }

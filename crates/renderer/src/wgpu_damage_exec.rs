@@ -6,7 +6,7 @@ use crate::sdf_instance::{BoxInstanceSpec, SdfQuadInstance, SurfaceFrameTransfor
 use crate::wgpu_compositor_exec::{
     SubmitTarget, encode_segment_ops_into_encoder, prepare_segment_for_encoder,
 };
-use crate::wgpu_damage::filter_primitives_for_damage_indexed;
+use crate::wgpu_damage::filter_primitives_for_damage_indices;
 use crate::wgpu_frame_resources::{
     AuxBinding, EncoderSegment, MAX_LAYER_POOL_DEPTH, RecordCounters, RootLoadOp,
     WgpuFrameResources, idle_layer_pool_cap, make_record_env,
@@ -15,7 +15,8 @@ use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint,
 };
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect};
+use krui_style::{Affine2, Color};
+use krui_ui_types::DamageRect;
 use std::sync::Arc;
 
 fn push_damage_clear_quad(
@@ -72,12 +73,16 @@ fn push_damage_clear_quad(
 pub(crate) struct DamagedRenderTarget<'a> {
     pub(crate) texture: &'a wgpu::Texture,
     pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) view_cache_key: Option<u64>,
     pub(crate) format: wgpu::TextureFormat,
     pub(crate) vp_size: (u32, u32),
     pub(crate) surface_scale: f32,
 }
 
 /// Records all damaged rectangles sequentially into `res.segment` for single-encoder submission.
+///
+/// Precondition: `scene.clear_color.a == 255` (clear quads use premultiplied-alpha pipelines).
+/// Callers must validate via `plan_damage_render` or `composite_scene_damaged`.
 pub(crate) fn record_damaged_scene_into_segment(
     res: &mut WgpuFrameResources,
     ctx: &GpuContext,
@@ -117,15 +122,22 @@ pub(crate) fn record_damaged_scene_into_segment(
     res.segment.clear();
     res.current_frame_submits = 0;
     res.pending_shifts_flushed = false;
+    res.begin_frame_resources();
     let sf = SurfaceFrameTransform {
         surface_scale: target.surface_scale,
         glyph_raster_scale: crate::radii::sanitize_scale(scene.scale_factor),
         phys_w: vw as f32,
         phys_h: vh as f32,
     };
+    let mut filter_scratch = std::mem::take(&mut res.damage_filter_scratch);
     for &rect in rects {
-        let filtered =
-            filter_primitives_for_damage_indexed(prims, rect, target.surface_scale, (vw, vh));
+        filter_primitives_for_damage_indices(
+            prims,
+            rect,
+            target.surface_scale,
+            (vw, vh),
+            &mut filter_scratch,
+        );
         let scissor = [rect.x, rect.y, rect.width, rect.height];
         let mut env = make_record_env(
             ctx,
@@ -150,13 +162,14 @@ pub(crate) fn record_damaged_scene_into_segment(
         push_damage_clear_quad(&mut res.segment, rect, scissor, scene.clear_color, sf);
         let mut budget_pair = (prim_states.as_mut_slice(), &mut unique_submitted);
         res.record_damaged_primitives(
-            &filtered,
+            (prims, &filter_scratch),
             &mut budget_pair,
             &env,
             initialized,
             &mut agg_stats,
         );
     }
+    res.damage_filter_scratch = filter_scratch;
     let stats = FrameRenderStats {
         backend_kind: ActiveBackendKind::Wgpu,
         draw_primitives_submitted: unique_submitted,
@@ -181,6 +194,7 @@ pub(crate) fn encode_damaged_frame_into_encoder(
         ctx,
         crate::wgpu_blur_exec::BlurOutputSpec {
             view: target.view,
+            view_cache_key: target.view_cache_key,
             size: target.vp_size,
             use_swapchain_scene: use_sc,
             sampleable: true,
@@ -201,6 +215,7 @@ pub(crate) fn encode_damaged_frame_into_encoder(
         &atlas_bg,
         SubmitTarget {
             view: target.view,
+            view_cache_key: target.view_cache_key,
             format: target.format,
             vp_size: target.vp_size,
             sampleable: true,
@@ -221,6 +236,20 @@ pub(crate) fn composite_scene_damaged(
     (rects, shifts): (&[DamageRect], &[ScrollShiftHint]),
     limits: GpuResourceLimits,
 ) -> FrameRenderStats {
+    if scene.clear_color.a < 255 {
+        return res.composite_scene(
+            ctx,
+            scene,
+            crate::wgpu_compositor::CompositeTarget {
+                out_view: target.view,
+                out_format: target.format,
+                out_is_sampleable: true,
+                vp_size: target.vp_size,
+                surface_scale: target.surface_scale,
+                limits,
+            },
+        );
+    }
     let (stats, use_sc) =
         record_damaged_scene_into_segment(res, ctx, scene, target, (rects, shifts), limits);
     let mut encoder = ctx
@@ -239,7 +268,9 @@ pub(crate) fn composite_scene_damaged(
     ctx.queue().submit(std::iter::once(encoder.finish()));
     res.current_frame_submits = res.current_frame_submits.saturating_add(1);
     res.last_frame_submit_count = res.current_frame_submits;
-    res.root_blur_src_bg = None;
+    if target.view_cache_key.is_none() {
+        res.root_blur_src_bg = None;
+    }
     res.layer_pool.trim_idle(idle_layer_pool_cap(ctx));
     stats
 }

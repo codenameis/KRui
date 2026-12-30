@@ -94,6 +94,7 @@ impl WgpuFrameResources {
         };
         self.segment.clear();
         self.current_frame_submits = 0;
+        self.begin_frame_resources();
         self.record_primitives(&scene.primitives[..max_cmds], &env, initialized, &mut stats);
         if !initialized[0] && root_clear.is_some() {
             let _ = self
@@ -105,6 +106,7 @@ impl WgpuFrameResources {
             ctx,
             SubmitTarget {
                 view: out_view,
+                view_cache_key: None,
                 format: out_format,
                 vp_size,
                 sampleable: out_is_sampleable,
@@ -140,11 +142,23 @@ impl WgpuFrameResources {
             .len()
             .min(limits.max_draw_commands_per_frame);
         let prims = &scene.primitives[..max_cmds];
-        let extra_layer = usize::from(
-            scene_has_rounded_canvas_clip(prims, surface_scale)
-                || scene_has_translucent_stacked_gradient(prims),
-        );
-        let max_depth = (max_layer_nesting(prims) + extra_layer).min(MAX_LAYER_POOL_DEPTH);
+        let mut has_rounded_canvas = false;
+        let mut has_stacked_grad = false;
+        let mut has_backdrop_blur = false;
+        let (mut cur_depth, mut max_d) = (0_usize, 0_usize);
+        for p in prims {
+            has_rounded_canvas |= p.has_rounded_canvas_clip(surface_scale);
+            has_stacked_grad |= p.is_translucent_stacked_gradient();
+            has_backdrop_blur |= p.uses_backdrop_blur();
+            if p.is_push_layer() {
+                cur_depth += 1;
+                max_d = max_d.max(cur_depth);
+            } else if p.is_pop_layer() {
+                cur_depth = cur_depth.saturating_sub(1);
+            }
+        }
+        let extra_layer = usize::from(has_rounded_canvas || has_stacked_grad);
+        let max_depth = (max_d.min(MAX_LAYER_POOL_DEPTH) + extra_layer).min(MAX_LAYER_POOL_DEPTH);
         self.layer_pool.ensure_count(
             ctx.device(),
             &ctx.aux_bgl,
@@ -152,9 +166,8 @@ impl WgpuFrameResources {
             (vw, vh),
             wgpu::TextureFormat::Rgba8Unorm,
         );
-        let use_swapchain_scene = clear_root
-            && scene_uses_backdrop_blur(prims)
-            && (!out_is_sampleable || out_format.has_srgb_suffix());
+        let use_swapchain_scene =
+            clear_root && has_backdrop_blur && (!out_is_sampleable || out_format.has_srgb_suffix());
         if use_swapchain_scene {
             ensure_swapchain_scene(
                 &mut self.swapchain_scene,
@@ -168,86 +181,18 @@ impl WgpuFrameResources {
 }
 
 pub(crate) fn scene_uses_backdrop_blur(prims: &[DrawPrimitive]) -> bool {
-    prims.iter().any(|p| {
-        matches!(
-            p,
-            DrawPrimitive::StyledBox { backdrop_blur_px, opacity, .. }
-                if backdrop_blur_px.is_finite()
-                    && *backdrop_blur_px > 0.5
-                    && opacity.is_finite()
-                    && *opacity > 0.0
-        )
-    })
+    prims.iter().any(DrawPrimitive::uses_backdrop_blur)
 }
 
 pub(crate) fn scene_uses_stencil_clip(prims: &[DrawPrimitive]) -> bool {
-    prims.iter().any(|p| {
-        matches!(
-            p,
-            DrawPrimitive::PushLayer {
-                clip_path: Some(_),
-                ..
-            }
-        )
-    })
+    prims.iter().any(DrawPrimitive::uses_stencil_clip)
 }
 
-fn scene_has_rounded_canvas_clip(prims: &[DrawPrimitive], surface_scale: f32) -> bool {
-    prims.iter().any(|p| {
-        matches!(
-            p,
-            DrawPrimitive::CanvasBatch { clip: Some(_), clip_radius, clip_radii, opacity, .. }
-                if opacity.is_finite()
-                    && *opacity > 0.0
-                    && (clip_radii
-                        .iter()
-                        .copied()
-                        .filter(|v| v.is_finite())
-                        .fold(
-                            if clip_radius.is_finite() { *clip_radius } else { 0.0 },
-                            f32::max
-                        )
-                        * surface_scale)
-                        > 0.5
-        )
-    })
-}
-
+#[cfg(test)]
 fn scene_has_translucent_stacked_gradient(prims: &[DrawPrimitive]) -> bool {
-    prims.iter().any(|p| {
-        matches!(
-            p,
-            DrawPrimitive::StyledBox {
-                opacity,
-                background_gradient,
-                radial_gradient,
-                conic_gradient,
-                ..
-            } if crate::radii::clamp01_finite(*opacity) < 0.999
-                && usize::from(background_gradient.is_some())
-                    + usize::from(radial_gradient.is_some())
-                    + usize::from(conic_gradient.is_some())
-                    >= 2
-        )
-    })
-}
-
-fn max_layer_nesting(prims: &[DrawPrimitive]) -> usize {
-    let (mut cur, mut max_d) = (0_usize, 0_usize);
-    for p in prims {
-        match p {
-            DrawPrimitive::PushLayer { .. } => {
-                cur += 1;
-                max_d = max_d.max(cur);
-            }
-            DrawPrimitive::PopLayer => cur = cur.saturating_sub(1),
-            DrawPrimitive::StyledBox { .. }
-            | DrawPrimitive::TextGlyphs { .. }
-            | DrawPrimitive::CanvasBatch { .. }
-            | DrawPrimitive::Image { .. } => {}
-        }
-    }
-    max_d.min(MAX_LAYER_POOL_DEPTH)
+    prims
+        .iter()
+        .any(DrawPrimitive::is_translucent_stacked_gradient)
 }
 
 fn ensure_swapchain_scene(
@@ -273,6 +218,7 @@ fn ensure_swapchain_scene(
             wgpu::TextureUsages::empty(),
         );
         *slot = Some(OffscreenLayerTarget {
+            cache_key: crate::blur_pass::next_offscreen_target_key(),
             size,
             format,
             _tex: tex,
@@ -299,31 +245,32 @@ mod tests {
                 height: 32.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity,
             background_color: Color::TRANSPARENT,
-            background_gradient: Some(LinearGradient::two_stop(180.0, Color::BLACK, Color::WHITE)),
-            radial_gradient: radial.then_some(ResolvedRadialGradient {
-                center_dx: 0.0,
-                center_dy: 0.0,
-                radius_x: 16.0,
-                radius_y: 16.0,
-                inner_color: Color::BLACK,
-                outer_color: Color::WHITE,
-                inner_stop: 0.0,
-                outer_stop: 1.0,
-                extra_stops: GradientStopsRef::Empty,
-                repeating: false,
-            }),
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+                background_gradient: Some(LinearGradient::two_stop(
+                    180.0,
+                    Color::BLACK,
+                    Color::WHITE,
+                )),
+                radial_gradient: radial.then_some(ResolvedRadialGradient {
+                    center_dx: 0.0,
+                    center_dy: 0.0,
+                    radius_x: 16.0,
+                    radius_y: 16.0,
+                    inner_color: Color::BLACK,
+                    outer_color: Color::WHITE,
+                    inner_stop: 0.0,
+                    outer_stop: 1.0,
+                    extra_stops: GradientStopsRef::Empty,
+                    repeating: false,
+                }),
+                ..krui_scene::BoxEffects::default()
+            })),
         }
     }
 
@@ -450,8 +397,6 @@ mod tests {
             origin_x: 2.0,
             origin_y: 2.0,
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             color: Color::WHITE,
@@ -469,13 +414,8 @@ mod tests {
                 height: h as f32,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
-            local_clip: None,
-            clip_path: None,
-            perspective: None,
             opacity: 1.0,
-            filter: Default::default(),
+            extras: None,
         });
         layer_scene.primitives.push(text_prim);
         layer_scene.primitives.push(DrawPrimitive::PopLayer);

@@ -40,7 +40,7 @@ fn emit_top_layer_backdrop(
             || eff.background_gradient.is_some()
             || eff.radial_gradient.is_some()
             || eff.conic_gradient.is_some()
-            || eff.backdrop_blur_px > 0.5;
+            || (eff.backdrop_blur_px.is_finite() && eff.backdrop_blur_px > 0.5);
         if !vis {
             return None;
         }
@@ -82,22 +82,23 @@ struct BackdropQuadSpec {
 }
 
 fn push_backdrop_quad(spec: BackdropQuadSpec, scene: &mut PaintScene) {
-    scene.primitives.push(DrawPrimitive::StyledBox {
-        rect: spec.rect,
-        clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
-        transform: Affine2::IDENTITY,
-        opacity: spec.opacity,
-        background_color: spec.background_color,
+    let fx = krui_scene::BoxEffects {
         background_gradient: spec.background_gradient,
         radial_gradient: spec.radial_gradient,
         conic_gradient: spec.conic_gradient,
-        border_color: spec.border_color,
-        border_width: spec.border_width,
-        border_radius: 0.0,
-        corner_radii: [0.0; 4],
         box_shadow: None,
         backdrop_blur_px: spec.backdrop_blur_px.max(0.0),
+    };
+    let effects = (!fx.is_empty()).then(|| std::sync::Arc::new(fx));
+    scene.primitives.push(DrawPrimitive::StyledBox {
+        rect: spec.rect,
+        clip: None,
+        transform: Affine2::IDENTITY,
+        opacity: spec.opacity,
+        background_color: spec.background_color,
+        border_color: spec.border_color,
+        border_width: spec.border_width,
+        corner_radii: [0.0; 4],
+        effects,
     });
 }

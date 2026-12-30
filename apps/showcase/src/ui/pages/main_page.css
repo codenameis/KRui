@@ -27,6 +27,11 @@
   overflow-y: auto;
 }
 
+.chip-grid > * {
+  contain: layout style paint;
+  content-visibility: auto;
+}
+
 .console {
   min-height: 24px;
   padding: 14px;

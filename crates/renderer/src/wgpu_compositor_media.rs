@@ -212,11 +212,6 @@ impl WgpuFrameResources {
                     radii: clip_radii,
                 },
         } = mesh;
-        let base_vertex = self.segment.canvas_verts.len() as i32;
-        let idx_start = self.segment.canvas_indices.len() as u32;
-        self.segment.canvas_verts.extend_from_slice(verts);
-        self.segment.canvas_indices.extend_from_slice(indices);
-        let idx_end = self.segment.canvas_indices.len() as u32;
         let need_rounded =
             canvas_needs_rounded_layer(verts, indices, clip, (clip_radius, clip_radii), env);
         let rounded_layer = need_rounded.then(|| free_layers.pop()).flatten();
@@ -227,20 +222,35 @@ impl WgpuFrameResources {
             }
             None => target_id,
         };
-        let Some(items) =
-            self.segment
-                .ensure_draw_pass(draw_tid, initialized, env.clear_color, env.root_scissor)
+        let Some(canvas_scissor) =
+            resolve_canvas_scissor(scissor, env.root_scissor, draw_tid, env.use_swapchain_scene)
         else {
-            if let Some(pool_idx) = rounded_layer {
-                free_layers.push(pool_idx);
-            }
+            free_layers.extend(rounded_layer);
             return;
         };
-        items.push(PassDrawItem::Canvas {
-            index_range: idx_start..idx_end,
-            base_vertex,
-            scissor,
-        });
+        let has_pass = self
+            .segment
+            .ensure_draw_pass(draw_tid, initialized, env.clear_color, env.root_scissor)
+            .is_some();
+        if !has_pass {
+            free_layers.extend(rounded_layer);
+            return;
+        }
+        let base_vertex = self.segment.canvas_verts.len() as i32;
+        let idx_start = self.segment.canvas_indices.len() as u32;
+        self.segment.canvas_verts.extend_from_slice(verts);
+        self.segment.canvas_indices.extend_from_slice(indices);
+        let idx_end = self.segment.canvas_indices.len() as u32;
+        if let Some(items) =
+            self.segment
+                .ensure_draw_pass(draw_tid, initialized, env.clear_color, env.root_scissor)
+        {
+            items.push(PassDrawItem::Canvas {
+                index_range: idx_start..idx_end,
+                base_vertex,
+                scissor: canvas_scissor,
+            });
+        }
         if let Some(pool_idx) = rounded_layer {
             let layer = ActiveLayer {
                 kind: LayerSlotKind::Offscreen(pool_idx),
@@ -252,7 +262,25 @@ impl WgpuFrameResources {
                 perspective: None,
                 opacity: 1.0,
                 filter: krui_style::CssFilterEffect::IDENTITY,
-                drawn_bounds: Some([0.0, 0.0, env.sf.phys_w, env.sf.phys_h]),
+                drawn_bounds: Some(match clip {
+                    Some(c) => {
+                        let r = crate::damage_expand::transform_padded_bounds_px(
+                            c,
+                            0.0,
+                            Affine2::IDENTITY,
+                            1.0,
+                            env.vp_size,
+                            env.sf.surface_scale,
+                        );
+                        [
+                            r.x as f32,
+                            r.y as f32,
+                            r.x.saturating_add(r.width) as f32,
+                            r.y.saturating_add(r.height) as f32,
+                        ]
+                    }
+                    None => [0.0, 0.0, env.sf.phys_w, env.sf.phys_h],
+                }),
             };
             pop_layer_into_parent(
                 &mut self.segment,
@@ -293,10 +321,27 @@ impl WgpuFrameResources {
             return;
         }
         let is_premul = matches!(source, ImageSource::Decoded(_));
+        let (bg, eff_uv) = match source {
+            ImageSource::Decoded(img) => {
+                let desired_dim = crate::image_cache::compute_desired_image_upload_dim(
+                    rect,
+                    uv_rect,
+                    transform,
+                    env.sf.surface_scale,
+                );
+                (env.ctx.resolve_image_aux_bg(img, desired_dim), uv_rect)
+            }
+            ImageSource::External { id, .. } => {
+                let Some((bg, ext_uv)) = env.ctx.resolve_external_aux_bg(*id) else {
+                    return;
+                };
+                (bg, compose_sub_uv(uv_rect, ext_uv))
+            }
+        };
         let Some(inst) = SdfQuadInstance::image_quad(
             crate::sdf_instance_layers::ImageQuadSpec {
                 rect,
-                uv_rect,
+                uv_rect: eff_uv,
                 clip,
                 clip_radius,
                 clip_radii,
@@ -307,21 +352,6 @@ impl WgpuFrameResources {
             },
             env.sf,
         ) else {
-            return;
-        };
-        let aux_bg = match source {
-            ImageSource::Decoded(img) => {
-                let desired_dim = crate::image_cache::compute_desired_image_upload_dim(
-                    rect,
-                    uv_rect,
-                    transform,
-                    env.sf.surface_scale,
-                );
-                Some(env.ctx.resolve_image_aux_bg(img, desired_dim))
-            }
-            ImageSource::External { id, .. } => env.ctx.resolve_external_aux_bg(*id),
-        };
-        let Some(bg) = aux_bg else {
             return;
         };
         let aux_idx = self.segment.intern_aux_bg(bg);
@@ -357,6 +387,12 @@ struct GlyphQuadTarget<'a, 'b> {
     env: &'a RecordEnv<'b>,
 }
 
+enum PackGlyphOutcome {
+    Ready(crate::dual_atlas::GlyphSlot),
+    Pending,
+    Missing,
+}
+
 impl WgpuFrameResources {
     pub(crate) fn emit_text_glyphs(
         &mut self,
@@ -375,6 +411,7 @@ impl WgpuFrameResources {
             return;
         }
         let mut atlas_guard = Some(crate::gpu_context::lock_unpoisoned(&env.ctx.atlas));
+        let mut run_marked_pending = false;
         for (glyph_idx, g) in draw.glyphs.iter().enumerate() {
             if g.width == 0 || g.height == 0 {
                 continue;
@@ -382,14 +419,24 @@ impl WgpuFrameResources {
             if !counters.try_reserve(4, 6, &env.limits) {
                 break;
             }
-            let Some(slot) = self.resolve_or_pack_glyph(
+            let slot = match self.resolve_or_pack_glyph(
                 &mut atlas_guard,
                 (glyph_idx, g, draw.glyph_source),
                 env,
                 layer_stack,
                 start_cursors,
-            ) else {
-                continue;
+            ) {
+                PackGlyphOutcome::Ready(s) => s,
+                PackGlyphOutcome::Pending => {
+                    if !run_marked_pending {
+                        run_marked_pending = true;
+                        let rect =
+                            compute_glyph_damage_rect(&draw, layer_stack, env.sf, env.vp_size);
+                        crate::accumulate_pending_damage(&mut self.pending_glyph_damage, rect);
+                    }
+                    continue;
+                }
+                PackGlyphOutcome::Missing => continue,
             };
             self.push_glyph_quad(
                 GlyphQuadTarget {
@@ -494,24 +541,40 @@ impl WgpuFrameResources {
         env: &RecordEnv<'a>,
         layer_stack: &mut [ActiveLayer],
         start_cursors: &mut (usize, usize, usize),
-    ) -> Option<crate::dual_atlas::GlyphSlot> {
+    ) -> PackGlyphOutcome {
         let cached_slot = atlas_guard
             .get_or_insert_with(|| crate::gpu_context::lock_unpoisoned(&env.ctx.atlas))
             .packer
             .lookup_cached_slot(g.cache_key, g.is_color);
         if let Some(hit) = cached_slot {
-            return Some(hit);
+            return PackGlyphOutcome::Ready(hit);
         }
         drop(atlas_guard.take());
-        let decoded = glyph_source?.resolve_glyph(glyph_idx, g.cache_key)?;
+        let Some(src) = glyph_source else {
+            return PackGlyphOutcome::Missing;
+        };
+        if self.glyphs_rastered_this_frame >= self.glyph_raster_budget {
+            self.pending_glyphs = true;
+            return PackGlyphOutcome::Pending;
+        }
+        let decoded = match src.resolve_glyph(glyph_idx, g.cache_key) {
+            krui_scene::GlyphResolve::Ready(b) => b,
+            krui_scene::GlyphResolve::Pending => {
+                self.pending_glyphs = true;
+                return PackGlyphOutcome::Pending;
+            }
+            krui_scene::GlyphResolve::Missing => return PackGlyphOutcome::Missing,
+        };
+        self.glyphs_rastered_this_frame = self.glyphs_rastered_this_frame.saturating_add(1);
+        crate::hot_path_counters::record_glyph_raster();
         // [Domain Why]: Reject bitmaps whose color channel shape disagrees with g.is_color so
         // lookup_cached_slot and try_pack_glyph never target opposite atlas arrays.
         let (is_color, raw): (bool, &[u8]) = match (g.is_color, &decoded.color_rgba) {
             (true, Some(rgba)) => (true, rgba.as_ref()),
             (false, None) => (false, decoded.alpha_mask.as_ref()),
-            _ => return None,
+            _ => return PackGlyphOutcome::Missing,
         };
-        self.pack_glyph_with_guard(
+        match self.pack_glyph_with_guard(
             atlas_guard,
             GlyphPackInput {
                 cache_key: g.cache_key,
@@ -523,7 +586,10 @@ impl WgpuFrameResources {
             env,
             layer_stack,
             start_cursors,
-        )
+        ) {
+            Some(slot) => PackGlyphOutcome::Ready(slot),
+            None => PackGlyphOutcome::Missing,
+        }
     }
 
     fn pack_glyph_with_guard<'a>(
@@ -556,6 +622,7 @@ impl WgpuFrameResources {
                     env.ctx,
                     SubmitTarget {
                         view: env.out_view,
+                        view_cache_key: None,
                         format: env.out_format,
                         vp_size: env.vp_size,
                         sampleable: env.out_is_sampleable,
@@ -579,9 +646,88 @@ impl WgpuFrameResources {
     }
 }
 
+pub(crate) fn compute_glyph_damage_rect(
+    draw: &TextGlyphDraw<'_>,
+    layer_stack: &[ActiveLayer],
+    sf: crate::sdf_instance::SurfaceFrameTransform,
+    vp_size: (u32, u32),
+) -> krui_ui_types::DamageRect {
+    if layer_stack
+        .iter()
+        .any(|l| l.perspective.is_some() || !l.filter.is_identity())
+    {
+        return krui_ui_types::DamageRect::new(0, 0, vp_size.0, vp_size.1);
+    }
+    let Some(local_rect) = crate::damage_expand::glyph_batch_bounds(
+        draw.origin.0,
+        draw.origin.1,
+        draw.glyphs,
+        sf.glyph_raster_scale,
+    ) else {
+        return krui_ui_types::DamageRect::new(0, 0, 0, 0);
+    };
+    let px = crate::damage_expand::transform_padded_bounds_px(
+        local_rect,
+        0.0,
+        draw.transform,
+        2.0,
+        vp_size,
+        sf.surface_scale,
+    );
+    let clamped = match draw.clip.rect {
+        Some(c) => {
+            let clip_px = crate::damage_expand::transform_padded_bounds_px(
+                c,
+                0.0,
+                Affine2::IDENTITY,
+                1.0,
+                vp_size,
+                sf.surface_scale,
+            );
+            let x0 = px.x.max(clip_px.x);
+            let y0 = px.y.max(clip_px.y);
+            let x1 =
+                px.x.saturating_add(px.width)
+                    .min(clip_px.x.saturating_add(clip_px.width));
+            let y1 =
+                px.y.saturating_add(px.height)
+                    .min(clip_px.y.saturating_add(clip_px.height));
+            krui_ui_types::DamageRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+        }
+        None => px,
+    };
+    clamped.clamp_to(vp_size.0, vp_size.1)
+}
+
+#[inline]
+fn compose_sub_uv(local: [f32; 4], outer: [f32; 4]) -> [f32; 4] {
+    let ow = outer[2] - outer[0];
+    let oh = outer[3] - outer[1];
+    [
+        outer[0] + local[0] * ow,
+        outer[1] + local[1] * oh,
+        outer[0] + local[2] * ow,
+        outer[1] + local[3] * oh,
+    ]
+}
+
+#[inline]
+fn resolve_canvas_scissor(
+    scissor: Option<[u32; 4]>,
+    root_scissor: Option<[u32; 4]>,
+    draw_tid: usize,
+    use_swapchain_scene: bool,
+) -> Option<Option<[u32; 4]>> {
+    if draw_tid == 0 && !use_swapchain_scene {
+        crate::wgpu_frame_resources::intersect_opt_scissors(scissor, root_scissor)
+    } else {
+        Some(scissor)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::reserve_canvas_budget;
+    use super::{compose_sub_uv, reserve_canvas_budget, resolve_canvas_scissor};
     use crate::wgpu_frame_resources::RecordCounters;
 
     #[test]
@@ -617,5 +763,38 @@ mod tests {
         assert_eq!((fresh.verts, fresh.indices, fresh.clamped), (100, 150, 1));
         assert!(!reserve_canvas_budget(true, 700, 1000, &mut fresh, &limits));
         assert_eq!((fresh.verts, fresh.indices, fresh.clamped), (100, 150, 2));
+    }
+
+    #[test]
+    fn resolve_canvas_scissor_preserves_css_clip_on_offscreen_and_swapchain_scene() {
+        let css_clip = Some([10, 20, 30, 40]);
+        let damage = Some([25, 20, 100, 100]);
+        assert_eq!(
+            resolve_canvas_scissor(css_clip, damage, 0, false),
+            Some(Some([25, 20, 15, 40]))
+        );
+        assert_eq!(
+            resolve_canvas_scissor(css_clip, Some([200, 200, 10, 10]), 0, false),
+            None
+        );
+        assert_eq!(
+            resolve_canvas_scissor(css_clip, damage, 0, true),
+            Some(css_clip)
+        );
+        assert_eq!(
+            resolve_canvas_scissor(css_clip, damage, 1, false),
+            Some(css_clip)
+        );
+    }
+
+    #[test]
+    fn compose_sub_uv_crops_local_uv_inside_over_allocated_external_rect() {
+        let out = compose_sub_uv([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.6875, 0.5]);
+        assert_eq!(out, [0.0, 0.0, 0.6875, 0.5]);
+        let sub = compose_sub_uv([0.25, 0.5, 0.75, 1.0], [0.0, 0.0, 0.8, 0.4]);
+        assert!((sub[0] - 0.2).abs() < 1e-6);
+        assert!((sub[1] - 0.2).abs() < 1e-6);
+        assert!((sub[2] - 0.6).abs() < 1e-6);
+        assert!((sub[3] - 0.4).abs() < 1e-6);
     }
 }

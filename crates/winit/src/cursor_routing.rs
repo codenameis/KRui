@@ -51,6 +51,7 @@ pub(crate) fn should_skip_redundant_cursor_move(
 
 impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     pub(crate) fn sync_and_redraw(&mut self) {
+        self.pacing.mark_needs_ui_commit();
         self.sync_ime_only();
         self.request_redraw_only();
     }
@@ -92,6 +93,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         if self
             .dispatch_app_input(crate::input_translate::set_caret_visible(blink_on))
             .handled
+            && !self.session.last_compose.needs_retry()
         {
             self.platform.request_redraw();
         }

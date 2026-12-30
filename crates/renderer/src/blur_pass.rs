@@ -3,7 +3,7 @@
 mod layer_pool;
 
 use crate::wgpu_pipeline::create_sampleable_target;
-pub(crate) use layer_pool::{LayerTargetPool, OffscreenLayerTarget};
+pub(crate) use layer_pool::{LayerTargetPool, OffscreenLayerTarget, next_offscreen_target_key};
 use std::num::NonZeroU64;
 
 /// Device-shared Dual-Kawase downsample + upsample pipelines (`blur.wgsl`).
@@ -114,6 +114,7 @@ fn compile_blur_pass(
     layout: &wgpu::PipelineLayout,
     fs_entry: &str,
 ) -> wgpu::RenderPipeline {
+    crate::hot_path_counters::record_pipeline_created();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(fs_entry),
         layout: Some(layout),
@@ -241,16 +242,50 @@ impl BlurChainTargets {
         required_slots: usize,
     ) -> &AllocatedBlurChain {
         let slots = required_slots.max(16).next_power_of_two();
-        if self.needs_rebuild((vw, vh), required_slots) {
+        let reuse_textures = self.chain.as_ref().is_some_and(|c| c.full_size == (vw, vh));
+        if !reuse_textures {
             if let Some(old) = self.chain.take() {
                 old.destroy();
                 drop(device.poll(wgpu::PollType::Poll));
             }
             self.epoch_counter = self.epoch_counter.wrapping_add(1);
+            let epoch = self.epoch_counter;
+            return self.chain.get_or_insert_with(|| {
+                allocate_blur_chain(device, shared, aux_bgl, (vw, vh), slots, epoch)
+            });
         }
-        let epoch = self.epoch_counter;
+        if self
+            .chain
+            .as_ref()
+            .is_some_and(|c| c.uniform_slot_cap < slots)
+        {
+            self.epoch_counter = self.epoch_counter.wrapping_add(1);
+            let epoch = self.epoch_counter;
+            if let Some(chain) = &mut self.chain {
+                let new_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("KRui DualKawase Dynamic Uniforms"),
+                    size: (slots as u64) * (shared.uniform_align as u64),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let ha_bg =
+                    shared.create_source_bind_group(device, &chain.half_a_view, &new_uniform);
+                let hb_bg =
+                    shared.create_source_bind_group(device, &chain.half_b_view, &new_uniform);
+                let q_bg =
+                    shared.create_source_bind_group(device, &chain.quarter_view, &new_uniform);
+                let old_buf = std::mem::replace(&mut chain.uniform_buf, new_uniform);
+                chain.half_a_src_bg = ha_bg;
+                chain.half_b_src_bg = hb_bg;
+                chain.quarter_src_bg = q_bg;
+                chain.uniform_slot_cap = slots;
+                chain.uniform_buf_epoch = epoch;
+                old_buf.destroy();
+            }
+        }
+        let fallback_epoch = self.epoch_counter;
         self.chain.get_or_insert_with(|| {
-            allocate_blur_chain(device, shared, aux_bgl, (vw, vh), slots, epoch)
+            allocate_blur_chain(device, shared, aux_bgl, (vw, vh), slots, fallback_epoch)
         })
     }
 
@@ -378,7 +413,10 @@ pub(crate) fn plan_dual_kawase_steps(
     } else {
         0.5
     };
-    let pad = crate::damage_expand::dual_kawase_blur_pad_px(blur_phys_px, 1.0);
+    let s1 = (r / 8.0).clamp(0.65, 2.5);
+    let pad = crate::damage_expand::dual_kawase_blur_pad_px(blur_phys_px, 1.0)
+        + dual_kawase_pyramid_reach_px(r, s1)
+        + 2.0;
     let uv_rect = if box_bounds.iter().all(|b| b.is_finite()) {
         [
             ((box_bounds[0] - pad) * full_tex.0).clamp(0.0, 1.0),
@@ -389,7 +427,6 @@ pub(crate) fn plan_dual_kawase_steps(
     } else {
         [0.0, 0.0, 1.0, 1.0]
     };
-    let s1 = (r / 8.0).clamp(0.65, 2.5);
     let mut p = KawasePlanner {
         steps,
         buf: uniform_bytes,
@@ -410,6 +447,17 @@ pub(crate) fn plan_dual_kawase_steps(
     p.up(S::Quarter, T::HalfB, quarter_tex, s1);
 }
 
+fn dual_kawase_pyramid_reach_px(r: f32, s1: f32) -> f32 {
+    if r <= 5.0 {
+        6.0 * s1
+    } else if r <= 18.0 {
+        14.0 * s1
+    } else {
+        let s2 = ((r - 12.0) / 10.0).clamp(1.0, 2.8);
+        14.0 * s1 + 12.0 * s2
+    }
+}
+
 fn push_blur_uniform(buf: &mut Vec<u8>, align: u32, tx: f32, ty: f32, scale: f32) -> u32 {
     let offset = buf.len() as u32;
     let stride = align.max(16) as usize;
@@ -420,4 +468,39 @@ fn push_blur_uniform(buf: &mut Vec<u8>, align: u32, tx: f32, ty: f32, scale: f32
     slot[8..12].copy_from_slice(&scale.to_le_bytes());
     slot[12..16].copy_from_slice(&0.0_f32.to_le_bytes());
     offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_dual_kawase_expands_uv_rect_by_pyramid_reach() {
+        for r in [4.0_f32, 10.0, 64.0] {
+            let mut buf = Vec::new();
+            let mut steps = Vec::new();
+            plan_dual_kawase_steps(
+                DualKawasePlanRequest {
+                    src_target_id: 1,
+                    vp_size: (1000, 1000),
+                    box_bounds: [400.0, 400.0, 500.0, 500.0],
+                    blur_phys_px: r,
+                    uniform_align: 256,
+                },
+                &mut buf,
+                &mut steps,
+            );
+            let s1 = (r / 8.0).clamp(0.65, 2.5);
+            let expected_pad = crate::damage_expand::dual_kawase_blur_pad_px(r, 1.0)
+                + dual_kawase_pyramid_reach_px(r, s1)
+                + 2.0;
+            let expected_u0 = ((400.0 - expected_pad) / 1000.0).clamp(0.0, 1.0);
+            let base_u0 = ((400.0 - crate::damage_expand::dual_kawase_blur_pad_px(r, 1.0))
+                / 1000.0)
+                .clamp(0.0, 1.0);
+            assert!(!steps.is_empty());
+            assert!(steps[0].uv_rect[0] < base_u0);
+            assert!((steps[0].uv_rect[0] - expected_u0).abs() < 1e-6);
+        }
+    }
 }

@@ -10,10 +10,11 @@ use krui_android_ffi::{
     AndroidSession, create_registered_session, destroy_registered_session, with_registered_session,
 };
 use krui_core::{CoreApp, ElementAttrs, ElementRoleFlags, ViewTree};
-use krui_host_api::{Frame, HostEnvPatch, HostInputEvent, HostedApp, InputOutcome, PollOutcome};
-use krui_scene::{FrameDamageOutput, PaintScene};
+use krui_host_api::{
+    FrameCommit, HostEnvPatch, HostInputEvent, HostedApp, InputOutcome, PollOutcome,
+};
 use krui_signals::{ReactiveSession, Signal};
-use krui_style::{Color, CompiledStyle, Dimension, DisplayMode, FlexDirection, OverflowMode};
+use krui_style::{CompiledStyle, Dimension, DisplayMode, FlexDirection, OverflowMode};
 use krui_ui_types::{NodeId, Size, Timestamp, UiWaker};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,17 +22,11 @@ use std::sync::Arc;
 
 struct SharedCoreApp {
     inner: Rc<RefCell<CoreApp>>,
-    scene: PaintScene,
-    damage: FrameDamageOutput,
 }
 
 impl SharedCoreApp {
-    fn new(core: Rc<RefCell<CoreApp>>, w: u32, h: u32) -> Self {
-        Self {
-            inner: core,
-            scene: PaintScene::new(w.max(1), h.max(1), Color::TRANSPARENT),
-            damage: FrameDamageOutput::default(),
-        }
+    fn new(core: Rc<RefCell<CoreApp>>, _w: u32, _h: u32) -> Self {
+        Self { inner: core }
     }
 }
 
@@ -64,22 +59,12 @@ impl HostedApp for SharedCoreApp {
         self.inner.borrow_mut().input(event)
     }
 
-    fn frame(&mut self, now: Timestamp) -> Frame<'_> {
-        let mut core = self.inner.borrow_mut();
-        let f = core.frame(now);
-        self.scene = f.scene.clone();
-        self.damage = f.damage.clone();
-        let did_relayout = f.did_relayout;
-        let next_frame = f.next_frame;
-        let platform = f.platform;
-        drop(core);
-        Frame {
-            scene: &self.scene,
-            damage: &self.damage,
-            did_relayout,
-            next_frame,
-            platform,
-        }
+    fn commit(&mut self, now: Timestamp, slot: &mut FrameCommit) {
+        self.inner.borrow_mut().commit(now, slot);
+    }
+
+    fn note_presented(&mut self, at: Timestamp) {
+        self.inner.borrow_mut().note_presented(at);
     }
 
     fn semantics(&mut self) -> AccessTree {

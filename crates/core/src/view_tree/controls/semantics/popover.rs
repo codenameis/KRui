@@ -286,9 +286,29 @@ impl ViewTree {
         true
     }
 
-    /// Dispatches an `Escape` key press (dismissing `<select>`, `[popover]`, or modal `<dialog>`,
-    /// or clearing focus if no Top-Layer overlay is active).
+    /// Dispatches an `Escape` key press: dismisses `<select>`, `[popover]`, or modal `<dialog>`;
+    /// cancels active IME preedit on focused inputs without blurring them (`E6`); otherwise clears focus.
     pub fn dispatch_key_escape(&mut self) -> bool {
+        let overlay_blur = {
+            let mut inner = self.inner.borrow_mut();
+            crate::view_tree::semantics::handle_escape_top_layer(&mut inner)
+        };
+        if let Some(blur_opt) = overlay_blur {
+            if let Some(cbs) = blur_opt {
+                cbs.invoke();
+            }
+            return true;
+        }
+        let is_text_input = self
+            .with_focused_node(|n| Some(n.role.is_text_editable()))
+            .unwrap_or(false);
+        if is_text_input {
+            if self.has_active_ime_preedit() {
+                let _ = self.dispatch_ime_preedit("");
+                return true;
+            }
+            return false;
+        }
         self.clear_focus()
     }
 }

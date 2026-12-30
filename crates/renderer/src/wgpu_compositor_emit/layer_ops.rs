@@ -38,80 +38,65 @@ pub(super) fn handle_layer_op(
         free_layers,
         inline_opacity,
     } = state;
-    match prim {
-        DrawPrimitive::PushLayer {
-            clip,
-            clip_radius,
-            clip_radii,
-            local_clip,
-            clip_path,
-            perspective,
-            opacity,
-            filter,
-            ..
-        } => {
-            let kind = if let Some(pool_idx) = free_layers.pop() {
-                initialized[1 + pool_idx] = false;
-                LayerSlotKind::Offscreen(pool_idx)
-            } else {
-                let prev = *inline_opacity;
-                *inline_opacity =
-                    crate::radii::clamp01_finite(prev * crate::radii::clamp01_finite(*opacity));
-                LayerSlotKind::Overflow {
-                    prev_inline_opacity: prev,
+    if let Some(pl) = prim.push_layer_view() {
+        let kind = if let Some(pool_idx) = free_layers.pop() {
+            initialized[1 + pool_idx] = false;
+            LayerSlotKind::Offscreen(pool_idx)
+        } else {
+            let prev = *inline_opacity;
+            *inline_opacity =
+                crate::radii::clamp01_finite(prev * crate::radii::clamp01_finite(pl.opacity));
+            LayerSlotKind::Overflow {
+                prev_inline_opacity: prev,
+            }
+        };
+        layer_stack.push(ActiveLayer {
+            kind,
+            clip: pl.clip.map(|c| c.rect),
+            clip_radius: pl.clip.map_or(0.0, krui_scene::ClipEntry::max_radius),
+            clip_radii: pl.clip.map_or([0.0; 4], |c| c.radii),
+            local_clip: pl.local_clip(),
+            clip_path: pl.clip_path().cloned(),
+            perspective: pl.perspective(),
+            opacity: pl.opacity,
+            filter: pl.filter(),
+            drawn_bounds: None,
+        });
+        return true;
+    }
+    if prim.is_pop_layer() {
+        if let Some(popped) = layer_stack.pop() {
+            match popped.kind {
+                LayerSlotKind::Offscreen(pool_idx) => {
+                    let start_lean = segment.lean_instances.len();
+                    let start_sdf = segment.effects_instances.len();
+                    let start_verts = segment.canvas_verts.len();
+                    let parent_tid = active_offscreen_tid(layer_stack);
+                    pop_layer_into_parent(
+                        segment,
+                        &popped,
+                        parent_tid,
+                        env,
+                        (initialized, counters),
+                    );
+                    accumulate_active_layer_bounds(
+                        layer_stack,
+                        segment,
+                        (start_lean, start_sdf, start_verts),
+                        env,
+                    );
+                    free_layers.push(pool_idx);
                 }
-            };
-            layer_stack.push(ActiveLayer {
-                kind,
-                clip: *clip,
-                clip_radius: *clip_radius,
-                clip_radii: *clip_radii,
-                local_clip: *local_clip,
-                clip_path: clip_path.clone(),
-                perspective: *perspective,
-                opacity: *opacity,
-                filter: *filter,
-                drawn_bounds: None,
-            });
-            true
-        }
-        DrawPrimitive::PopLayer => {
-            if let Some(popped) = layer_stack.pop() {
-                match popped.kind {
-                    LayerSlotKind::Offscreen(pool_idx) => {
-                        let start_lean = segment.lean_instances.len();
-                        let start_sdf = segment.effects_instances.len();
-                        let start_verts = segment.canvas_verts.len();
-                        let parent_tid = active_offscreen_tid(layer_stack);
-                        pop_layer_into_parent(
-                            segment,
-                            &popped,
-                            parent_tid,
-                            env,
-                            (initialized, counters),
-                        );
-                        accumulate_active_layer_bounds(
-                            layer_stack,
-                            segment,
-                            (start_lean, start_sdf, start_verts),
-                            env,
-                        );
-                        free_layers.push(pool_idx);
-                    }
-                    LayerSlotKind::Overflow {
-                        prev_inline_opacity,
-                    } => {
-                        *inline_opacity = prev_inline_opacity;
-                    }
+                LayerSlotKind::Overflow {
+                    prev_inline_opacity,
+                } => {
+                    *inline_opacity = prev_inline_opacity;
                 }
             }
-            true
         }
-        DrawPrimitive::StyledBox { .. }
-        | DrawPrimitive::TextGlyphs { .. }
-        | DrawPrimitive::CanvasBatch { .. }
-        | DrawPrimitive::Image { .. } => false,
+        return true;
     }
+    false
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -150,11 +135,7 @@ pub(super) fn step_layer_op_budgeted(
     env: &RecordEnv<'_>,
     (initialized, counters): (&mut [bool], &mut RecordCounters),
 ) -> bool {
-    let is_layer = matches!(
-        prim,
-        DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer
-    );
-    if !is_layer {
+    if !prim.is_layer_op() {
         return false;
     }
     let state = orig_idx.map(|i| budget.0[i]);
@@ -184,15 +165,17 @@ pub(super) fn plan_box_backdrop_blur_in_segment(
     env: &RecordEnv<'_>,
     initialized: &mut [bool],
 ) -> Option<crate::sdf_instance::SdfQuadInstance> {
-    if !should_plan_backdrop_blur(
-        target_id,
-        BlurTargetCapabilities {
-            use_swapchain_scene: env.use_swapchain_scene,
-            out_is_sampleable: env.out_is_sampleable,
-        },
-        backdrop_blur_px,
-        spec.opacity,
-    ) {
+    if !backdrop_blur_px.is_finite()
+        || !should_plan_backdrop_blur(
+            target_id,
+            BlurTargetCapabilities {
+                use_swapchain_scene: env.use_swapchain_scene,
+                out_is_sampleable: env.out_is_sampleable,
+            },
+            backdrop_blur_px,
+            spec.opacity,
+        )
+    {
         return None;
     }
     let blur_inst = crate::sdf_instance::SdfQuadInstance::backdrop_blur_box(spec, env.sf)?;
@@ -203,7 +186,7 @@ pub(super) fn plan_box_backdrop_blur_in_segment(
             src_target_id: target_id,
             vp_size: env.vp_size,
             box_bounds: blur_inst.screen_bounds,
-            blur_phys_px: backdrop_blur_px * env.sf.surface_scale,
+            blur_phys_px: backdrop_blur_px.clamp(0.0, 64.0) * env.sf.surface_scale,
             uniform_align: env.ctx.blur_uniform_align,
         },
         &mut segment.blur_uniform_bytes,

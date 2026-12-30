@@ -10,6 +10,26 @@ use krui_ui_types::{
 const CIRCLE_KAPPA: f32 = 0.552_284_8;
 
 #[derive(Clone, Copy)]
+pub(super) struct TileCtx {
+    pub(super) origin: (i32, i32),
+    pub(super) full_vp: (u32, u32),
+}
+
+impl TileCtx {
+    pub(super) const fn full(full_vp: (u32, u32)) -> Self {
+        Self {
+            origin: (0, 0),
+            full_vp,
+        }
+    }
+
+    pub(super) fn scale_tx(self, scale: f32) -> Affine2 {
+        Affine2::translation(-(self.origin.0 as f32), -(self.origin.1 as f32))
+            * Affine2::scale(scale, scale)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct SkiaPaintCtx<'a> {
     pub(super) opacity: f32,
     pub(super) tx: tiny_skia::Transform,

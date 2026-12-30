@@ -17,8 +17,31 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
+#[derive(Clone, Default)]
+pub(crate) struct ImeNodeState {
+    pub(crate) is_composing: Rc<Cell<bool>>,
+    pub(crate) pending_value: Rc<RefCell<Option<String>>>,
+    pub(crate) consumed_pending: Rc<Cell<bool>>,
+    pub(crate) just_ended_composition: Rc<Cell<bool>>,
+    pub(crate) comp_start_value: Rc<RefCell<Option<String>>>,
+}
+
+fn schedule_clear_just_ended(flag: Rc<Cell<bool>>) {
+    wasm_bindgen_futures::spawn_local(async move {
+        flag.set(false);
+    });
+}
+
 fn read_element_text_value(node: &web_sys::Node) -> String {
     if let Some(el) = node.dyn_ref::<web_sys::HtmlInputElement>() {
+        let ty = el.type_();
+        if ty.eq_ignore_ascii_case("checkbox") || ty.eq_ignore_ascii_case("radio") {
+            return if el.checked() {
+                "true".to_owned()
+            } else {
+                "false".to_owned()
+            };
+        }
         el.value()
     } else if let Some(el) = node.dyn_ref::<web_sys::HtmlTextAreaElement>() {
         el.value()
@@ -27,6 +50,95 @@ fn read_element_text_value(node: &web_sys::Node) -> String {
     } else {
         node.text_content().unwrap_or_default()
     }
+}
+
+pub(crate) fn set_input_value_preserving_caret(
+    document: &web_sys::Document,
+    node: &web_sys::Node,
+    value: &str,
+) {
+    let is_active = document
+        .active_element()
+        .is_some_and(|active| active.as_ref() as &web_sys::Node == node);
+    if let Some(inp) = node.dyn_ref::<web_sys::HtmlInputElement>() {
+        if inp.value() != value {
+            let sel = is_active.then(|| {
+                (
+                    inp.selection_start().ok().flatten(),
+                    inp.selection_end().ok().flatten(),
+                )
+            });
+            inp.set_value(value);
+            if let Some((Some(s), Some(e))) = sel {
+                let max_len = value.encode_utf16().count() as u32;
+                drop(inp.set_selection_range(s.min(max_len), e.min(max_len)));
+            }
+        }
+    } else if let Some(ta) = node.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+        if ta.value() != value {
+            let sel = is_active.then(|| {
+                (
+                    ta.selection_start().ok().flatten(),
+                    ta.selection_end().ok().flatten(),
+                )
+            });
+            ta.set_value(value);
+            if let Some((Some(s), Some(e))) = sel {
+                let max_len = value.encode_utf16().count() as u32;
+                drop(ta.set_selection_range(s.min(max_len), e.min(max_len)));
+            }
+        }
+    } else if let Some(sel) = node.dyn_ref::<web_sys::HtmlSelectElement>()
+        && sel.value() != value
+    {
+        sel.set_value(value);
+    }
+}
+
+/// Attaches compositionstart/compositionend tracking on every `<input>`/`<textarea>` even without `@input` (`E8`).
+pub(crate) fn attach_base_ime_tracker(
+    node: &web_sys::Node,
+    ime: ImeNodeState,
+) -> Option<RegisteredListener> {
+    let target: web_sys::EventTarget = node.clone().dyn_into().ok()?;
+    let node_start = node.clone();
+    let ime_start = ime.clone();
+    let on_start = Closure::wrap(Box::new(move |_: web_sys::CompositionEvent| {
+        ime_start.is_composing.set(true);
+        ime_start.consumed_pending.set(false);
+        *ime_start.comp_start_value.borrow_mut() = Some(read_element_text_value(&node_start));
+    }) as Box<dyn FnMut(web_sys::CompositionEvent)>);
+    let node_end = node.clone();
+    let on_end = Closure::wrap(Box::new(move |_: web_sys::CompositionEvent| {
+        ime.is_composing.set(false);
+        ime.just_ended_composition.set(true);
+        schedule_clear_just_ended(Rc::clone(&ime.just_ended_composition));
+        if let Some(pending) = ime.pending_value.borrow_mut().take() {
+            ime.consumed_pending.set(true);
+            if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                set_input_value_preserving_caret(&doc, &node_end, &pending);
+            }
+        } else {
+            ime.consumed_pending.set(false);
+        }
+    }) as Box<dyn FnMut(web_sys::CompositionEvent)>);
+    drop(
+        target.add_event_listener_with_callback(
+            "compositionstart",
+            on_start.as_ref().unchecked_ref(),
+        ),
+    );
+    drop(
+        target.add_event_listener_with_callback("compositionend", on_end.as_ref().unchecked_ref()),
+    );
+    Some(RegisteredListener {
+        id: ListenerId(0),
+        target,
+        event_name: "compositionstart",
+        listener: ListenerClosure::Composition(on_start),
+        extra_closures: vec![("compositionend", ListenerClosure::Composition(on_end))],
+        _cleanup: None,
+    })
 }
 
 fn read_element_checked(node: &web_sys::Node) -> bool {
@@ -41,15 +153,15 @@ pub(crate) type PointerListenerState = (Rc<RefCell<HashMap<i32, (f32, f32)>>>, R
 pub(crate) fn attach_listener(
     id: ListenerId,
     node: &web_sys::Node,
-    is_composing: Rc<Cell<bool>>,
+    ime: ImeNodeState,
     pointer_state: PointerListenerState,
     kind: DomEventKind,
-    handler: DomEventCallback,
+    (handler, (root_el, doc)): (DomEventCallback, (web_sys::Element, web_sys::Document)),
 ) -> Option<RegisteredListener> {
     let target: web_sys::EventTarget = node.clone().dyn_into().ok()?;
     match (kind, handler) {
         (DomEventKind::Input, DomEventCallback::Text(cb)) => {
-            attach_ime_input(id, node, target, is_composing, cb)
+            attach_ime_input(id, node, target, ime, cb)
         }
         (DomEventKind::Wheel, DomEventCallback::Wheel(cb)) => attach_wheel(id, node, target, cb),
         (DomEventKind::Swipe, DomEventCallback::Swipe(cb)) => {
@@ -61,7 +173,9 @@ pub(crate) fn attach_listener(
         (DomEventKind::LongPress, DomEventCallback::LongPress(cb)) => {
             gestures::attach_long_press_listener(id, node, target, cb)
         }
-        (DomEventKind::KeyDown, DomEventCallback::Text(cb)) => attach_keydown(id, target, cb),
+        (DomEventKind::KeyDown, DomEventCallback::Text(cb)) => {
+            attach_keydown(id, node, target, ime, (root_el, doc), cb)
+        }
         (
             DomEventKind::PointerDown
             | DomEventKind::PointerUp
@@ -93,14 +207,14 @@ fn attach_ime_input(
     id: ListenerId,
     node: &web_sys::Node,
     target: web_sys::EventTarget,
-    is_composing: Rc<Cell<bool>>,
+    ime: ImeNodeState,
     cb: Rc<dyn Fn(String)>,
 ) -> Option<RegisteredListener> {
     let node_ref = node.clone();
-    let comp_flag = Rc::clone(&is_composing);
+    let ime_input = ime.clone();
     let cb_input = Rc::clone(&cb);
     let on_input = Closure::wrap(Box::new(move |ev: web_sys::Event| {
-        if comp_flag.get() {
+        if ime_input.is_composing.get() {
             return;
         }
         if let Some(ie) = ev.dyn_ref::<web_sys::InputEvent>()
@@ -108,26 +222,37 @@ fn attach_ime_input(
         {
             return;
         }
+        if ime_input.just_ended_composition.replace(false) {
+            return;
+        }
         cb_input(read_element_text_value(&node_ref));
     }) as Box<dyn FnMut(web_sys::Event)>);
 
-    let comp_start_flag = Rc::clone(&is_composing);
-    let on_comp_start = Closure::wrap(Box::new(move |_: web_sys::CompositionEvent| {
-        comp_start_flag.set(true);
-    }) as Box<dyn FnMut(web_sys::CompositionEvent)>);
-
     let node_end = node.clone();
-    let comp_end_flag = is_composing;
+    let ime_end = ime;
     let on_comp_end = Closure::wrap(Box::new(move |_: web_sys::CompositionEvent| {
-        comp_end_flag.set(false);
-        cb(read_element_text_value(&node_end));
+        ime_end.is_composing.set(false);
+        ime_end.just_ended_composition.set(true);
+        schedule_clear_just_ended(Rc::clone(&ime_end.just_ended_composition));
+        let start = ime_end.comp_start_value.borrow_mut().take();
+        if ime_end.consumed_pending.replace(false) {
+            return;
+        }
+        if let Some(pending) = ime_end.pending_value.borrow_mut().take() {
+            if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                set_input_value_preserving_caret(&doc, &node_end, &pending);
+            }
+            return;
+        }
+        let val = read_element_text_value(&node_end);
+        if let Some(s) = start
+            && s != val
+        {
+            cb(val);
+        }
     }) as Box<dyn FnMut(web_sys::CompositionEvent)>);
 
     drop(target.add_event_listener_with_callback("input", on_input.as_ref().unchecked_ref()));
-    drop(target.add_event_listener_with_callback(
-        "compositionstart",
-        on_comp_start.as_ref().unchecked_ref(),
-    ));
     drop(
         target.add_event_listener_with_callback(
             "compositionend",
@@ -140,13 +265,7 @@ fn attach_ime_input(
         target,
         event_name: "input",
         listener: ListenerClosure::Event(on_input),
-        extra_closures: vec![
-            (
-                "compositionstart",
-                ListenerClosure::Composition(on_comp_start),
-            ),
-            ("compositionend", ListenerClosure::Composition(on_comp_end)),
-        ],
+        extra_closures: vec![("compositionend", ListenerClosure::Composition(on_comp_end))],
         _cleanup: None,
     })
 }
@@ -200,26 +319,83 @@ fn attach_wheel(
 
 fn attach_keydown(
     id: ListenerId,
+    node: &web_sys::Node,
     target: web_sys::EventTarget,
+    ime: ImeNodeState,
+    (root_el, doc): (web_sys::Element, web_sys::Document),
     cb: Rc<dyn Fn(String)>,
 ) -> Option<RegisteredListener> {
+    let cb_local = Rc::clone(&cb);
+    let ime_local = ime.clone();
     let closure = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
-        if ev.is_composing() {
+        let key_raw = ev.key();
+        if ev.is_composing()
+            || ev.key_code() == 229
+            || (ime_local.just_ended_composition.get() && key_raw == "Enter")
+        {
             return;
         }
-        let (_, prevented) = scope_prevent_default_key(|| cb(ev.key()));
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&key_raw) else {
+            return;
+        };
+        let (_, prevented) = scope_prevent_default_key(|| cb_local(norm_key));
         if prevented {
             ev.prevent_default();
         }
     }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
     drop(target.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref()));
+    // [Domain Why]: Check root-child status dynamically at dispatch time so `BatchedDomBackend`
+    // mount order (listener attached before queued `append_child`) never drops unfocused keys (#4).
+    let node_check = node.clone();
+    let root_node: web_sys::Node = root_el.unchecked_into();
+    let doc_target: web_sys::EventTarget = doc.clone().unchecked_into();
+    let doc_closure = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
+        let unfocused = doc.active_element().is_none_or(|a| {
+            let tag = a.tag_name();
+            tag.eq_ignore_ascii_case("body") || tag.eq_ignore_ascii_case("html")
+        });
+        if !unfocused
+            || ev.is_composing()
+            || ev.key_code() == 229
+            || node_check.parent_node().as_ref() != Some(&root_node)
+        {
+            return;
+        }
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&ev.key()) else {
+            return;
+        };
+        let (_, prevented) = scope_prevent_default_key(|| cb(norm_key));
+        if prevented {
+            ev.prevent_default();
+        }
+    }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+    drop(
+        doc_target
+            .add_event_listener_with_callback("keydown", doc_closure.as_ref().unchecked_ref()),
+    );
+    struct DocKeydownGuard {
+        target: web_sys::EventTarget,
+        closure: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+    }
+    impl Drop for DocKeydownGuard {
+        fn drop(&mut self) {
+            drop(self.target.remove_event_listener_with_callback(
+                "keydown",
+                self.closure.as_ref().unchecked_ref(),
+            ));
+        }
+    }
+    let extra_cleanup: Option<Box<dyn std::any::Any>> = Some(Box::new(DocKeydownGuard {
+        target: doc_target,
+        closure: doc_closure,
+    }));
     Some(RegisteredListener {
         id,
         target,
         event_name: "keydown",
         listener: ListenerClosure::Keyboard(closure),
         extra_closures: Vec::new(),
-        _cleanup: None,
+        _cleanup: extra_cleanup,
     })
 }
 
@@ -280,7 +456,7 @@ fn attach_notify(
         DomEventKind::Reset => "reset",
         _ => return None,
     };
-    let prevent = matches!(kind, DomEventKind::Submit | DomEventKind::Reset);
+    let prevent = matches!(kind, DomEventKind::Submit);
     let stop_prop = matches!(kind, DomEventKind::ClickStop);
     let closure = Closure::wrap(Box::new(move |ev: web_sys::Event| {
         if stop_prop {
@@ -302,12 +478,17 @@ fn attach_notify(
     })
 }
 
-/// Attaches a delegated `pointerdown` ripple origin handler (`--krui-pointer-x/y`) on root.
+/// Attaches a delegated `pointerdown` ripple origin handler (`--krui-pointer-x/y`) on root,
+/// gated on `has_ripple_css` so non-ripple apps pay zero `closest()` or reflow (`W5`).
 pub(crate) fn attach_delegated_ripple_listener(
     root: &web_sys::Element,
+    has_ripple_css: Rc<Cell<bool>>,
 ) -> Option<RegisteredListener> {
     let target: web_sys::EventTarget = root.clone().dyn_into().ok()?;
     let closure = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+        if !has_ripple_css.get() {
+            return;
+        }
         let Some(raw_target) = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())

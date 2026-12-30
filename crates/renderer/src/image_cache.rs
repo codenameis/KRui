@@ -35,7 +35,9 @@ pub(crate) fn compute_desired_image_upload_dim(
         .max(MIN_LAYOUT_UPLOAD_DIM)
 }
 
+mod gpu_mipmap;
 mod upload_prep;
+pub(crate) use self::gpu_mipmap::MipmapBlitter;
 use self::upload_prep::upload_premultiplied_rgba8_texture;
 
 fn retire_texture(
@@ -169,9 +171,9 @@ impl ImageGpuCache {
     /// lazily re-uploading at higher resolution if the image is later drawn larger.
     pub(crate) fn get_or_upload(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         aux_bgl: &wgpu::BindGroupLayout,
+        mipmap_blitter: &MipmapBlitter,
         img: &DecodedImage,
         desired_max_dim: u32,
     ) -> Arc<wgpu::BindGroup> {
@@ -193,7 +195,7 @@ impl ImageGpuCache {
             retire_texture(&mut self.deferred_destroy, old.tex, old.aux_bg);
         }
         let (tex, byte_size, uploaded_max_dim) =
-            upload_premultiplied_rgba8_texture(device, queue, img, effective_cap);
+            upload_premultiplied_rgba8_texture(device, queue, mipmap_blitter, img, effective_cap);
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let aux_bg = Arc::new(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("KRui Image Aux BindGroup"),
@@ -220,10 +222,27 @@ impl ImageGpuCache {
 
 const MAX_EXTERNAL_TEXTURES: usize = 512;
 
-/// Host registry mapping [`ExternalTextureId`] slots to `wgpu::BindGroup`s bound to `aux_bgl`.
+fn sanitize_uv_rect(uv: [f32; 4]) -> [f32; 4] {
+    if !uv.iter().all(|v| v.is_finite()) {
+        return [0.0, 0.0, 1.0, 1.0];
+    }
+    let u0 = uv[0].clamp(0.0, 1.0);
+    let v0 = uv[1].clamp(0.0, 1.0);
+    let u1 = uv[2].clamp(u0, 1.0);
+    let v1 = uv[3].clamp(v0, 1.0);
+    [u0, v0, u1, v1]
+}
+
+#[derive(Clone)]
+struct ExternalTextureSlot {
+    bg: Arc<wgpu::BindGroup>,
+    uv_rect: [f32; 4],
+}
+
+/// Host registry mapping [`ExternalTextureId`] slots to `wgpu::BindGroup`s and cropped UV rects.
 #[derive(Default)]
 pub(crate) struct ExternalTextureRegistry {
-    slots: HashMap<ExternalTextureId, Arc<wgpu::BindGroup>>,
+    slots: HashMap<ExternalTextureId, ExternalTextureSlot>,
     rejected_count: u64,
 }
 
@@ -234,6 +253,17 @@ impl ExternalTextureRegistry {
         aux_bgl: &wgpu::BindGroupLayout,
         id: ExternalTextureId,
         view: &wgpu::TextureView,
+    ) -> bool {
+        self.register_with_uv(device, aux_bgl, id, view, [0.0, 0.0, 1.0, 1.0])
+    }
+
+    pub(crate) fn register_with_uv(
+        &mut self,
+        device: &wgpu::Device,
+        aux_bgl: &wgpu::BindGroupLayout,
+        id: ExternalTextureId,
+        view: &wgpu::TextureView,
+        uv_rect: [f32; 4],
     ) -> bool {
         if !self.slots.contains_key(&id) && self.slots.len() >= MAX_EXTERNAL_TEXTURES {
             self.rejected_count = self.rejected_count.saturating_add(1);
@@ -247,16 +277,30 @@ impl ExternalTextureRegistry {
                 resource: wgpu::BindingResource::TextureView(view),
             }],
         }));
-        self.slots.insert(id, bg);
+        self.slots.insert(
+            id,
+            ExternalTextureSlot {
+                bg,
+                uv_rect: sanitize_uv_rect(uv_rect),
+            },
+        );
         true
+    }
+
+    pub(crate) fn set_uv_rect(&mut self, id: ExternalTextureId, uv_rect: [f32; 4]) {
+        if let Some(slot) = self.slots.get_mut(&id) {
+            slot.uv_rect = sanitize_uv_rect(uv_rect);
+        }
     }
 
     pub(crate) fn unregister(&mut self, id: ExternalTextureId) {
         self.slots.remove(&id);
     }
 
-    pub(crate) fn get(&self, id: ExternalTextureId) -> Option<Arc<wgpu::BindGroup>> {
-        self.slots.get(&id).cloned()
+    pub(crate) fn get(&self, id: ExternalTextureId) -> Option<(Arc<wgpu::BindGroup>, [f32; 4])> {
+        self.slots
+            .get(&id)
+            .map(|slot| (Arc::clone(&slot.bg), slot.uv_rect))
     }
 
     pub(crate) fn stats(&self) -> (usize, u64) {

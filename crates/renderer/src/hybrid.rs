@@ -101,24 +101,10 @@ impl HybridController {
 
     /// Returns `true` when `scene` uses effects best accelerated by `wgpu`.
     pub(crate) fn scene_requires_gpu(scene: &PaintScene) -> bool {
-        scene.primitives.iter().any(|p| match p {
-            DrawPrimitive::StyledBox {
-                backdrop_blur_px,
-                opacity,
-                ..
-            } => *backdrop_blur_px > 0.5 && *opacity > 0.0,
-            DrawPrimitive::PushLayer {
-                filter,
-                perspective,
-                ..
-            } => filter.blur_px > 0.5 || perspective.is_some(),
-            DrawPrimitive::Image { source, .. } => {
-                matches!(source, krui_ui_types::ImageSource::External { .. })
-            }
-            DrawPrimitive::TextGlyphs { .. }
-            | DrawPrimitive::CanvasBatch { .. }
-            | DrawPrimitive::PopLayer => false,
-        })
+        scene
+            .primitives
+            .iter()
+            .any(DrawPrimitive::requires_gpu_acceleration)
     }
 
     /// Synchronously resolves and caches `Arc<GpuContext>`, coordinating with any active probe thread.
@@ -240,16 +226,14 @@ mod tests {
                 height: 50.0,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
-            local_clip: None,
-            clip_path: None,
-            perspective: None,
             opacity: 1.0,
-            filter: CssFilterEffect {
-                blur_px: 8.0,
-                ..Default::default()
-            },
+            extras: Some(Arc::new(krui_scene::LayerExtras {
+                filter: CssFilterEffect {
+                    blur_px: 8.0,
+                    ..Default::default()
+                },
+                ..krui_scene::LayerExtras::default()
+            })),
         });
         assert!(HybridController::scene_requires_gpu(&blur_scene));
     }

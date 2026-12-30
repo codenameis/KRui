@@ -1,0 +1,75 @@
+<section
+  class="stress-panel"
+  :class.theme-solar="theme_idx == 1"
+  :class.theme-glass="theme_idx == 2"
+>
+  <header class="stress-header">
+    <strong class="stress-heading">CSS / DOM Stress Suite</strong>
+
+    <div class="stress-controls">
+      <button type="button" class="stress-btn" @click="on_cycle_theme">
+        <template if="theme_idx == 0">테마: Obsidian</template>
+        <template if="theme_idx == 1">테마: Solar</template>
+        <template if="theme_idx == 2">테마: LiquidGlass</template>
+      </button>
+
+      <button
+        type="button"
+        class="stress-btn"
+        :class.is-active="density_tier == 0"
+        @click="on_select_400"
+      >
+        400 Cards
+      </button>
+
+      <button
+        type="button"
+        class="stress-btn"
+        :class.is-active="density_tier == 1"
+        @click="on_select_1200"
+      >
+        1200 Cards
+      </button>
+
+      <button
+        type="button"
+        class="stress-btn"
+        :class.is-active="density_tier == 2"
+        @click="on_select_2400"
+      >
+        2400 Cards
+      </button>
+
+      <button
+        type="button"
+        class="stress-btn stress-btn-primary"
+        :disabled="benching"
+        @click="on_run_bench"
+      >
+        <template if="benching">CSS 엔진 측정 중...</template>
+        <template else>CSS 엔진 스트레스 측정</template>
+      </button>
+
+      <button type="button" class="stress-btn" @click="on_spawn_100">+100 칩</button>
+      <button type="button" class="stress-btn" @click="on_spawn_400">+400 칩</button>
+      <button type="button" class="stress-btn" @click="on_clear_chips">초기화</button>
+    </div>
+  </header>
+
+  <p class="stress-status" d:text="측정 대기 중 — 밀도를 고르고 측정을 실행하세요.">
+    {{ status_line }}
+  </p>
+
+  <template if="has_metrics">
+    <div class="metrics-grid">
+      <template each="metric in metrics" key="metric.id" d:count="4">
+        <stress-metric-card :label="metric.label" :value="metric.value" />
+      </template>
+    </div>
+  </template>
+  <template else>
+    <p class="stress-hint">
+      CSS 엔진 측정을 실행하면 파싱·초기 캐스케이드·테마 전환·hover/:has()/var() p50/p99 지연이 표시됩니다.
+    </p>
+  </template>
+</section>

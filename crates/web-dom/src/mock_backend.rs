@@ -4,12 +4,16 @@ mod mock_node;
 pub use self::mock_node::{MockDomNode, MockImeState};
 
 use crate::backend::{
-    DomBackend, DomEventCallback, DomEventKind, DomMutation, DomNodeId, ListenerId,
+    DeferredDomEffect, DomBackend, DomEventCallback, DomEventKind, DomMutation, DomNodeId,
+    EffectDispatchMode, ListenerId,
 };
 use krui_style::ColorSchemePreference;
 use krui_ui_types::{CanvasCommand, Size, SvgVectorTemplate};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+
+type MutationHook = Box<dyn FnMut(&DomMutation)>;
 
 /// Deterministic host-free DOM backend for `cargo test -p krui-web` and headless WASM unit tests.
 pub struct MockDomBackend {
@@ -19,12 +23,17 @@ pub struct MockDomBackend {
     pub(super) nodes: HashMap<DomNodeId, MockDomNode>,
     pub(super) listeners: HashMap<(DomNodeId, ListenerId), (DomEventKind, DomEventCallback)>,
     mutations: Vec<DomMutation>,
+    on_mutation_hook: Option<Rc<RefCell<MutationHook>>>,
+    effect_mode: EffectDispatchMode,
+    deferred_effects: Vec<DeferredDomEffect>,
     pub(super) stylesheets: Vec<(bool, String)>,
     pub(super) fonts: HashMap<String, Vec<u8>>,
     /// Currently configured CSS color scheme preference on `:root`.
     pub color_scheme: ColorSchemePreference,
     /// Whether `:root[data-krui-anim-paused="true"]` is currently active.
     pub animations_paused: bool,
+    /// Number of real DOM `insert_before` moves performed (used by W2 LIS verification).
+    pub insert_before_calls: u64,
 }
 
 impl Default for MockDomBackend {
@@ -43,10 +52,40 @@ impl MockDomBackend {
             nodes: HashMap::new(),
             listeners: HashMap::new(),
             mutations: Vec::new(),
+            on_mutation_hook: None,
+            effect_mode: EffectDispatchMode::Immediate,
+            deferred_effects: Vec::new(),
             stylesheets: Vec::new(),
             fonts: HashMap::new(),
             color_scheme: ColorSchemePreference::System,
             animations_paused: false,
+            insert_before_calls: 0,
+        }
+    }
+
+    /// Installs a panic-safe callback invoked on every recorded [`DomMutation`].
+    pub fn set_on_mutation_hook(&mut self, hook: impl FnMut(&DomMutation) + 'static) {
+        self.on_mutation_hook = Some(Rc::new(RefCell::new(Box::new(hook))));
+    }
+
+    fn record_mutation(&mut self, mutation: DomMutation) {
+        self.mutations.push(mutation.clone());
+        let Some(hook) = self.on_mutation_hook.as_ref().map(Rc::clone) else {
+            return;
+        };
+        match self.effect_mode {
+            EffectDispatchMode::Immediate => {
+                if let Ok(mut f) = hook.try_borrow_mut() {
+                    f(&mutation);
+                }
+            }
+            EffectDispatchMode::Deferred => {
+                self.deferred_effects.push(Box::new(move || {
+                    if let Ok(mut f) = hook.try_borrow_mut() {
+                        f(&mutation);
+                    }
+                }));
+            }
         }
     }
 
@@ -66,7 +105,11 @@ impl MockDomBackend {
                 inline_style: String::new(),
                 style_props: HashMap::new(),
                 value: String::new(),
+                initial_value: None,
                 checked: false,
+                initial_checked: None,
+                pending_value: None,
+                comp_start_value: None,
                 disabled: false,
                 ime_state: MockImeState::Idle,
                 select_options: Vec::new(),
@@ -111,9 +154,17 @@ impl MockDomBackend {
 }
 
 impl DomBackend for MockDomBackend {
+    fn set_effect_dispatch_mode(&mut self, mode: EffectDispatchMode) {
+        self.effect_mode = mode;
+    }
+
+    fn drain_deferred_effects(&mut self) -> Vec<DeferredDomEffect> {
+        std::mem::take(&mut self.deferred_effects)
+    }
+
     fn create_element(&mut self, tag: &str) -> DomNodeId {
         let id = self.alloc_node(tag);
-        self.mutations.push(DomMutation::CreateElement {
+        self.record_mutation(DomMutation::CreateElement {
             id,
             tag: tag.to_string(),
         });
@@ -122,7 +173,7 @@ impl DomBackend for MockDomBackend {
 
     fn create_svg_element(&mut self, tag: &str) -> DomNodeId {
         let id = self.alloc_node(tag);
-        self.mutations.push(DomMutation::CreateElement {
+        self.record_mutation(DomMutation::CreateElement {
             id,
             tag: tag.to_string(),
         });
@@ -134,7 +185,7 @@ impl DomBackend for MockDomBackend {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.text = text.to_string();
         }
-        self.mutations.push(DomMutation::SetText {
+        self.record_mutation(DomMutation::SetText {
             id,
             text: text.to_string(),
         });
@@ -146,7 +197,7 @@ impl DomBackend for MockDomBackend {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.text = data.to_string();
         }
-        self.mutations.push(DomMutation::CreateComment {
+        self.record_mutation(DomMutation::CreateComment {
             id,
             data: data.to_string(),
         });
@@ -169,8 +220,7 @@ impl DomBackend for MockDomBackend {
             }
             None => self.roots.push(child),
         }
-        self.mutations
-            .push(DomMutation::AppendChild { parent, child });
+        self.record_mutation(DomMutation::AppendChild { parent, child });
     }
 
     fn insert_before(
@@ -212,8 +262,8 @@ impl DomBackend for MockDomBackend {
             return false;
         };
         target_list.insert(pos, child);
-        self.mutations
-            .push(DomMutation::AppendChild { parent, child });
+        self.insert_before_calls = self.insert_before_calls.saturating_add(1);
+        self.record_mutation(DomMutation::AppendChild { parent, child });
         true
     }
 
@@ -225,14 +275,23 @@ impl DomBackend for MockDomBackend {
             self.nodes.remove(&rem);
             self.listeners.retain(|&(nid, _), _| nid != rem);
         }
-        self.mutations.push(DomMutation::RemoveNode { id });
+        self.record_mutation(DomMutation::RemoveNode { id });
+    }
+
+    fn clear_node_listeners(&mut self, id: DomNodeId) {
+        self.listeners.retain(|&(nid, _), _| nid != id);
+    }
+
+    fn remove_node_detached(&mut self, id: DomNodeId) {
+        self.nodes.remove(&id);
+        self.listeners.retain(|&(nid, _), _| nid != id);
     }
 
     fn set_text(&mut self, id: DomNodeId, text: &str) {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.text = text.to_string();
         }
-        self.mutations.push(DomMutation::SetText {
+        self.record_mutation(DomMutation::SetText {
             id,
             text: text.to_string(),
         });
@@ -242,7 +301,7 @@ impl DomBackend for MockDomBackend {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.attrs.insert(name.to_string(), value.to_string());
         }
-        self.mutations.push(DomMutation::SetAttribute {
+        self.record_mutation(DomMutation::SetAttribute {
             id,
             name: name.to_string(),
             value: value.to_string(),
@@ -263,8 +322,7 @@ impl DomBackend for MockDomBackend {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.classes = owned.clone();
         }
-        self.mutations
-            .push(DomMutation::SetClasses { id, classes: owned });
+        self.record_mutation(DomMutation::SetClasses { id, classes: owned });
     }
 
     fn toggle_class(&mut self, id: DomNodeId, class_name: &str, enabled: bool) {
@@ -283,7 +341,7 @@ impl DomBackend for MockDomBackend {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.inline_style = css_text.to_string();
         }
-        self.mutations.push(DomMutation::SetInlineStyle {
+        self.record_mutation(DomMutation::SetInlineStyle {
             id,
             style: css_text.to_string(),
         });
@@ -296,13 +354,17 @@ impl DomBackend for MockDomBackend {
     }
 
     fn set_input_value(&mut self, id: DomNodeId, value: &str) {
-        if let Some(node) = self.nodes.get_mut(&id)
-            && node.ime_state != MockImeState::Composing
-            && node.value != value
-        {
-            node.value = value.to_string();
+        if let Some(node) = self.nodes.get_mut(&id) {
+            if node.initial_value.is_none() {
+                node.initial_value = Some(value.to_string());
+            }
+            if node.ime_state == crate::mock_backend::MockImeState::Composing {
+                node.pending_value = Some(value.to_string());
+            } else if node.value != value {
+                node.value = value.to_string();
+            }
         }
-        self.mutations.push(DomMutation::SetInputValue {
+        self.record_mutation(DomMutation::SetInputValue {
             id,
             value: value.to_string(),
         });
@@ -310,6 +372,9 @@ impl DomBackend for MockDomBackend {
 
     fn set_checked(&mut self, id: DomNodeId, checked: bool) {
         if let Some(node) = self.nodes.get_mut(&id) {
+            if node.initial_checked.is_none() {
+                node.initial_checked = Some(checked);
+            }
             node.checked = checked;
         }
     }
@@ -336,14 +401,14 @@ impl DomBackend for MockDomBackend {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.svg_template = Some(template.clone());
         }
-        self.mutations.push(DomMutation::MountSvgTemplate { id });
+        self.record_mutation(DomMutation::MountSvgTemplate { id });
     }
 
     fn set_svg_src(&mut self, id: DomNodeId, src: &str) {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.svg_src = Some(src.to_string());
         }
-        self.mutations.push(DomMutation::SetSvgSrc {
+        self.record_mutation(DomMutation::SetSvgSrc {
             id,
             src: src.to_string(),
         });
@@ -386,7 +451,7 @@ impl DomBackend for MockDomBackend {
         self.listeners.remove(&(id, listener_id));
     }
 
-    fn canvas_logical_size(&self, _id: DomNodeId) -> Size {
+    fn canvas_logical_size(&mut self, _id: DomNodeId) -> Size {
         Size::new(428.0, 260.0)
     }
 

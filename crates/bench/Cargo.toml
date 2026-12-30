@@ -4,11 +4,26 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Controlled 120/144Hz performance and CSS stress benchmark binary for KRui"
+description = "Controlled display-native performance and CSS stress benchmark binary for KRui"
+
+[features]
+default = []
+dhat-heap = ["dep:dhat"]
+
+[[bin]]
+name = "krui-bench"
+path = "src/main.rs"
+
+[[bin]]
+name = "dhat_hot_path"
+path = "src/bin/dhat_hot_path.rs"
+required-features = ["dhat-heap"]
 
 [dependencies]
+dhat = { version = "0.3", optional = true }
 krui-core = { workspace = true, features = ["system-fonts"] }
 krui-css-engine = { workspace = true }
+krui-host-api = { workspace = true }
 krui-scene = { workspace = true }
 krui-signals = { workspace = true }
 krui-style = { workspace = true }

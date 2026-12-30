@@ -27,52 +27,37 @@ pub(super) struct StyledBoxSkiaArgs {
     pub corner_radii: [f32; 4],
     pub box_shadow: Option<BoxShadow>,
     pub backdrop_blur_px: f32,
+    pub tile_origin: (i32, i32),
 }
 
 impl StyledBoxSkiaArgs {
-    pub fn from_primitive(prim: &DrawPrimitive, scale: f32, scale_tx: Affine2) -> Option<Self> {
-        match prim {
-            DrawPrimitive::StyledBox {
-                rect,
-                clip,
-                clip_radius,
-                clip_radii,
-                transform,
-                opacity,
-                background_color,
-                background_gradient,
-                radial_gradient,
-                conic_gradient,
-                border_color,
-                border_width,
-                border_radius,
-                corner_radii,
-                box_shadow,
-                backdrop_blur_px,
-            } => Some(Self {
-                rect: *rect,
-                clip: *clip,
-                clip_radius: *clip_radius,
-                clip_radii: *clip_radii,
-                scaled_transform: scale_tx * *transform,
-                scale,
-                opacity: *opacity,
-                background_color: *background_color,
-                background_gradient: *background_gradient,
-                radial_gradient: *radial_gradient,
-                conic_gradient: *conic_gradient,
-                border_color: *border_color,
-                border_width: *border_width,
-                corner_radii: effective_radii_4(*border_radius, *corner_radii),
-                box_shadow: *box_shadow,
-                backdrop_blur_px: *backdrop_blur_px,
-            }),
-            DrawPrimitive::TextGlyphs { .. }
-            | DrawPrimitive::CanvasBatch { .. }
-            | DrawPrimitive::Image { .. }
-            | DrawPrimitive::PushLayer { .. }
-            | DrawPrimitive::PopLayer => None,
-        }
+    pub fn from_primitive(
+        prim: &DrawPrimitive,
+        scale: f32,
+        scale_tx: Affine2,
+        tile_origin: (i32, i32),
+    ) -> Option<Self> {
+        let sb = prim.styled_box_view()?;
+        let fx = sb.effects;
+        Some(Self {
+            rect: sb.rect,
+            clip: sb.clip.map(|c| c.rect),
+            clip_radius: sb.clip.map_or(0.0, krui_scene::ClipEntry::max_radius),
+            clip_radii: sb.clip.map_or([0.0; 4], |c| c.radii),
+            scaled_transform: scale_tx * sb.transform,
+            scale,
+            opacity: sb.opacity,
+            background_color: sb.background_color,
+            background_gradient: fx.and_then(|e| e.background_gradient),
+            radial_gradient: fx.and_then(|e| e.radial_gradient),
+            conic_gradient: fx.and_then(|e| e.conic_gradient),
+            border_color: sb.border_color,
+            border_width: sb.border_width,
+            corner_radii: effective_radii_4(0.0, sb.corner_radii),
+            box_shadow: fx.and_then(|e| e.box_shadow),
+            backdrop_blur_px: fx.map_or(0.0, |e| e.backdrop_blur_px),
+            tile_origin,
+        })
     }
 }
 
@@ -193,6 +178,40 @@ pub(super) fn fill_inset_border_skia(
     color: Color,
     (opacity, skia_tx, mask): (f32, tiny_skia::Transform, Option<&tiny_skia::Mask>),
 ) {
+    if radii.iter().all(|&r| r <= 0.05)
+        && skia_tx.kx.abs() <= 1e-5
+        && skia_tx.ky.abs() <= 1e-5
+        && skia_tx.sx > 0.0
+        && skia_tx.sy > 0.0
+        && 2.0 * bw < rect.width.min(rect.height)
+    {
+        let edges = [
+            rect.x * skia_tx.sx + skia_tx.tx,
+            rect.y * skia_tx.sy + skia_tx.ty,
+            (rect.x + rect.width) * skia_tx.sx + skia_tx.tx,
+            (rect.y + rect.height) * skia_tx.sy + skia_tx.ty,
+            (rect.x + bw) * skia_tx.sx + skia_tx.tx,
+            (rect.y + bw) * skia_tx.sy + skia_tx.ty,
+            (rect.x + rect.width - bw) * skia_tx.sx + skia_tx.tx,
+            (rect.y + rect.height - bw) * skia_tx.sy + skia_tx.ty,
+        ];
+        let mut paint = tiny_skia::Paint {
+            anti_alias: !edges.iter().all(|e| (e - e.round()).abs() <= 0.02),
+            ..Default::default()
+        };
+        paint.set_color(to_skia_color(color, opacity));
+        let mid_h = rect.height - 2.0 * bw;
+        let sides = [
+            tiny_skia::Rect::from_xywh(rect.x, rect.y, rect.width, bw),
+            tiny_skia::Rect::from_xywh(rect.x, rect.y + rect.height - bw, rect.width, bw),
+            tiny_skia::Rect::from_xywh(rect.x, rect.y + bw, bw, mid_h),
+            tiny_skia::Rect::from_xywh(rect.x + rect.width - bw, rect.y + bw, bw, mid_h),
+        ];
+        for side in sides.into_iter().flatten() {
+            pixmap.fill_rect(side, &paint, skia_tx, mask);
+        }
+        return;
+    }
     let mut pb = tiny_skia::PathBuilder::new();
     append_round_rect_4_subpath(&mut pb, rect.x, rect.y, rect.width, rect.height, radii);
     let rule = if 2.0 * bw < rect.width.min(rect.height) {
@@ -247,17 +266,16 @@ fn try_fill_sharp_rect_skia(
         let y0 = tx.d * a.rect.y + tx.ty;
         let pw = pixmap.width() as f32;
         let ph = pixmap.height() as f32;
-        if mask.is_none()
-            && opaque
-            && x0 <= 0.0
-            && y0 <= 0.0
-            && x0 + tx.a * a.rect.width >= pw
-            && y0 + tx.d * a.rect.height >= ph
-        {
+        let x1 = x0 + tx.a * a.rect.width;
+        let y1 = y0 + tx.d * a.rect.height;
+        if mask.is_none() && opaque && x0 <= 0.0 && y0 <= 0.0 && x1 >= pw && y1 >= ph {
             pixmap.fill(to_skia_color(a.background_color, 1.0));
         } else {
+            let aligned = [x0, y0, x1, y1]
+                .iter()
+                .all(|e| (e - e.round()).abs() <= 0.02);
             let mut paint = tiny_skia::Paint {
-                anti_alias: true,
+                anti_alias: !aligned,
                 ..Default::default()
             };
             paint.set_color(to_skia_color(a.background_color, a.opacity));

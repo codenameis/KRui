@@ -1,9 +1,8 @@
 //! Keyed `<for>` + `<empty>` reconciliation with zero-clone slice fast-paths for `ViewTree`.
 
-use crate::view_tree::control_flow::{
-    BranchMountFn, ViewTreeReconcileHost, set_anchor_owned_scopes,
-};
-use crate::view_tree::{NodeId, ViewTree};
+use crate::view_tree::dom::dom_store::remove_flattened_nodes;
+use crate::view_tree::node::ElementNode;
+use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::{Effect, Scope, Signal, untracked};
 use krui_ui_reactive::for_reconcile::{
     AnchorTarget, ForListState, ForMounters, ForReconcileHost, SlicedForPlan,
@@ -12,6 +11,123 @@ use krui_ui_reactive::for_reconcile::{
 use std::cell::RefCell;
 use std::hash::Hash;
 use std::rc::Rc;
+
+/// Branch mounter closure used by [`ViewTree::mount_for`].
+pub type BranchMountFn = Rc<dyn Fn(&mut ViewTree, Option<NodeId>) -> Vec<NodeId>>;
+
+struct ViewTreeReconcileHost<'a>(&'a mut ViewTree);
+
+fn expand_anchor_nodes_recursive(
+    inner: &ViewTreeInner,
+    nodes: &[NodeId],
+    visited: &mut std::collections::HashSet<NodeId>,
+    out: &mut Vec<NodeId>,
+) {
+    for &nid in nodes {
+        if !visited.insert(nid) {
+            continue;
+        }
+        let Some(n) = inner.node(nid) else {
+            continue;
+        };
+        if n.is_anchor()
+            && let Some(anc) = inner.anchor(nid)
+        {
+            expand_anchor_nodes_recursive(inner, &anc.mounted_nodes, visited, out);
+        }
+        out.push(nid);
+    }
+}
+
+fn set_anchor_owned_scopes(tree: &mut ViewTree, anchor_id: NodeId, scopes: Vec<Scope>) {
+    let mut inner = tree.inner.borrow_mut();
+    if inner.node(anchor_id).is_some() {
+        inner.ensure_anchor(anchor_id).owned_scopes = scopes;
+    }
+}
+
+fn sync_parent_children_before_anchor(
+    inner: &mut ViewTreeInner,
+    pid: NodeId,
+    anchor_id: NodeId,
+    flat_nodes: Vec<NodeId>,
+) {
+    if inner.node(pid).and_then(|p| p.taffy_node).is_none() {
+        return;
+    }
+    if let Some(pnode) = inner.node_mut(pid) {
+        remove_flattened_nodes(&mut pnode.children, &flat_nodes);
+        let pos = pnode
+            .children
+            .iter()
+            .position(|&c| c == anchor_id)
+            .unwrap_or(pnode.children.len());
+        pnode.children.splice(pos..pos, flat_nodes);
+    }
+    crate::view_tree::layout_modes::sync_container_taffy_children(inner, Some(pid));
+    crate::view_tree::layout_modes::sync_root_and_fixed_taffy(inner);
+}
+
+fn sync_root_children_before_anchor(
+    inner: &mut ViewTreeInner,
+    anchor_id: NodeId,
+    flat_nodes: Vec<NodeId>,
+) {
+    inner.dom.splice_roots_before_anchor(anchor_id, flat_nodes);
+    crate::view_tree::layout_modes::sync_root_and_fixed_taffy(inner);
+}
+
+impl ViewTree {
+    /// Allocates a non-layout, non-visual anchor marker node in `parent`.
+    pub fn create_anchor_node(&mut self, parent: Option<NodeId>) -> NodeId {
+        let mut inner = self.inner.borrow_mut();
+        let node_id = inner
+            .dom
+            .alloc_node(|node_id| ElementNode::new_anchor(node_id, parent));
+        let _ = inner.ensure_anchor(node_id);
+
+        if let Some(pid) = parent {
+            if let Some(pnode) = inner.node_mut(pid) {
+                pnode.children.push(node_id);
+            }
+        } else {
+            inner.dom.push_root(node_id);
+        }
+        node_id
+    }
+
+    /// Places `ordered_nodes` immediately before `anchor_id` in `parent`'s child list (or root list)
+    /// and synchronizes Taffy's layout children in exact sibling order.
+    pub fn place_nodes_before_anchor(
+        &mut self,
+        parent: Option<NodeId>,
+        anchor_id: NodeId,
+        ordered_nodes: &[NodeId],
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(anchor_id).is_none() {
+            return;
+        }
+        {
+            let anchor_data = inner.ensure_anchor(anchor_id);
+            anchor_data.mounted_nodes.clear();
+            anchor_data.mounted_nodes.extend_from_slice(ordered_nodes);
+        }
+
+        let mut flat_nodes = Vec::with_capacity(ordered_nodes.len());
+        let mut visited = std::collections::HashSet::with_capacity(ordered_nodes.len() + 1);
+        visited.insert(anchor_id);
+        expand_anchor_nodes_recursive(&inner, ordered_nodes, &mut visited, &mut flat_nodes);
+
+        if let Some(pid) = parent {
+            sync_parent_children_before_anchor(&mut inner, pid, anchor_id, flat_nodes);
+            inner.mark_node_structure_dirty(pid);
+        } else {
+            sync_root_children_before_anchor(&mut inner, anchor_id, flat_nodes);
+            inner.mark_dirty();
+        }
+    }
+}
 
 impl ForReconcileHost for ViewTreeReconcileHost<'_> {
     type NodeId = NodeId;

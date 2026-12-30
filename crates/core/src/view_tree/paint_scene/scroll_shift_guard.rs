@@ -5,7 +5,8 @@ use crate::view_tree::paint_scene::damage_tracker::primitive_bounds_px;
 use crate::view_tree::paint_scene::slot_patch::ScrollContainerSlot;
 use krui_scene::{DrawPrimitive, PaintScene, ScrollShiftHint};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, DamageRect, DisplayMode};
+use krui_style::{Affine2, DisplayMode};
+use krui_ui_types::DamageRect;
 
 fn has_active_fixed_node(inner: &ViewTreeInner) -> bool {
     inner.dom.fixed_nodes().iter().any(|&fid| {
@@ -55,21 +56,20 @@ fn prim_overlaps_scroll_clip(
     phys_w: u32,
     phys_h: u32,
 ) -> bool {
-    if let DrawPrimitive::StyledBox {
-        rect,
-        clip: pclip,
-        transform,
-        box_shadow: None,
-        backdrop_blur_px,
-        opacity,
-        ..
-    } = prim
-    {
-        if *opacity <= 0.0 {
+    if let Some(sb) = prim.styled_box_view() {
+        let has_shadow = sb.effects.is_some_and(|e| e.box_shadow.is_some());
+        let blur_px = sb.effects.map_or(0.0, |e| e.backdrop_blur_px);
+        if sb.opacity <= 0.0 {
             return false;
         }
-        if *transform == Affine2::IDENTITY && *backdrop_blur_px <= 0.0 {
-            let r = clipped_box_px(*rect, *pclip, scale, (phys_w, phys_h), false);
+        if !has_shadow && sb.transform == Affine2::IDENTITY && blur_px <= 0.0 {
+            let r = clipped_box_px(
+                sb.rect,
+                sb.clip.map(|c| c.rect),
+                scale,
+                (phys_w, phys_h),
+                false,
+            );
             return !r.is_empty() && r.intersects(clip);
         }
     }
@@ -84,40 +84,24 @@ fn prim_is_uniform_solid_covering_clip(
     phys_w: u32,
     phys_h: u32,
 ) -> bool {
-    let DrawPrimitive::StyledBox {
-        rect,
-        clip: pclip,
-        clip_radius,
-        clip_radii,
-        transform,
-        background_gradient,
-        radial_gradient,
-        conic_gradient,
-        border_width,
-        border_radius,
-        corner_radii,
-        box_shadow,
-        backdrop_blur_px,
-        ..
-    } = prim
-    else {
+    let Some(sb) = prim.styled_box_view() else {
         return false;
     };
-    let plain = background_gradient.is_none()
-        && radial_gradient.is_none()
-        && conic_gradient.is_none()
-        && box_shadow.is_none()
-        && *backdrop_blur_px <= 0.0
-        && *transform == Affine2::IDENTITY
-        && *border_width <= 0.0
-        && *border_radius <= 0.0
-        && *corner_radii == [0.0; 4]
-        && *clip_radius <= 0.0
-        && *clip_radii == [0.0; 4];
+    let plain = sb.effects.is_none_or(krui_scene::BoxEffects::is_empty)
+        && sb.transform == Affine2::IDENTITY
+        && sb.border_width <= 0.0
+        && sb.corner_radii == [0.0; 4]
+        && sb.clip.is_none_or(|c| c.radii == [0.0; 4]);
     if !plain {
         return false;
     }
-    let b = clipped_box_px(*rect, *pclip, scale, (phys_w, phys_h), true);
+    let b = clipped_box_px(
+        sb.rect,
+        sb.clip.map(|c| c.rect),
+        scale,
+        (phys_w, phys_h),
+        true,
+    );
     b.x <= clip.x
         && b.y <= clip.y
         && b.x + b.width >= clip.x + clip.width
@@ -235,7 +219,8 @@ fn has_unsafe_scroll_shift_ancestor(
                 ),
             );
         if !ep.filter.is_identity()
-            || ep.backdrop_blur_px > 0.0
+            || (ep.backdrop_blur_px.is_finite() && ep.backdrop_blur_px > 0.0)
+            || !ep.opacity.is_finite()
             || ep.opacity < 0.999
             || ep.clip_path.is_some()
             || has_3d
@@ -254,7 +239,9 @@ pub(crate) fn compute_safe_scroll_shift(
     prev_scene: &PaintScene,
     scale: f32,
 ) -> Option<(ScrollShiftHint, Vec<DamageRect>)> {
-    if inner.dirty.has_live_dialogs()
+    if inner.dirty.has_compositor_anims()
+        || !prev_scene.prim_layer_ids.is_empty()
+        || inner.dirty.has_live_dialogs()
         || !inner.dom.open_popovers().is_empty()
         || inner.interaction.has_select_popup()
         || inner.dirty.tooltip_drawn_last_frame()

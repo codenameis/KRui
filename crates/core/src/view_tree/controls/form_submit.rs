@@ -1,7 +1,7 @@
 //! `<select>` option selection and `<form>` validation (`required`, `type="email|number"`),
 //! submission (`onsubmit`), and reset (`onreset`) execution.
 
-use crate::view_tree::controls::{CheckedCallback, ControlActivationCallbacks, StringValCallback};
+use crate::view_tree::controls::{CheckedCallback, ControlActivationCallbacks};
 pub(crate) use crate::view_tree::dom::dom_store::components::select_display_label;
 use crate::view_tree::focus_transition::{FocusTransitionCallbacks, transition_focus};
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
@@ -24,8 +24,6 @@ pub(crate) use validation::{
 pub(crate) struct FormActionCallbacks {
     pub(crate) focus_cbs: FocusTransitionCallbacks,
     pub(crate) checked_cbs: Vec<CheckedCallback>,
-    pub(crate) input_cbs: Vec<StringValCallback>,
-    pub(crate) change_cbs: Vec<StringValCallback>,
     pub(crate) form_cb: Option<Rc<dyn Fn()>>,
     pub(crate) handled: bool,
 }
@@ -34,12 +32,6 @@ impl FormActionCallbacks {
     pub(crate) fn invoke(self) {
         self.focus_cbs.invoke();
         for (cb, val) in self.checked_cbs {
-            batch(|| cb(val));
-        }
-        for (cb, val) in self.input_cbs {
-            batch(|| cb(val));
-        }
-        for (cb, val) in self.change_cbs {
             batch(|| cb(val));
         }
         if let Some(cb) = self.form_cb {

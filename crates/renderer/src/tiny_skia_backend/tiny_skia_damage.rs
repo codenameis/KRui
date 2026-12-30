@@ -7,9 +7,10 @@ use super::tiny_skia_prim::to_skia_color;
 use crate::RendererBackend;
 use crate::damage_expand::{glyph_batch_bounds, local_box_shadow_pad, transform_padded_bounds_px};
 use krui_scene::{ActiveBackendKind, DrawPrimitive, FrameRenderStats, PaintScene, ScrollShiftHint};
+use krui_style::Color;
 #[cfg(test)]
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect};
+use krui_ui_types::DamageRect;
 
 const FULL_REDRAW_AREA_PCT: u64 = 65;
 
@@ -66,10 +67,24 @@ impl TinySkiaRenderer {
             .pixmap
             .as_ref()
             .is_some_and(|pm| pm.width() == phys_w && pm.height() == phys_h);
-        if !self.has_rendered || !dims_match || self.last_clear != Some(scene.clear_color) {
+        if !self.has_rendered
+            || !dims_match
+            || self.last_clear != Some(scene.clear_color)
+            || self.had_active_anims
+        {
             return full_report(self.render_scene(scene));
         }
-        if dirty_rects.is_empty() && scroll_shifts.is_empty() {
+        if self.glyph_budget.pending && !scroll_shifts.is_empty() {
+            return full_report(self.render_scene(scene));
+        }
+        let merged_dirty =
+            crate::merge_pending_damage(dirty_rects, &self.glyph_budget.pending_damage);
+        let eff_dirty = merged_dirty.as_deref().unwrap_or(dirty_rects);
+        if eff_dirty.is_empty() && scroll_shifts.is_empty() {
+            if self.glyph_budget.pending {
+                return full_report(self.render_scene(scene));
+            }
+            self.last_damage_summary = crate::LastDamageSummary::default();
             return DamagedRenderReport {
                 stats: FrameRenderStats {
                     backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
@@ -92,11 +107,11 @@ impl TinySkiaRenderer {
         }
         let expanded_rects = crate::damage_expand::prepare_expanded_damage_rects(
             &scene.primitives[..max_cmds],
-            dirty_rects,
+            eff_dirty,
             scale,
             (phys_w, phys_h),
         );
-        if expanded_rects.is_empty() && !scroll_shifts.is_empty() {
+        if expanded_rects.is_empty() && (!scroll_shifts.is_empty() || self.glyph_budget.pending) {
             return full_report(self.render_scene(scene));
         }
         if crate::damage_expand::damage_coverage_exceeds_pct(
@@ -113,6 +128,7 @@ impl TinySkiaRenderer {
         if !shifted {
             return full_report(self.render_scene(scene));
         }
+        self.glyph_budget.begin_frame();
         let mut budget = DamagedBudget::new(skipped, max_cmds);
         for &raw in &expanded_rects {
             let rect = raw.clamp_to(phys_w, phys_h);
@@ -128,6 +144,13 @@ impl TinySkiaRenderer {
             );
         }
         self.layer_pool.truncate(4);
+        self.last_damage_summary = crate::LastDamageSummary {
+            did_full_redraw: false,
+            rendered_area_px: expanded_rects
+                .iter()
+                .map(|r| r.clamp_to(phys_w, phys_h).area())
+                .sum(),
+        };
         DamagedRenderReport {
             stats: FrameRenderStats {
                 backend_kind: ActiveBackendKind::TinySkiaCpuFallback,
@@ -153,23 +176,42 @@ impl TinySkiaRenderer {
         else {
             return;
         };
-        let Some(mut scratch_pm) = self.acquire_layer_pixmap(phys_w, phys_h) else {
+        let Some(tile_px_count) = (rect.width as usize).checked_mul(rect.height as usize) else {
             return;
         };
-        clear_pixmap_subrect(&mut scratch_pm, rect, clear_color);
-        let vp = (phys_w, phys_h);
-        let scale_tx = Affine2::scale(scale, scale);
+        let Some(tile_bytes) = tile_px_count.checked_mul(4) else {
+            return;
+        };
+        if tile_bytes == 0 {
+            return;
+        }
+        let Some(tile_size) = tiny_skia::IntSize::from_wh(rect.width, rect.height) else {
+            return;
+        };
+        let mut buf = std::mem::take(&mut self.damage_tile_buf);
+        fill_tile_clear_rgba(&mut buf, tile_px_count, clear_color);
+        if buf.len() != tile_bytes {
+            self.damage_tile_buf = buf;
+            return;
+        }
+        let Some(scratch_pm) = tiny_skia::Pixmap::from_vec(buf, tile_size) else {
+            return;
+        };
+        let tile = super::tiny_skia_prim::TileCtx {
+            origin: (rect.x as i32, rect.y as i32),
+            full_vp: (phys_w, phys_h),
+        };
+        let tile_vp = (rect.width, rect.height);
+        let scale_tx = tile.scale_tx(scale);
         let mut layer_state = SkiaLayerState::new();
         let Some(mut main_pm) = self.pixmap.replace(scratch_pm) else {
             return;
         };
 
         for (prim_idx, prim) in primitives.iter().enumerate() {
-            if matches!(
-                prim,
-                DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer
-            ) {
-                let _ = step_layer_op_skia(self, prim, &mut layer_state, vp, scale);
+            if prim.is_layer_op() {
+                let _ =
+                    step_layer_op_skia(self, prim, &mut layer_state, tile_vp, scale, tile.origin);
                 continue;
             }
             if !primitive_overlaps_damage(prim, rect, scale) {
@@ -192,16 +234,16 @@ impl TinySkiaRenderer {
                 shadow: &mut self.shadow_cache,
                 image: &mut self.image_cache,
                 glyph: &mut self.glyph_cache,
+                glyph_budget: &mut self.glyph_budget,
             };
             let (v, i) = render_primitive_skia(
                 pm,
                 &mut caches,
                 prim,
-                scale,
-                scale_tx,
+                (scale, scale_tx, tile),
                 layer_state.inline_opacity,
             );
-            record_offscreen_prim_bounds(&mut layer_state.stack, prim, scale, vp);
+            record_offscreen_prim_bounds(&mut layer_state.stack, prim, scale, tile_vp, tile.origin);
             if charge_now {
                 budget.prim_states[prim_idx] = PrimBudgetState::Charged;
                 budget.submitted += 1;
@@ -211,15 +253,15 @@ impl TinySkiaRenderer {
         }
         while !layer_state.stack.is_empty() {
             let pop = DrawPrimitive::PopLayer;
-            let _ = step_layer_op_skia(self, &pop, &mut layer_state, vp, scale);
+            let _ = step_layer_op_skia(self, &pop, &mut layer_state, tile_vp, scale, tile.origin);
         }
         let rendered_scratch = self.pixmap.take();
         if let Some(ref src_pm) = rendered_scratch {
-            copy_pixmap_subrect(&mut main_pm, src_pm, rect);
+            copy_tile_to_pixmap_subrect(&mut main_pm, src_pm, rect);
         }
         self.pixmap = Some(main_pm);
         if let Some(buf) = rendered_scratch {
-            self.layer_pool.push((buf, Some([0, 0, phys_w, phys_h])));
+            self.damage_tile_buf = buf.take();
         }
     }
 }
@@ -277,30 +319,15 @@ fn try_admit_prim_budget(
 }
 
 fn scene_requires_full_redraw(primitives: &[DrawPrimitive]) -> bool {
-    primitives.iter().any(|p| match p {
-        DrawPrimitive::StyledBox {
-            backdrop_blur_px,
-            opacity,
-            ..
-        } => {
-            backdrop_blur_px.is_finite()
-                && *backdrop_blur_px > 0.5
-                && opacity.is_finite()
-                && *opacity > 0.0
-        }
-        DrawPrimitive::PushLayer {
-            filter,
-            perspective,
-            ..
-        } => *filter != krui_style::CssFilterEffect::default() || perspective.is_some(),
-        DrawPrimitive::TextGlyphs { .. }
-        | DrawPrimitive::CanvasBatch { .. }
-        | DrawPrimitive::Image { .. }
-        | DrawPrimitive::PopLayer => false,
+    primitives.iter().any(|p| {
+        p.uses_backdrop_blur()
+            || p.push_layer_view().is_some_and(|pl| {
+                pl.filter() != krui_style::CssFilterEffect::default() || pl.perspective().is_some()
+            })
     })
 }
 
-fn clear_pixmap_subrect(pixmap: &mut tiny_skia::Pixmap, rect: DamageRect, clear_color: Color) {
+fn fill_tile_clear_rgba(buf: &mut Vec<u8>, px_count: usize, clear_color: Color) {
     let sc = to_skia_color(clear_color, 1.0);
     let alpha = sc.alpha();
     let r = (sc.red() * alpha * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -308,60 +335,57 @@ fn clear_pixmap_subrect(pixmap: &mut tiny_skia::Pixmap, rect: DamageRect, clear_
     let b = (sc.blue() * alpha * 255.0).round().clamp(0.0, 255.0) as u8;
     let a = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
     let pm = [r, g, b, a];
-    let stride = pixmap.width() as usize * 4;
-    let data = pixmap.data_mut();
-    for y in rect.y..rect.bottom() {
-        let row_start = y as usize * stride + rect.x as usize * 4;
-        let row_end = row_start + rect.width as usize * 4;
-        for chunk in data[row_start..row_end].as_chunks_mut::<4>().0 {
-            chunk.copy_from_slice(&pm);
-        }
-    }
+    let needed = px_count * 4;
+    buf.clear();
+    buf.reserve(needed);
+    buf.extend(std::iter::repeat_n(pm, px_count).flatten());
 }
 
-fn copy_pixmap_subrect(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, rect: DamageRect) {
-    let stride = dst.width() as usize * 4;
+fn copy_tile_to_pixmap_subrect(
+    dst: &mut tiny_skia::Pixmap,
+    src_tile: &tiny_skia::Pixmap,
+    rect: DamageRect,
+) {
+    let dst_stride = dst.width() as usize * 4;
+    let row_bytes = rect.width as usize * 4;
     let x_start = rect.x as usize * 4;
-    let x_end = (rect.x + rect.width) as usize * 4;
-    let src_data = src.data();
+    let src_data = src_tile.data();
     let dst_data = dst.data_mut();
-    for y in rect.y..rect.bottom() {
-        let base = y as usize * stride;
-        dst_data[base + x_start..base + x_end]
-            .copy_from_slice(&src_data[base + x_start..base + x_end]);
+    for row in 0..rect.height as usize {
+        let s_base = row * row_bytes;
+        let d_base = (rect.y as usize + row) * dst_stride + x_start;
+        dst_data[d_base..d_base + row_bytes].copy_from_slice(&src_data[s_base..s_base + row_bytes]);
     }
 }
 
 fn primitive_overlaps_damage(prim: &DrawPrimitive, dmg: DamageRect, scale: f32) -> bool {
     let vp = (dmg.right().max(1), dmg.bottom().max(1));
-    let (r, tx, local_pad) = match prim {
-        DrawPrimitive::StyledBox {
+    let (r, tx, local_pad) = match prim.bounds_kind() {
+        krui_scene::PrimBoundsKind::StyledBox {
             rect,
             transform,
             box_shadow,
             ..
-        } => (*rect, *transform, local_box_shadow_pad(*box_shadow)),
-        DrawPrimitive::Image {
-            rect, transform, ..
-        } => (*rect, *transform, 0.0),
-        DrawPrimitive::TextGlyphs {
+        } => (rect, transform, local_box_shadow_pad(box_shadow)),
+        krui_scene::PrimBoundsKind::Image { rect, transform } => (rect, transform, 0.0),
+        krui_scene::PrimBoundsKind::TextGlyphs {
             origin_x,
             origin_y,
             transform,
             glyphs,
-            ..
         } => {
-            let Some(rect) = glyph_batch_bounds(*origin_x, *origin_y, glyphs, scale) else {
+            let Some(rect) = glyph_batch_bounds(origin_x, origin_y, glyphs, scale) else {
                 return false;
             };
-            (rect, *transform, 0.0)
+            (rect, transform, 0.0)
         }
-        DrawPrimitive::CanvasBatch {
+        krui_scene::PrimBoundsKind::CanvasBatch {
             viewport,
             transform,
-            ..
-        } => (*viewport, *transform, 0.0),
-        DrawPrimitive::PushLayer { .. } | DrawPrimitive::PopLayer => return true,
+        } => (viewport, transform, 0.0),
+        krui_scene::PrimBoundsKind::PushLayer { .. } | krui_scene::PrimBoundsKind::PopLayer => {
+            return true;
+        }
     };
     transform_padded_bounds_px(r, local_pad, tx, 2.0, vp, scale).intersects(dmg)
 }
@@ -465,20 +489,13 @@ mod tests {
                 height: h,
             },
             clip: None,
-            clip_radius: 0.0,
-            clip_radii: [0.0; 4],
             transform: Affine2::IDENTITY,
             opacity: 1.0,
             background_color: col,
-            background_gradient: None,
-            radial_gradient: None,
-            conic_gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
-            border_radius: 0.0,
             corner_radii: [0.0; 4],
-            box_shadow: None,
-            backdrop_blur_px: 0.0,
+            effects: None,
         }
     }
 
@@ -564,19 +581,18 @@ mod tests {
             };
             s.primitives.push(DrawPrimitive::PushLayer {
                 bounds: vp,
-                clip: Some(vp),
-                clip_radius: 0.0,
-                clip_radii: [0.0; 4],
-                local_clip: None,
-                clip_path: None,
-                perspective: None,
+                clip: Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+                    vp, [0.0; 4],
+                ))),
                 opacity: 1.0,
-                filter: Default::default(),
+                extras: None,
             });
             for (idx, &col) in row_colors.iter().enumerate() {
                 let mut b = mk_box(12.0, 10.0 + idx as f32 * 30.0 - scroll_y, 96.0, 24.0, col);
                 if let DrawPrimitive::StyledBox { clip, .. } = &mut b {
-                    *clip = Some(vp);
+                    *clip = Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+                        vp, [0.0; 4],
+                    )));
                 }
                 s.primitives.push(b);
             }
@@ -642,5 +658,119 @@ mod tests {
         let mut full = TinySkiaRenderer::new(120, 90, GpuResourceLimits::default());
         full.render_scene(&s);
         assert_eq!(partial.framebuffer_rgba(), full.framebuffer_rgba());
+    }
+
+    #[test]
+    fn tile_sized_damage_reuses_small_buffer_and_matches_full_at_fractional_scale() {
+        let mut s = PaintScene::new(160, 120, Color::rgb(12, 18, 28));
+        s.scale_factor = 1.5;
+        let round_clip = std::sync::Arc::new(krui_scene::ClipEntry::new(
+            LayoutRect {
+                x: 16.0,
+                y: 12.0,
+                width: 96.0,
+                height: 72.0,
+            },
+            [8.0; 4],
+        ));
+        s.primitives
+            .push(mk_box(0.0, 0.0, 160.0, 120.0, Color::rgb(12, 18, 28)));
+        s.primitives.push(DrawPrimitive::PushLayer {
+            bounds: LayoutRect {
+                x: 16.0,
+                y: 12.0,
+                width: 96.0,
+                height: 72.0,
+            },
+            clip: Some(round_clip.clone()),
+            opacity: 0.75,
+            extras: None,
+        });
+        s.primitives.push(DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 20.0,
+                y: 16.0,
+                width: 60.0,
+                height: 40.0,
+            },
+            clip: Some(round_clip.clone()),
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::rgb(200, 90, 40),
+            border_color: Color::rgb(255, 220, 120),
+            border_width: 2.0,
+            corner_radii: [0.0; 4],
+            effects: None,
+        });
+        s.primitives.push(DrawPrimitive::PopLayer);
+
+        let img = krui_ui_types::DecodedImage::from_rgba8(
+            2,
+            2,
+            vec![
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+            ],
+        )
+        .expect("img");
+        s.primitives.push(DrawPrimitive::Image {
+            rect: LayoutRect {
+                x: 40.0,
+                y: 30.0,
+                width: 32.0,
+                height: 24.0,
+            },
+            clip: Some(std::sync::Arc::new(krui_scene::ClipEntry::new(
+                LayoutRect {
+                    x: 44.0,
+                    y: 32.0,
+                    width: 24.0,
+                    height: 18.0,
+                },
+                [0.0; 4],
+            ))),
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            payload: std::sync::Arc::new(krui_scene::ImagePayload {
+                source: krui_ui_types::ImageSource::Decoded(img),
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
+                border_radius: 0.0,
+            }),
+        });
+
+        let mut partial = TinySkiaRenderer::new(240, 180, GpuResourceLimits::default());
+        partial.render_scene(&s);
+        s.primitives[2] = DrawPrimitive::StyledBox {
+            rect: LayoutRect {
+                x: 20.0,
+                y: 16.0,
+                width: 60.0,
+                height: 40.0,
+            },
+            clip: Some(round_clip),
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            background_color: Color::rgb(40, 190, 130),
+            border_color: Color::rgb(120, 255, 220),
+            border_width: 2.0,
+            corner_radii: [0.0; 4],
+            effects: None,
+        };
+        let dirty = [DamageRect::new(26, 20, 98, 68)];
+        let report = partial.render_scene_damaged_with_shifts_report(&s, &dirty, &[]);
+        assert!(!report.did_full_redraw);
+        let mut full = TinySkiaRenderer::new(240, 180, GpuResourceLimits::default());
+        full.render_scene(&s);
+        assert_eq!(partial.framebuffer_rgba(), full.framebuffer_rgba());
+
+        let mut big = TinySkiaRenderer::new(1280, 720, GpuResourceLimits::default());
+        let big_scene = PaintScene::new(1280, 720, Color::rgb(10, 10, 10));
+        big.render_scene(&big_scene);
+        let r = big.render_scene_damaged_with_shifts_report(
+            &big_scene,
+            &[DamageRect::new(100, 100, 16, 16)],
+            &[],
+        );
+        assert!(!r.did_full_redraw);
+        assert!(big.damage_tile_buf.capacity() <= 4 * 1024);
     }
 }

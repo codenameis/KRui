@@ -1,4 +1,4 @@
-//! Unit tests for `krui-layout`.
+//! Unit tests for `krui-css-engine::layout`.
 
 #![forbid(unsafe_code)]
 

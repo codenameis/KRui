@@ -40,59 +40,8 @@ fn event_handlers_and_prevent_default_work_without_core() {
 }
 
 #[test]
-fn compact_svg_codec_round_trips_and_rejects_truncated_bytes() {
-    use krui_ui_types::{
-        CanvasFillRule, CanvasLineCap, CanvasLineJoin, PathSegment, SvgColor, SvgVectorOp,
-        SvgVectorTemplate, decode_svg_data_uri, decode_svg_template_compact,
-        encode_svg_template_compact,
-    };
-    use std::sync::Arc;
-
-    let tpl = SvgVectorTemplate {
-        view_box: [0.0, -960.0, 960.0, 960.0],
-        intrinsic_size: (24.0, 24.0),
-        ops: Arc::from(vec![
-            SvgVectorOp::FillPath {
-                segments: vec![
-                    PathSegment::MoveTo(10.0, 20.0),
-                    PathSegment::LineTo(30.0, 40.0),
-                    PathSegment::Close,
-                ],
-                fill_rule: CanvasFillRule::EvenOdd,
-                color: SvgColor::CurrentColor,
-            },
-            SvgVectorOp::StrokeCircle {
-                cx: 12.0,
-                cy: 12.0,
-                radius: 8.0,
-                line_width: 2.0,
-                color: SvgColor::Explicit(Color::rgba(10, 20, 30, 255)),
-            },
-            SvgVectorOp::StrokePath {
-                segments: vec![
-                    PathSegment::MoveTo(1.0, 2.0),
-                    PathSegment::Arc {
-                        cx: 5.0,
-                        cy: 6.0,
-                        rx: 3.0,
-                        ry: 4.0,
-                        start_rad: 0.0,
-                        sweep_rad: 1.5,
-                        x_rotation_rad: 0.2,
-                    },
-                ],
-                line_width: 2.0,
-                line_cap: CanvasLineCap::Round,
-                line_join: CanvasLineJoin::Bevel,
-                color: SvgColor::CurrentColor,
-            },
-        ]),
-    };
-
-    let bytes = encode_svg_template_compact(&tpl);
-    let decoded = decode_svg_template_compact(&bytes).expect("valid compact KSVG");
-    assert_eq!(decoded, tpl);
-    assert!(decode_svg_template_compact(&bytes[..bytes.len() - 3]).is_err());
+fn svg_data_uri_decodes_utf8_and_base64() {
+    use krui_ui_types::decode_svg_data_uri;
 
     let uri_plain = "data:image/svg+xml;utf8,%3Csvg%20viewBox%3D%220%200%2024%2024%22%3E%3C/svg%3E";
     assert_eq!(

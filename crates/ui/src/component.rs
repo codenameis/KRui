@@ -149,6 +149,14 @@ pub trait ComponentInstance<Ctx>: Sized + 'static {
     /// Discards any remaining queued `Emit<T>` payloads on `self` and mounted descendants.
     fn clear_pending_emits(&mut self, _state: &mut Self::MountState) {}
 
+    /// Returns `true` when this component or one of its descendants requires `reconcile` (`W3`).
+    fn needs_reconcile(&self, _state: &Self::MountState) -> bool {
+        true
+    }
+
+    /// Marks this component dirty after a parent `Prop<T>` update changed a value (`W3`).
+    fn mark_self_dirty(&mut self, _state: &mut Self::MountState) {}
+
     /// Diffs bindings, `Prop<T>` updates, `<template if>`, and keyed `<template each>` lists into `tree`.
     fn reconcile(
         &mut self,

@@ -10,6 +10,8 @@ pub enum MockImeState {
     #[default]
     Idle,
     Composing,
+    /// Suppresses Safari/Firefox duplicate `input` and confirm `Enter` right after `compositionend` (`E8`).
+    JustEnded,
 }
 
 /// Logical node stored inside [`super::MockDomBackend`].
@@ -35,8 +37,16 @@ pub struct MockDomNode {
     pub style_props: HashMap<String, String>,
     /// Live `<input>` / `<textarea>` / `<select>` `.value`.
     pub value: String,
+    /// Initial `.value` recorded on creation/first attribute write for `<form @reset>` (`E5`).
+    pub initial_value: Option<String>,
     /// Live `.checked` flag.
     pub checked: bool,
+    /// Initial `.checked` flag recorded for `<form @reset>` (`E5`).
+    pub initial_checked: Option<bool>,
+    /// Programmatic `.value` deferred while IME composition is active (`E8`/`E9`).
+    pub pending_value: Option<String>,
+    /// Value captured at `compositionstart` to suppress cancel `@input` (`E8`).
+    pub comp_start_value: Option<String>,
     /// Live `.disabled` flag.
     pub disabled: bool,
     /// Active IME composition state for input simulation.

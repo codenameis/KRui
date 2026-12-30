@@ -75,9 +75,7 @@ fn resolve_scrollport_rect(
     if let Some(sid) = sc_id
         && let Some(sc_node) = inner.node(sid)
     {
-        let self_sc = inner
-            .scroll(sid)
-            .map_or((0.0, 0.0), |s| (s.scroll_x, s.scroll_y));
+        let self_sc = inner.effective_scroll_offset(sid);
         let mut wr = sc_node.world_rect;
         wr.x -= scroll_offset.0 - self_sc.0;
         wr.y -= scroll_offset.1 - self_sc.1;

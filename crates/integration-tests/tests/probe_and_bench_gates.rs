@@ -454,12 +454,10 @@ fn view_tree_inner_remains_slim_with_no_extra_pub_mods() {
         }
     }
     assert!(found_inner, "expected struct ViewTreeInner in view_tree.rs");
-    for name in pub_mods {
-        assert_eq!(
-            name, "static_ir",
-            "view_tree.rs may expose at most `pub mod static_ir`, found `pub mod {name}`"
-        );
-    }
+    assert!(
+        pub_mods.is_empty(),
+        "view_tree.rs must expose 0 pub mods, found {pub_mods:?}"
+    );
 }
 
 #[test]

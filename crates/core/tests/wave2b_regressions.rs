@@ -18,9 +18,9 @@ fn ellipse_default_clip_path_produces_finite_vertices() {
     let (scene, _) = tree.build_paint_scene(200, 200);
     let has_finite_arc = scene.primitives.iter().any(|p| match p {
         DrawPrimitive::PushLayer {
-            clip_path: Some(path),
+            extras: Some(extras),
             ..
-        } => {
+        } => extras.clip_path.as_ref().is_some_and(|path| {
             !path.segments.is_empty()
                 && path.segments.iter().all(|seg| match *seg {
                     PathSegment::MoveTo(x, y) | PathSegment::LineTo(x, y) => {
@@ -42,7 +42,7 @@ fn ellipse_default_clip_path_produces_finite_vertices() {
                     } => [c1x, c1y, c2x, c2y, x, y].iter().all(|v| v.is_finite()),
                     PathSegment::Close => true,
                 })
-        }
+        }),
         _ => false,
     });
     assert!(has_finite_arc);
@@ -95,14 +95,14 @@ fn percentage_border_radius_and_px_gradient_resolve_against_box_size() {
     let (scene, _) = tree.build_paint_scene(200, 200);
     let styled = scene.primitives.iter().find_map(|p| match p {
         DrawPrimitive::StyledBox {
-            border_radius,
             corner_radii,
-            background_gradient: Some(lg),
+            effects: Some(fx),
             ..
-        } => Some((*border_radius, *corner_radii, *lg)),
+        } => fx.background_gradient.map(|lg| (*corner_radii, lg)),
         _ => None,
     });
-    let (max_r, radii, lg) = styled.expect("styled box primitive");
+    let (radii, lg) = styled.expect("styled box primitive");
+    let max_r = radii.into_iter().fold(0.0_f32, f32::max);
     assert!(
         radii.iter().all(|&r| (r - 4.0).abs() < 1e-4),
         "expected radii near 4.0, got {radii:?}"

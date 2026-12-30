@@ -145,6 +145,9 @@ pub(super) fn draw_text(
     color: Color,
     align: CanvasTextAlign,
 ) {
+    if !x.is_finite() || !y.is_finite() || !font_size.is_finite() || font_size <= 0.0 {
+        return;
+    }
     ctx.set_font(&format!(
         "{font_weight} {font_size:.1}px Roboto, sans-serif"
     ));

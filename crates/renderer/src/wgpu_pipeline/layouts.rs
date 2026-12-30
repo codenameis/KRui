@@ -69,7 +69,7 @@ pub(super) struct PremulPipelineSpec<'a> {
     pub(super) layout: &'a wgpu::PipelineLayout,
     pub(super) target_format: wgpu::TextureFormat,
     pub(super) vs_entry: &'a str,
-    pub(super) fs_entry: &'a str,
+    pub(super) fs_entry: Option<&'a str>,
     pub(super) buf_layout: wgpu::VertexBufferLayout<'a>,
     pub(super) depth_stencil: Option<wgpu::DepthStencilState>,
     pub(super) write_mask: wgpu::ColorWrites,
@@ -95,6 +95,7 @@ pub(super) fn create_premul_pipeline(
             .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         write_mask,
     })];
+    crate::hot_path_counters::record_pipeline_created();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(vs_entry),
         layout: Some(layout),
@@ -104,9 +105,9 @@ pub(super) fn create_premul_pipeline(
             compilation_options: Default::default(),
             buffers: &[Some(buf_layout)],
         },
-        fragment: Some(wgpu::FragmentState {
+        fragment: fs_entry.map(|entry| wgpu::FragmentState {
             module: shader,
-            entry_point: Some(fs_entry),
+            entry_point: Some(entry),
             compilation_options: Default::default(),
             targets: &color_targets,
         }),

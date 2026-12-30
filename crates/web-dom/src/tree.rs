@@ -1,123 +1,20 @@
-//! Retained reactive DOM tree (`WebDomTree`), view fragments (`WebViewFragment`), and lifecycle scopes.
+//! Retained DOM tree (`WebDomTree`) backing `WebDomTreeBridge`.
 
 use crate::backend::{DomBackend, DomNodeId};
 use crate::mock_backend::MockDomBackend;
-use crate::slots::{SharedSlotRegistry, SlotHostRegistry};
-use krui_signals::{ReactiveSession, Scope};
 use krui_style::ColorSchemePreference;
-use krui_ui_types::CanvasDraw;
+use krui_ui_types::{CanvasDraw, CanvasRedrawMode};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Reference-counted branch mounter closure used by `<if>` and `<for><empty>` constructs.
-pub type WebBranchMountFn =
-    std::rc::Rc<dyn Fn(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId>>;
-
-type WebOnceFragmentFn = Box<dyn FnOnce(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId>>;
-
-enum WebFragmentMountInner {
-    Once(WebOnceFragmentFn),
-    Repeatable(WebBranchMountFn),
-}
-
-/// Compiled UI fragment produced by `krui!` / `include_krui!` for `WebDomTree`.
-pub struct WebViewFragment {
-    builder: WebFragmentMountInner,
-}
-
-impl WebViewFragment {
-    /// Creates a [`WebViewFragment`] wrapping a one-shot node builder closure.
-    pub fn new(
-        f: impl FnOnce(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId> + 'static,
-    ) -> Self {
-        Self {
-            builder: WebFragmentMountInner::Once(Box::new(f)),
-        }
-    }
-
-    /// Creates a reusable [`WebViewFragment`] from an `Fn` mount closure (`RouterOutlet` parity).
-    pub fn repeatable(
-        f: impl Fn(&mut WebDomTree, Option<DomNodeId>) -> Vec<DomNodeId> + 'static,
-    ) -> Self {
-        Self {
-            builder: WebFragmentMountInner::Repeatable(Rc::new(f)),
-        }
-    }
-
-    /// Returns `true` when this fragment can be remounted repeatedly without re-running setup.
-    #[must_use]
-    pub fn is_repeatable(&self) -> bool {
-        matches!(self.builder, WebFragmentMountInner::Repeatable(_))
-    }
-
-    /// Mounts this fragment into `tree` under `parent`, returning top-level DOM node ids.
-    pub fn mount(self, tree: &mut WebDomTree, parent: Option<DomNodeId>) -> Vec<DomNodeId> {
-        match self.builder {
-            WebFragmentMountInner::Once(f) => f(tree, parent),
-            WebFragmentMountInner::Repeatable(f) => f(tree, parent),
-        }
-    }
-
-    /// Remounts a `Repeatable` fragment without consuming `self`; returns `None` for one-shot fragments.
-    pub fn mount_retained(
-        &self,
-        tree: &mut WebDomTree,
-        parent: Option<DomNodeId>,
-    ) -> Option<Vec<DomNodeId>> {
-        match &self.builder {
-            WebFragmentMountInner::Once(_) => None,
-            WebFragmentMountInner::Repeatable(f) => Some(f(tree, parent)),
-        }
-    }
-}
-
-/// Legacy prototype mount handle kept for backwards API compatibility.
-pub struct WebMount {
-    root_scope: Scope,
-    mutations: Vec<crate::backend::DomMutation>,
-}
-
-impl Default for WebMount {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl WebMount {
-    /// Creates an empty prototype mount handle.
-    pub fn new() -> Self {
-        Self {
-            root_scope: Scope::new(),
-            mutations: Vec::new(),
-        }
-    }
-
-    /// Mounts `fragment` into a fresh mock-backed `WebDomTree` and records its mutations.
-    pub fn mount(&mut self, fragment: WebViewFragment) -> Vec<DomNodeId> {
-        let mut tree = WebDomTree::with_backend(Box::new(MockDomBackend::new()));
-        let ids = self.root_scope.run(|| fragment.mount(&mut tree, None));
-        self.mutations.extend(tree.drain_mutations());
-        ids
-    }
-
-    /// Returns recorded mutations from legacy [`WebMount::mount`] calls.
-    pub fn mutations(&self) -> &[crate::backend::DomMutation] {
-        &self.mutations
-    }
-
-    /// Disposes reactive effects attached to this mount.
-    pub fn dispose(&mut self) {
-        self.root_scope.dispose();
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct CanvasMeta {
     pub(crate) draw: Option<CanvasDraw>,
+    pub(crate) mode: CanvasRedrawMode,
     pub(crate) dirty: bool,
-    pub(crate) watcher: Option<krui_signals::Effect>,
+    pub(crate) last_token_gen: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -132,17 +29,13 @@ pub(crate) struct NodeMeta {
     pub(crate) parent: Option<DomNodeId>,
     pub(crate) children: Vec<DomNodeId>,
     pub(crate) anchor_mounted: Vec<DomNodeId>,
-    pub(crate) anchor_cleanup: Option<Rc<dyn Fn()>>,
+    pub(crate) anchor_owner: Option<DomNodeId>,
     pub(crate) canvas: CanvasMeta,
-    pub(crate) effects: Vec<krui_signals::Effect>,
     pub(crate) kind: DomNodeKind,
     pub(crate) html_id: Option<String>,
     pub(crate) static_classes: Vec<String>,
     pub(crate) dynamic_classes: Vec<(u64, Vec<String>)>,
-    pub(crate) next_dyn_class_id: u64,
-    pub(crate) paint_translate: [f32; 3],
-    pub(crate) paint_scale: [f32; 2],
-    pub(crate) animate_flip: bool,
+    pub(crate) alive: Rc<std::cell::Cell<bool>>,
 }
 
 impl Default for NodeMeta {
@@ -151,34 +44,43 @@ impl Default for NodeMeta {
             parent: None,
             children: Vec::new(),
             anchor_mounted: Vec::new(),
-            anchor_cleanup: None,
+            anchor_owner: None,
             canvas: CanvasMeta::default(),
-            effects: Vec::new(),
             kind: DomNodeKind::Html,
             html_id: None,
             static_classes: Vec::new(),
             dynamic_classes: Vec::new(),
-            next_dyn_class_id: 0,
-            paint_translate: [0.0, 0.0, 0.0],
-            paint_scale: [1.0, 1.0],
-            animate_flip: false,
+            alive: Rc::new(std::cell::Cell::new(true)),
         }
     }
 }
 
-pub(crate) struct WebDomInner {
-    pub(crate) backend: Box<dyn DomBackend>,
-    pub(crate) session: ReactiveSession,
-    pub(crate) nodes: HashMap<DomNodeId, NodeMeta>,
-    pub(crate) roots: Vec<DomNodeId>,
-    pub(crate) root_scope: Scope,
-    pub(crate) scale_factor: f32,
-    pub(crate) embedded_fonts: HashMap<String, Arc<[u8]>>,
-    pub(crate) slots: SharedSlotRegistry,
-    pub(crate) registered_scopes: std::collections::HashSet<&'static str>,
+/// Static DOM blueprint cloned by [`WebDomTree::instantiate_static`] (`I5` / `W6`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StaticTemplateSpec {
+    /// HTML or SVG element tag (`"div"`, `"table"`, `"svg"`, `"input"`, ...).
+    pub tag: &'static str,
+    /// Static `(name, value)` attributes applied on clone.
+    pub attrs: Vec<(&'static str, &'static str)>,
+    /// Static class tokens applied on clone.
+    pub classes: Vec<&'static str>,
+    /// Optional literal text content.
+    pub text: Option<&'static str>,
+    /// Nested child blueprints cloned in order.
+    pub children: Vec<StaticTemplateSpec>,
 }
 
-/// Retained fine-grained reactive DOM tree matching `krui-core::ViewTree`'s public surface.
+pub(crate) struct WebDomInner {
+    pub(crate) backend: Box<dyn DomBackend>,
+    pub(crate) nodes: HashMap<DomNodeId, NodeMeta>,
+    pub(crate) roots: Vec<DomNodeId>,
+    pub(crate) scale_factor: f32,
+    pub(crate) embedded_fonts: HashMap<String, Arc<[u8]>>,
+    pub(crate) registered_scopes: std::collections::HashSet<&'static str>,
+    pub(crate) static_templates: HashMap<&'static str, StaticTemplateSpec>,
+}
+
+/// Retained DOM tree backing `krui_web::WebDomTreeBridge`.
 #[derive(Clone)]
 pub struct WebDomTree {
     pub(crate) inner: Rc<RefCell<WebDomInner>>,
@@ -202,21 +104,17 @@ impl WebDomTree {
         Self::with_backend(Box::new(MockDomBackend::new()))
     }
 
-    /// Creates a `WebDomTree` backed by an explicit [`DomBackend`] (useful for unit tests).
+    /// Creates a `WebDomTree` backed by an explicit [`DomBackend`].
     pub fn with_backend(backend: Box<dyn DomBackend>) -> Self {
-        #[cfg(target_arch = "wasm32")]
-        crate::init_wasm_resource_spawner();
         Self {
             inner: Rc::new(RefCell::new(WebDomInner {
                 backend,
-                session: ReactiveSession::current(),
                 nodes: HashMap::new(),
                 roots: Vec::new(),
-                root_scope: Scope::new(),
                 scale_factor: 1.0,
                 embedded_fonts: HashMap::new(),
-                slots: Rc::new(RefCell::new(SlotHostRegistry::default())),
                 registered_scopes: std::collections::HashSet::new(),
+                static_templates: HashMap::new(),
             })),
         }
     }
@@ -233,19 +131,42 @@ impl WebDomTree {
         f(guard.backend.as_mut())
     }
 
-    /// Marks `id` as participating in keyed `<for>` FLIP reorder animations.
-    pub fn set_node_animate_flip(&mut self, id: DomNodeId, enabled: bool) {
-        let mut guard = self.inner.borrow_mut();
-        if let Some(meta) = guard.nodes.get_mut(&id) {
-            meta.animate_flip = enabled;
+    pub(crate) fn with_inner_unborrowed<R>(&self, f: impl FnOnce(&mut WebDomInner) -> R) -> R {
+        struct ResetGuard<'a>(&'a mut WebDomInner);
+        impl Drop for ResetGuard<'_> {
+            fn drop(&mut self) {
+                drop(self.0.backend.drain_deferred_effects());
+                self.0
+                    .backend
+                    .set_effect_dispatch_mode(crate::backend::EffectDispatchMode::Immediate);
+            }
         }
+        let (result, effects) = {
+            let mut guard = self.inner.borrow_mut();
+            guard
+                .backend
+                .set_effect_dispatch_mode(crate::backend::EffectDispatchMode::Deferred);
+            let reset = ResetGuard(&mut guard);
+            let result = f(reset.0);
+            let effects = reset.0.backend.drain_deferred_effects();
+            drop(reset);
+            (result, effects)
+        };
+        for effect in effects {
+            effect();
+        }
+        result
+    }
+
+    pub(crate) fn run_backend_unborrowed<R>(&self, f: impl FnOnce(&mut dyn DomBackend) -> R) -> R {
+        self.with_inner_unborrowed(|inner| f(inner.backend.as_mut()))
     }
 
     /// Returns the live browser `web_sys::Element` for `id`, if mounted under [`crate::BrowserDomBackend`].
     #[cfg(target_arch = "wasm32")]
     pub fn browser_element(&self, id: DomNodeId) -> Option<web_sys::Element> {
         self.with_backend_ref(|b| {
-            b.as_any()
+            b.inner_any()
                 .and_then(|a| a.downcast_ref::<crate::browser_backend::BrowserDomBackend>())
                 .and_then(|br| br.element_by_id(id))
         })
@@ -256,99 +177,33 @@ impl WebDomTree {
         self.inner.borrow().roots.first().copied()
     }
 
-    /// Mounts `fragment` under the tree's root scope.
-    pub fn mount(&mut self, fragment: WebViewFragment) -> Vec<DomNodeId> {
-        let scope = self.inner.borrow().root_scope;
-        let mut tree = self.clone();
-        scope.run(|| fragment.mount(&mut tree, None))
-    }
-
-    /// Evaluates `build` and mounts the resulting `WebViewFragment` inside `root_scope`.
-    pub fn mount_with(&mut self, build: impl FnOnce() -> WebViewFragment) -> Vec<DomNodeId> {
-        let scope = self.inner.borrow().root_scope;
-        let fragment = scope.run(build);
-        let mut tree = self.clone();
-        scope.run(|| fragment.mount(&mut tree, None))
-    }
-
-    /// Clears mounted nodes, resets `root_scope`, and mounts `fragment`.
-    pub fn replace_root(&mut self, fragment: WebViewFragment) -> Vec<DomNodeId> {
-        self.replace_root_with(|| fragment)
-    }
-
-    /// Clears mounted nodes, resets `root_scope`, and mounts the fragment produced by `build`.
-    pub fn replace_root_with(&mut self, build: impl FnOnce() -> WebViewFragment) -> Vec<DomNodeId> {
-        let (old_scope, old_roots) = {
-            let mut guard = self.inner.borrow_mut();
-            let old_scope = std::mem::replace(&mut guard.root_scope, Scope::new());
-            let old_roots = std::mem::take(&mut guard.roots);
-            (old_scope, old_roots)
-        };
-        old_scope.dispose();
-        for root_id in old_roots {
-            self.remove_subtree(root_id);
-        }
-        self.mount_with(build)
-    }
-
     /// Updates root `:root[data-krui-scheme]` preference (`System`, `Light`, `Dark`).
     pub fn set_color_scheme_preference(&mut self, pref: ColorSchemePreference) {
-        self.inner
-            .borrow_mut()
-            .backend
-            .set_color_scheme_preference(pref);
+        self.run_backend_unborrowed(|backend| backend.set_color_scheme_preference(pref));
     }
 
     /// Pauses or resumes all CSS animations and transitions cleanly.
     pub fn set_animations_paused(&mut self, paused: bool) {
-        self.inner
-            .borrow_mut()
-            .backend
-            .set_animations_paused(paused);
+        self.run_backend_unborrowed(|backend| backend.set_animations_paused(paused));
     }
 
-    /// Records the viewport HiDPI scale factor and triggers any bound `<canvas>` redraws.
+    /// Records the viewport HiDPI scale factor.
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
         if scale_factor.is_finite() && scale_factor > 0.0 {
             self.inner.borrow_mut().scale_factor = scale_factor;
         }
     }
 
-    /// Registers an imperative slot host (`on_mount`, `on_unmount`) for elements with `id == html_id`.
-    pub fn register_slot_host(
-        &mut self,
-        html_id: &str,
-        on_mount: impl Fn(DomNodeId) + 'static,
-        on_unmount: impl Fn(DomNodeId) + 'static,
-    ) {
-        let slots = Rc::clone(&self.inner.borrow().slots);
-        slots.borrow_mut().register(html_id, on_mount, on_unmount);
-        let existing: Vec<DomNodeId> = self
-            .inner
-            .borrow()
-            .nodes
-            .iter()
-            .filter_map(|(&nid, meta)| (meta.html_id.as_deref() == Some(html_id)).then_some(nid))
-            .collect();
-        for nid in existing {
-            crate::slots::notify_slot_mounted(&slots, nid, html_id);
-        }
-    }
-
-    /// Begins a mount batch (no-op in native DOM since browsers coalesce layout frames automatically).
-    pub fn begin_mount_batch(&mut self) {}
-
-    /// Ends a mount batch.
-    pub fn end_mount_batch(&mut self) {}
-
     /// Registers embedded font bytes under `krui://inline/<key>` for `@font-face` Blob resolution.
     pub fn register_embedded_font(&mut self, key: &str, bytes: Arc<[u8]>) {
-        let mut guard = self.inner.borrow_mut();
-        guard.backend.register_embedded_font(key, &bytes);
-        guard.embedded_fonts.insert(key.to_string(), bytes);
+        self.inner
+            .borrow_mut()
+            .embedded_fonts
+            .insert(key.to_string(), Arc::clone(&bytes));
+        self.run_backend_unborrowed(|backend| backend.register_embedded_font(key, &bytes));
     }
 
-    /// Requests immediate redraw of `<canvas>` node `id` without holding any `RefCell` borrow across user `draw`.
+    /// Requests redraw of `<canvas>` node `id` without holding any `RefCell` borrow across `draw`.
     pub fn request_canvas_redraw(&self, id: DomNodeId) {
         self.redraw_canvas_tracked(id);
     }
@@ -360,3 +215,4 @@ impl WebDomTree {
 }
 
 mod dom_ops;
+pub(crate) use dom_ops::{reconcile_order_op_locked, record_created_node_locked};

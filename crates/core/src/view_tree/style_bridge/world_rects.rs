@@ -247,14 +247,17 @@ fn finish_subtree_bounds_and_flags(
         let mut fixed_or_tl = matches!(pos, PositionMode::Fixed | PositionMode::Sticky)
             || (!parent.is_anchor() && parent.is_dialog())
             || open_popover;
-        let mut unbounded = parent.style.paint.has_non_identity_transform()
-            || parent
-                .style
-                .paint
-                .standalone_transform
-                .perspective_px
-                .is_some()
-            || parent.style.paint.standalone_transform.preserve_3d;
+        let is_dynamic_or_3d = parent
+            .style
+            .paint
+            .standalone_transform
+            .perspective_px
+            .is_some()
+            || parent.style.paint.standalone_transform.preserve_3d
+            || inner.dom.sparse().active_transitions.contains_key(&node_id)
+            || inner.style.has_keyframe_node(node_id)
+            || inner.dirty.has_compositor_transform_for(node_id);
+        let mut unbounded = is_dynamic_or_3d;
         let mut bounds_opt = compute_own_visual_bounds(disp, world, &parent.style.paint);
         let mut any_dirty = geom_changed;
         for &cid in &parent.children {
@@ -266,6 +269,27 @@ fn finish_subtree_bounds_and_flags(
                 fixed_or_tl |= c.has_fixed_or_top_layer_descendant();
                 unbounded |= c.has_unbounded_visual();
                 any_dirty |= c.is_subtree_paint_dirty();
+            }
+        }
+        // [Perf Why]: Fold static 2D transforms into AABB instead of poisoning ancestors as unbounded (C4).
+        if !unbounded && parent.style.paint.has_non_identity_transform() {
+            let aff = parent.style.paint.effective_affine_for_rect(
+                world.x,
+                world.y,
+                world.width,
+                world.height,
+            );
+            if aff.a.is_finite()
+                && aff.b.is_finite()
+                && aff.c.is_finite()
+                && aff.d.is_finite()
+                && aff.tx.is_finite()
+                && aff.ty.is_finite()
+            {
+                bounds_opt =
+                    bounds_opt.map(|b| crate::view_tree::clip_shape::transform_rect_aabb(aff, b));
+            } else {
+                unbounded = true;
             }
         }
         let final_bounds = bounds_opt.unwrap_or(LayoutRect {

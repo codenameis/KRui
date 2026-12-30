@@ -112,11 +112,22 @@ pub struct ExternalViewport {
     gpu: Arc<GpuContext>,
     texture_id: ExternalTextureId,
     config: ExternalViewportConfig,
+    active_size: (u32, u32),
+    alloc_size: (u32, u32),
     color_tex: wgpu::Texture,
     color_view: wgpu::TextureView,
     msaa_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
     depth_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
     throttle: ResizeThrottleState,
+}
+
+fn over_alloc_dim(dim: u32, max_dim: u32) -> u32 {
+    let min_dim = dim.max(1).min(max_dim.max(1));
+    min_dim
+        .saturating_mul(5)
+        .div_ceil(4)
+        .next_multiple_of(64)
+        .clamp(min_dim, max_dim.max(1))
 }
 
 impl ExternalViewport {
@@ -127,8 +138,13 @@ impl ExternalViewport {
         mut config: ExternalViewportConfig,
     ) -> Self {
         let max_dim = gpu.device().limits().max_texture_dimension_2d.max(1);
-        config.width = config.width.max(1).min(max_dim);
-        config.height = config.height.max(1).min(max_dim);
+        let active_size = (
+            config.width.max(1).min(max_dim),
+            config.height.max(1).min(max_dim),
+        );
+        let alloc_size = active_size;
+        config.width = alloc_size.0;
+        config.height = alloc_size.1;
         let requested_samples = if gpu.memory_budget().is_low_memory {
             1
         } else {
@@ -136,11 +152,17 @@ impl ExternalViewport {
         };
         config.sample_count = normalize_sample_count(requested_samples);
         let targets = allocate_viewport_targets(gpu.device(), &config);
-        gpu.register_external_texture(texture_id, &targets.color_view);
+        gpu.register_external_texture_with_uv(
+            texture_id,
+            &targets.color_view,
+            [0.0, 0.0, 1.0, 1.0],
+        );
         Self {
             gpu,
             texture_id,
             config,
+            active_size,
+            alloc_size,
             color_tex: targets.color_tex,
             color_view: targets.color_view,
             msaa_tex: targets.msaa_tex,
@@ -149,25 +171,52 @@ impl ExternalViewport {
         }
     }
 
-    /// Reallocates offscreen targets when `(width, height)` changes and re-registers `texture_id`.
-    /// Returns `true` when targets were resized.
+    /// Updates active viewport size; over-allocates with bucket padding only when exceeding `alloc_size`.
+    /// Returns `true` when GPU targets were reallocated.
     pub fn resize(&mut self, width: u32, height: u32) -> bool {
         self.throttle.pending_size = None;
         let max_dim = self.gpu.device().limits().max_texture_dimension_2d.max(1);
         let nw = width.max(1).min(max_dim);
         let nh = height.max(1).min(max_dim);
-        if self.config.width == nw && self.config.height == nh {
+        self.active_size = (nw, nh);
+        if nw <= self.alloc_size.0 && nh <= self.alloc_size.1 {
+            self.gpu
+                .set_external_texture_uv(self.texture_id, self.uv_rect());
             return false;
         }
-        self.config.width = nw;
-        self.config.height = nh;
+        let alloc_w = if nw > self.alloc_size.0 {
+            over_alloc_dim(nw, max_dim)
+        } else {
+            self.alloc_size.0
+        };
+        let alloc_h = if nh > self.alloc_size.1 {
+            over_alloc_dim(nh, max_dim)
+        } else {
+            self.alloc_size.1
+        };
+        self.alloc_size = (alloc_w, alloc_h);
+        self.config.width = alloc_w;
+        self.config.height = alloc_h;
         let targets = allocate_viewport_targets(self.gpu.device(), &self.config);
-        self.color_tex = targets.color_tex;
+        let old_color_tex = std::mem::replace(&mut self.color_tex, targets.color_tex);
         self.color_view = targets.color_view;
-        self.msaa_tex = targets.msaa_tex;
-        self.depth_tex = targets.depth_tex;
-        self.gpu
-            .register_external_texture(self.texture_id, &self.color_view);
+        let old_msaa = std::mem::replace(&mut self.msaa_tex, targets.msaa_tex);
+        let old_depth = std::mem::replace(&mut self.depth_tex, targets.depth_tex);
+        if let Some((t, v)) = old_msaa {
+            drop(v);
+            t.destroy();
+        }
+        if let Some((t, v)) = old_depth {
+            drop(v);
+            t.destroy();
+        }
+        old_color_tex.destroy();
+        crate::gpu_context::poll_device_maintenance(self.gpu.device());
+        self.gpu.register_external_texture_with_uv(
+            self.texture_id,
+            &self.color_view,
+            self.uv_rect(),
+        );
         true
     }
 
@@ -203,11 +252,17 @@ impl ExternalViewport {
             layout.width.round().max(1.0) as u32,
             layout.height.round().max(1.0) as u32,
         );
-        let (should_realloc, deferred_redraw_ms) =
-            self.throttle
-                .plan((self.config.width, self.config.height), (pw, ph), now);
+        let (should_realloc, mut deferred_redraw_ms) =
+            self.throttle.plan(self.active_size, (pw, ph), now);
         let reallocated = if should_realloc {
             self.resize(pw, ph)
+        } else if pw <= self.alloc_size.0 && ph <= self.alloc_size.1 {
+            self.active_size = (pw, ph);
+            self.throttle.pending_size = None;
+            deferred_redraw_ms = None;
+            self.gpu
+                .set_external_texture_uv(self.texture_id, self.uv_rect());
+            false
         } else {
             false
         };
@@ -238,9 +293,24 @@ impl ExternalViewport {
         self.texture_id
     }
 
-    /// Returns the physical texture size `(width, height)`.
+    /// Returns the active viewport pixel size `(width, height)`.
     pub fn size(&self) -> (u32, u32) {
-        (self.config.width, self.config.height)
+        self.active_size
+    }
+
+    /// Returns the backing over-allocated GPU texture size `(width, height)`.
+    pub fn alloc_size(&self) -> (u32, u32) {
+        self.alloc_size
+    }
+
+    /// Returns the cropped UV rectangle sampling `active_size` within `alloc_size`.
+    pub fn uv_rect(&self) -> [f32; 4] {
+        [
+            0.0,
+            0.0,
+            self.active_size.0 as f32 / self.alloc_size.0.max(1) as f32,
+            self.active_size.1 as f32 / self.alloc_size.1.max(1) as f32,
+        ]
     }
 
     /// Returns the resolved color texture format.
@@ -265,7 +335,8 @@ impl ExternalViewport {
 
     /// Registers an external `wgpu::TextureView` directly onto this viewport's texture slot.
     pub fn register_external_texture(&self, view: &wgpu::TextureView) {
-        self.gpu.register_external_texture(self.texture_id, view);
+        self.gpu
+            .register_external_texture_with_uv(self.texture_id, view, self.uv_rect());
     }
 
     /// Records custom `wgpu` commands targeting this viewport and submits them to the shared queue.
@@ -291,7 +362,7 @@ impl ExternalViewport {
             color_view,
             resolve_target,
             depth_view,
-            size: (self.config.width, self.config.height),
+            size: self.active_size,
             color_format: self.config.color_format,
             depth_format: self.config.depth_format,
             sample_count: self.config.sample_count,
@@ -355,6 +426,13 @@ impl ExternalViewport {
 impl Drop for ExternalViewport {
     fn drop(&mut self) {
         self.gpu.unregister_external_texture(self.texture_id);
+        if let Some((tex, _)) = &self.msaa_tex {
+            tex.destroy();
+        }
+        if let Some((tex, _)) = &self.depth_tex {
+            tex.destroy();
+        }
+        self.color_tex.destroy();
     }
 }
 
@@ -496,6 +574,87 @@ mod tests {
         assert_eq!(
             st.plan((140, 90), (180, 120), Timestamp::from_millis(145)),
             (true, None)
+        );
+    }
+
+    #[test]
+    fn external_viewport_over_allocates_bucket_and_crops_uv_without_realloc() {
+        let gpu = GpuContext::try_new().expect("wgpu adapter required");
+        let mut vp = ExternalViewport::new(
+            gpu,
+            ExternalTextureId(99),
+            ExternalViewportConfig {
+                width: 200,
+                height: 100,
+                ..ExternalViewportConfig::default()
+            },
+        );
+        assert_eq!(vp.size(), (200, 100));
+        assert_eq!(vp.alloc_size(), (200, 100));
+        assert_eq!(vp.uv_rect(), [0.0, 0.0, 1.0, 1.0]);
+
+        assert!(vp.resize(220, 100));
+        let bucket_w = over_alloc_dim(220, 8192);
+        assert!(bucket_w >= 275 && bucket_w.is_multiple_of(64));
+        assert_eq!(vp.alloc_size(), (bucket_w, 100));
+        assert_eq!(vp.size(), (220, 100));
+        assert!((vp.uv_rect()[2] - (220.0 / bucket_w as f32)).abs() < 1e-6);
+        assert_eq!(
+            vp.gpu_context()
+                .resolve_external_aux_bg(vp.texture_id())
+                .map(|(_, uv)| uv),
+            Some(vp.uv_rect())
+        );
+
+        assert!(!vp.resize(240, 96));
+        assert_eq!(
+            vp.gpu_context()
+                .resolve_external_aux_bg(vp.texture_id())
+                .map(|(_, uv)| uv),
+            Some(vp.uv_rect())
+        );
+        assert!(!vp.resize(bucket_w, 100));
+        assert_eq!(vp.alloc_size(), (bucket_w, 100));
+        assert_eq!(
+            vp.gpu_context()
+                .resolve_external_aux_bg(vp.texture_id())
+                .map(|(_, uv)| uv),
+            Some([0.0, 0.0, 1.0, 1.0])
+        );
+
+        let r1 = vp
+            .sync_layout(
+                LayoutRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 240.0,
+                    height: 96.0,
+                },
+                1.0,
+                Timestamp::from_millis(10),
+            )
+            .expect("sync 1");
+        let _ = r1;
+        let r2 = vp
+            .sync_layout(
+                LayoutRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 220.0,
+                    height: 96.0,
+                },
+                1.0,
+                Timestamp::from_millis(20),
+            )
+            .expect("sync 2");
+        assert!(!r2.reallocated);
+        assert!(!vp.has_pending_resize());
+        assert_eq!(r2.deferred_redraw_ms, None);
+        assert_eq!(
+            vp.gpu_context()
+                .resolve_external_aux_bg(vp.texture_id())
+                .map(|(_, uv)| uv),
+            Some(vp.uv_rect())
         );
     }
 }

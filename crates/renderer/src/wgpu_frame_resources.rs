@@ -39,6 +39,27 @@ pub(crate) fn clamp_scissor(scissor: Option<[u32; 4]>, vw: u32, vh: u32) -> Opti
     (w > 0 && h > 0).then_some([sx, sy, w, h])
 }
 
+pub(crate) fn intersect_scissors(a: [u32; 4], b: [u32; 4]) -> Option<[u32; 4]> {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = a[0].saturating_add(a[2]).min(b[0].saturating_add(b[2]));
+    let y1 = a[1].saturating_add(a[3]).min(b[1].saturating_add(b[3]));
+    let w = x1.saturating_sub(x0);
+    let h = y1.saturating_sub(y0);
+    (w > 0 && h > 0).then_some([x0, y0, w, h])
+}
+
+pub(crate) fn intersect_opt_scissors(
+    a: Option<[u32; 4]>,
+    b: Option<[u32; 4]>,
+) -> Option<Option<[u32; 4]>> {
+    match (a, b) {
+        (None, None) => Some(None),
+        (Some(x), None) | (None, Some(x)) => Some(Some(x)),
+        (Some(x), Some(y)) => intersect_scissors(x, y).map(Some),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootLoadOp {
     Clear,
@@ -56,10 +77,12 @@ pub(crate) enum AuxBinding {
 pub(crate) enum PassDrawItem {
     LeanBatch {
         range: Range<u32>,
+        scissor: Option<[u32; 4]>,
     },
     SdfBatch {
         range: Range<u32>,
         aux: AuxBinding,
+        scissor: Option<[u32; 4]>,
     },
     Canvas {
         index_range: Range<u32>,
@@ -72,7 +95,6 @@ pub(crate) enum SegmentOp {
     DrawPass {
         target_id: usize,
         load_clear: Option<Color>,
-        pass_scissor: Option<[u32; 4]>,
         items: Vec<PassDrawItem>,
     },
     BlurChain {
@@ -89,6 +111,109 @@ pub(crate) enum SegmentOp {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ClipPathCacheKey {
+    segments_len: usize,
+    fill_rule: u8,
+    q_transform: [i32; 6],
+    q_surface_scale: i32,
+    phys_w: u32,
+    phys_h: u32,
+}
+
+struct CachedClipPathMesh {
+    key: ClipPathCacheKey,
+    segments_weak: std::sync::Weak<[krui_ui_types::PathSegment]>,
+    verts: Vec<GpuVertex>,
+    indices: Vec<u32>,
+    last_tick: u64,
+}
+
+const MAX_CLIP_PATH_CACHE_ENTRIES: usize = 32;
+
+/// Bounded per-surface LRU cache of Lyon-tessellated `clip-path` stencil masks (`G6`).
+#[derive(Default)]
+pub(crate) struct ClipPathMeshCache {
+    entries: Vec<CachedClipPathMesh>,
+    tick: u64,
+}
+
+impl ClipPathMeshCache {
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub(crate) fn get_or_tessellate(
+        &mut self,
+        cp: &krui_scene::ResolvedClipPath,
+        sf: crate::sdf_instance::SurfaceFrameTransform,
+        build: impl FnOnce() -> Option<(Vec<GpuVertex>, Vec<u32>)>,
+    ) -> Option<(&[GpuVertex], &[u32])> {
+        self.tick = self.tick.wrapping_add(1);
+        let q = |v: f32, s: f32| {
+            if v.is_finite() {
+                (v * s).round() as i32
+            } else {
+                0
+            }
+        };
+        let key = ClipPathCacheKey {
+            segments_len: cp.segments.len(),
+            fill_rule: match cp.fill_rule {
+                krui_style::ClipFillRule::NonZero => 0,
+                krui_style::ClipFillRule::EvenOdd => 1,
+            },
+            q_transform: [
+                q(cp.transform.a, 1024.0),
+                q(cp.transform.b, 1024.0),
+                q(cp.transform.c, 1024.0),
+                q(cp.transform.d, 1024.0),
+                q(cp.transform.tx, 16.0),
+                q(cp.transform.ty, 16.0),
+            ],
+            q_surface_scale: q(sf.surface_scale, 64.0),
+            phys_w: sf.phys_w as u32,
+            phys_h: sf.phys_h as u32,
+        };
+        let weak = std::sync::Arc::downgrade(&cp.segments);
+        if let Some(pos) = self.entries.iter().position(|e| {
+            e.key == key
+                && e.segments_weak.strong_count() > 0
+                && std::sync::Weak::ptr_eq(&e.segments_weak, &weak)
+        }) {
+            self.entries[pos].last_tick = self.tick;
+            let e = &self.entries[pos];
+            return Some((e.verts.as_slice(), e.indices.as_slice()));
+        }
+        let (verts, indices) = build()?;
+        if self.entries.len() >= MAX_CLIP_PATH_CACHE_ENTRIES {
+            let dead = self
+                .entries
+                .iter()
+                .position(|e| e.segments_weak.strong_count() == 0);
+            let victim = dead.or_else(|| {
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.last_tick)
+                    .map(|(i, _)| i)
+            });
+            if let Some(idx) = victim {
+                self.entries.swap_remove(idx);
+            }
+        }
+        self.entries.push(CachedClipPathMesh {
+            key,
+            segments_weak: weak,
+            verts,
+            indices,
+            last_tick: self.tick,
+        });
+        let last = self.entries.last()?;
+        Some((last.verts.as_slice(), last.indices.as_slice()))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct EncoderSegment {
     pub lean_instances: Vec<LeanQuadInstance>,
@@ -99,6 +224,7 @@ pub(crate) struct EncoderSegment {
     pub blur_count: usize,
     pub aux_bind_groups: Vec<Arc<wgpu::BindGroup>>,
     pub ops: Vec<SegmentOp>,
+    pub clip_path_cache: ClipPathMeshCache,
 }
 
 impl EncoderSegment {
@@ -131,16 +257,11 @@ impl EncoderSegment {
         target_id: usize,
         initialized: &mut [bool],
         root_clear: Option<Color>,
-        pass_scissor: Option<[u32; 4]>,
+        _pass_scissor: Option<[u32; 4]>,
     ) -> Option<&mut Vec<PassDrawItem>> {
-        let eff_scissor = pass_scissor.filter(|_| target_id == 0);
         let needs_new = !matches!(
             self.ops.last(),
-            Some(SegmentOp::DrawPass {
-                target_id: tid,
-                pass_scissor: prev_s,
-                ..
-            }) if *tid == target_id && *prev_s == eff_scissor
+            Some(SegmentOp::DrawPass { target_id: tid, .. }) if *tid == target_id
         );
         if needs_new {
             let clear = if !initialized[target_id] {
@@ -156,7 +277,6 @@ impl EncoderSegment {
             self.ops.push(SegmentOp::DrawPass {
                 target_id,
                 load_clear: clear,
-                pass_scissor: eff_scissor,
                 items: Vec::with_capacity(4),
             });
         }
@@ -176,11 +296,15 @@ impl EncoderSegment {
     ) {
         let idx = self.lean_instances.len() as u32;
         self.lean_instances.push(inst);
-        let Some(items) = self.ensure_draw_pass(target_id, initialized, root_clear, pass_scissor)
-        else {
+        let eff_scissor = pass_scissor.filter(|_| target_id == 0);
+        let Some(items) = self.ensure_draw_pass(target_id, initialized, root_clear, None) else {
             return;
         };
-        if let Some(PassDrawItem::LeanBatch { range }) = items.last_mut()
+        if let Some(PassDrawItem::LeanBatch {
+            range,
+            scissor: prev_s,
+        }) = items.last_mut()
+            && *prev_s == eff_scissor
             && range.end == idx
         {
             range.end = idx + 1;
@@ -188,6 +312,7 @@ impl EncoderSegment {
         }
         items.push(PassDrawItem::LeanBatch {
             range: idx..idx + 1,
+            scissor: eff_scissor,
         });
     }
 
@@ -201,12 +326,17 @@ impl EncoderSegment {
     ) {
         let idx = self.effects_instances.len() as u32;
         self.effects_instances.push(inst);
-        let Some(items) = self.ensure_draw_pass(target_id, initialized, root_clear, pass_scissor)
-        else {
+        let eff_scissor = pass_scissor.filter(|_| target_id == 0);
+        let Some(items) = self.ensure_draw_pass(target_id, initialized, root_clear, None) else {
             return;
         };
-        if let Some(PassDrawItem::SdfBatch { range, aux: prev }) = items.last_mut()
+        if let Some(PassDrawItem::SdfBatch {
+            range,
+            aux: prev,
+            scissor: prev_s,
+        }) = items.last_mut()
             && *prev == aux
+            && *prev_s == eff_scissor
             && range.end == idx
         {
             range.end = idx + 1;
@@ -215,6 +345,7 @@ impl EncoderSegment {
         items.push(PassDrawItem::SdfBatch {
             range: idx..idx + 1,
             aux,
+            scissor: eff_scissor,
         });
     }
 }
@@ -295,13 +426,18 @@ pub(crate) struct WgpuFrameResources {
     pub blur_targets: BlurChainTargets,
     pub layer_pool: LayerTargetPool,
     pub stencil_target: Option<((u32, u32), wgpu::Texture, wgpu::TextureView)>,
-    pub root_blur_src_bg: Option<(u64, wgpu::BindGroup)>,
+    pub root_blur_src_bg: Option<((u64, u64), wgpu::BindGroup)>,
     pub swapchain_scene: Option<OffscreenLayerTarget>,
     pub(crate) segment: EncoderSegment,
     pub(crate) shift_scratch: ShiftScratch,
     pub(crate) current_frame_submits: u32,
     pub(crate) last_frame_submit_count: u32,
     pub(crate) pending_shifts_flushed: bool,
+    pub(crate) glyph_raster_budget: u32,
+    pub(crate) glyphs_rastered_this_frame: u32,
+    pub(crate) pending_glyphs: bool,
+    pub(crate) pending_glyph_damage: Vec<krui_ui_types::DamageRect>,
+    pub(crate) damage_filter_scratch: Vec<Option<usize>>,
 }
 
 impl WgpuFrameResources {
@@ -333,18 +469,33 @@ impl WgpuFrameResources {
             current_frame_submits: 0,
             last_frame_submit_count: 0,
             pending_shifts_flushed: false,
+            glyph_raster_budget: krui_scene::DEFAULT_GLYPH_RASTER_BUDGET,
+            glyphs_rastered_this_frame: 0,
+            pending_glyphs: false,
+            pending_glyph_damage: Vec::new(),
+            damage_filter_scratch: Vec::new(),
         }
+    }
+
+    pub(crate) fn begin_frame_resources(&mut self) {
+        self.glyphs_rastered_this_frame = 0;
+        self.pending_glyphs = false;
+        self.pending_glyph_damage.clear();
+        self.gradient_luts.begin_frame();
     }
 
     pub fn invalidate_root_blur_bg(&mut self) {
         self.root_blur_src_bg = None;
     }
 
-    pub fn trim_idle_resources(&mut self, device: &wgpu::Device) {
+    pub fn trim_idle_resources(&mut self, device: &wgpu::Device, keep_blur_targets: bool) {
         self.layer_pool.clear();
-        self.blur_targets.destroy_idle();
+        if !keep_blur_targets {
+            self.blur_targets.destroy_idle();
+        }
         self.shift_scratch.clear();
         self.canvas_cache.clear();
+        self.gradient_luts.trim_idle();
         if let Some(sc) = self.swapchain_scene.take() {
             sc.destroy();
         }
@@ -366,6 +517,9 @@ impl WgpuFrameResources {
         self.canvas_i_cap = 0;
         self.invalidate_root_blur_bg();
         self.segment.clear();
+        self.segment.clip_path_cache.clear();
+        self.damage_filter_scratch.clear();
+        self.damage_filter_scratch.shrink_to_fit();
         if self.segment.lean_instances.capacity() > 4096 {
             self.segment.lean_instances.shrink_to(1024);
         }

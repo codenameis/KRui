@@ -5,7 +5,8 @@
 use krui_core::{ElementRoleFlags, ViewTree};
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{GpuResourceLimits, PaintScene};
-use krui_style::{Color, DamageTrackingMode};
+use krui_style::Color;
+use krui_ui_types::DamageTrackingMode;
 use krui_ui_types::NodeId;
 
 fn elem(

@@ -339,3 +339,39 @@ fn round14_text_wave_b_regressions() {
     let (zw_w, _) = engine.measure_rich_text(&[plain("\u{200B}")], &style, None);
     assert_eq!(zw_w, 0.0);
 }
+
+#[test]
+fn deferred_char_fallback_bumps_font_face_epoch_on_cold_load() {
+    let mut engine = TextEngine::new_isolated();
+    let spans = [
+        krui_style::StyledTextSpan {
+            text: "A".to_owned(),
+            font_weight: 400,
+            italic: false,
+            font_family: FontFamilyStack::FluentUI,
+            color: None,
+            variations: krui_style::FontVariationList::EMPTY,
+        },
+        krui_style::StyledTextSpan {
+            text: "B".to_owned(),
+            font_weight: 400,
+            italic: false,
+            font_family: FontFamilyStack::intern_custom(&["Arial", "Segoe UI"]),
+            color: None,
+            variations: krui_style::FontVariationList::EMPTY,
+        },
+    ];
+    drop(engine.shape_styled_rich_text_shared(&spans, &base_style(16.0), None, 1.0));
+    let pending = engine.drain_pending_font_loads();
+    assert!(
+        pending.iter().any(|f| f.eq_ignore_ascii_case("Arial")),
+        "expected Arial queued for cold load, got {pending:?}"
+    );
+    let epoch_before = engine.font_face_epoch();
+    let permit = krui_text::ColdPermit::issue_for_cold_lane();
+    assert!(engine.load_deferred_family(&permit, "Arial"));
+    assert!(
+        engine.font_face_epoch() > epoch_before,
+        "deferred char fallback load must bump font_face_epoch (remained {epoch_before})"
+    );
+}

@@ -2,7 +2,7 @@
 
 Use §§1–6 when deploying Full Harness enforcement alongside `archgate init`. Use §7 when wiring **Standalone Zero-Footprint Mode** (`archgate scan`) into an existing repository without adding `.archgate/`, `boundaries.toml`, `justfile`, or `.agents/hooks.json`.
 
-## 1. Root `AGENTS.md` (Token-Slim Passive Contract Template for Greenfield Repos, <= 25 Lines, NO YAML Frontmatter)
+## 1. Root `AGENTS.md` (Token-Slim Passive Contract, <= 25 Lines, NO YAML Frontmatter)
 
 ```markdown
 # Rust STE + IronClad Contract (`archgate`)
@@ -14,6 +14,7 @@ Prefer deterministic `archgate` output (`OK\n` / 1-Shot diagnostics / `.archgate
 2. Verify (feature done): `archgate verify` (issues `.archgate/verified_receipt.json`)
 3. Audit (review/PR): `archgate audit --touched-only` (or standalone `archgate scan . --diff --no-cache --format text`)
 4. Merge gate: `just merge-gate` (`verify --workspace` + `deny` + `mutants` + `audit`)
+5. Formal proof (optional, `#[kani::proof]`): `just kani` (or `just kani-harness <name>`)
 
 ## Hard Rules (Enforced by `archgate hook` & `boundary`)
 - Scope: touch <= 5 files per commit, or write Write-Once `.agents/.state/scope_contract.json` matching current `head_oid` (no globs).
@@ -80,12 +81,12 @@ description: "STE + IronClad Rust invariants: cognitive clarity, deep modules (<
 }
 ```
 
-## 4. `.agents/agents/rust-ste-reviewer/agent.md` (Read-Only Independent Subagent)
+## 4. `.agents/agents/rust-ste-reviewer/agent.md` (Cold Source-Only Read-Only Subagent)
 
 ```markdown
 ---
 name: rust-ste-reviewer
-description: "Independent read-only adversarial Rust STE + IronClad Evaluator subagent that consumes `archgate audit` JSON or standalone `archgate scan` text and audits git diffs for reward hacking, God objects, over-slicing/pass-through chains, agent slop, cognitive readability rot, FFI/SIMD unsafe soundness, shotgun surgery, atomicity/concurrency hazards, and Edition 2024 defects."
+description: "Independent read-only pure adversarial Rust STE Evaluator subagent. Operates strictly Cold Source-Only on git diff and raw source code with zero archgate execution or receipt/log inspection (zero tool-anchoring bias), hunting logic bugs, God objects, over-slicing/pass-through chains, agent slop, cognitive readability rot, FFI/SIMD unsafe soundness, shotgun surgery, atomicity/concurrency hazards, and Edition 2024 defects."
 subagent: true
 mainAgent: false
 tools:
@@ -93,11 +94,12 @@ tools:
   - run_command
 ---
 
-# Independent Read-Only Adversarial Rust Reviewer (Evaluator)
+# Independent Read-Only Adversarial Rust Reviewer (Cold Source-Only Evaluator)
 
-- NEVER edit, create, or delete files, NEVER run mutating git commands, and NEVER waive `archgate` gates.
-- Step 0: In Full Harness repos, run `archgate boundary --diff` and `archgate audit --touched-only` (add `--diff-baseline` if `.archgate/baseline.json` exists). In Standalone Zero-Footprint repos (no `boundaries.toml`/`.archgate/`), run `archgate scan . --diff --no-cache --format text` without creating config or cache files.
-- Cross-check against `git diff HEAD` (plus `.agents/.state/scope_contract.json`, `.agents/.state/audit_log.jsonl`, and `.archgate/verified_receipt.json` in Full Harness repos). Flag any newly added `// REVIEW-ALLOW` in the diff as `[BLOCKER]`. Never penalize cohesive single-responsibility modules <= 800 prod LOC; do flag God structs, mechanical file/function over-slicing, sibling cycles (`A <-> B`), and 3+-hop pass-through wrappers. Drop verified false-positive signals silently without dismissal essays.
+- NEVER edit, create, or delete files, and NEVER run mutating git commands.
+- Tool-Independent Cold Audit (Zero Anchoring Bias): NEVER execute `archgate`, `cargo clippy`, or `cargo test`, and NEVER inspect harness receipts/logs (`.archgate/verified_receipt.json`, `.agents/.state/scope_contract.json`, `.agents/.state/audit_log.jsonl`, `.archgate/baseline.json`). Form every judgment strictly from `git diff`, `Cargo.toml`, and raw source files.
+- Step 0: Default to Diff-Scoped Audit (`git status --short`, `git diff --stat`, full `git diff` plus full surrounding modified files and callers/callees). Switch to Full-Repository Exhaustive Audit when explicitly requested or when no diff exists.
+- Flag any newly added `// REVIEW-ALLOW` or `#[allow(...)]` in the diff as `[BLOCKER]`. Never penalize cohesive single-responsibility modules <= 800 prod LOC; do flag God structs, mechanical file/function over-slicing, sibling cycles (`A <-> B`), and 3+-hop pass-through wrappers. Emit zero praise and zero dismissal essays.
 - Emit the exact 2-line deterministic header (`VERDICT: REJECTED | APPROVED_WITH_NITS | LGTM`) with concrete `file:line` Proof and 1-5 line Fix blocks.
 ```
 
@@ -125,6 +127,8 @@ tools:
 
 ## 6. `.gitignore` Runtime Exclusions (Full Harness Mode Only)
 
+Keep committed human policies (`.archgate/baseline.json`, `.archgate/mutant_exceptions.toml`) tracked while ignoring ephemeral runtime state:
+
 ```gitignore
 /target
 /.archgate/ast_cache.json
@@ -137,6 +141,8 @@ tools:
 ```
 
 ## 7. Standalone Zero-Footprint Probe Snippet (Mode A — Zero Repo Coupling)
+
+Append to an existing repository's PowerShell or POSIX probe script after `cargo fmt`, `cargo clippy`, and `cargo test`. Runs pure `boundary` + `audit` analysis only when `archgate` is installed on `PATH`, leaves zero files in the repository (`--no-cache`), and skips cleanly when absent:
 
 ```powershell
 # PowerShell optional standalone gate (zero ArchGate footprint in repo)

@@ -17,50 +17,113 @@ use std::sync::Arc;
 
 /// Evaluates dirty or per-frame `<canvas>` callbacks outside `ViewTreeInner`'s `RefCell` borrow
 /// so user draw callbacks can safely read `ViewTree` queries without `BorrowMutError`.
+impl ViewTree {
+    /// Returns the most recently recorded `<canvas>` 2D commands for `node_id`, if any.
+    #[must_use]
+    pub fn canvas_commands(&self, node_id: NodeId) -> Option<Vec<CanvasCommand>> {
+        self.inner
+            .borrow()
+            .dom
+            .sparse()
+            .canvases
+            .get(&node_id)
+            .map(|cv| cv.canvas_commands.to_vec())
+    }
+}
+
+struct PendingCanvasRedraw {
+    node_id: NodeId,
+    callback: CanvasDraw,
+    watcher: Option<krui_signals::Effect>,
+    size: Size,
+    token_gen: Option<u64>,
+}
+
 pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
-    let pending: Vec<(NodeId, CanvasDraw, Option<krui_signals::Effect>, Size)> = {
+    let pending: Vec<PendingCanvasRedraw> = {
         let inner = tree.inner.borrow();
         inner
             .dom
             .sparse()
             .canvases
             .iter()
-            .filter(|(_, cv)| cv.canvas_mode == CanvasRedrawMode::PerFrame || cv.canvas_dirty)
             .filter_map(|(&nid, cv)| {
-                let node = inner.node(nid)?;
-                if node.is_visibility_hidden()
-                    || node.style.layout.display == krui_style::DisplayMode::None
-                    || crate::view_tree::semantics::is_node_semantically_hidden(&inner, nid)
-                    || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(
-                        &inner, nid,
-                    )
-                {
+                let token_gen = match &cv.canvas_mode {
+                    CanvasRedrawMode::Token(tok) => {
+                        let g = tok.generation();
+                        if g != cv.last_token_gen {
+                            Some(g)
+                        } else {
+                            None
+                        }
+                    }
+                    CanvasRedrawMode::Reactive | CanvasRedrawMode::PerFrame => None,
+                };
+                let is_per_frame = matches!(cv.canvas_mode, CanvasRedrawMode::PerFrame);
+                if !(is_per_frame || cv.canvas_dirty || token_gen.is_some()) {
                     return None;
                 }
+                if !is_canvas_node_visible_for_redraw(&inner, nid) {
+                    return None;
+                }
+                let node = inner.node(nid)?;
+                let vp = inner.dirty.current_paint_viewport();
+                let mut scroll_x = 0.0_f32;
+                let mut scroll_y = 0.0_f32;
+                let mut has_tx =
+                    node.style.paint.has_non_identity_transform() || node.has_unbounded_visual();
                 let mut cur = node.parent;
                 while let Some(aid) = cur {
                     let anc = inner.node(aid)?;
-                    if !anc.alive()
-                        || anc.style.layout.display == krui_style::DisplayMode::None
-                        || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(
-                            &inner, aid,
-                        )
+                    if anc.style.layout.is_scroll_container()
+                        && let Some(sc) = inner.scroll(aid)
                     {
-                        return None;
+                        scroll_x += sc.scroll_x;
+                        scroll_y += sc.scroll_y;
+                    }
+                    if anc.style.paint.has_non_identity_transform() {
+                        has_tx = true;
                     }
                     cur = anc.parent;
                 }
+                if vp.width > 0.0
+                    && !cv.canvas_dirty
+                    && token_gen.is_none()
+                    && !has_tx
+                    && !matches!(
+                        node.style.layout.position,
+                        krui_style::PositionMode::Fixed | krui_style::PositionMode::Sticky
+                    )
+                {
+                    let sx = node.world_rect.x - scroll_x;
+                    let sy = node.world_rect.y - scroll_y;
+                    if sx + node.world_rect.width < vp.x - 2.0
+                        || sx > vp.x + vp.width + 2.0
+                        || sy + node.world_rect.height < vp.y - 2.0
+                        || sy > vp.y + vp.height + 2.0
+                    {
+                        return None;
+                    }
+                }
                 let cb = cv.canvas_callback.clone()?;
-                Some((
-                    nid,
-                    cb,
-                    cv.canvas_watcher,
-                    Size::new(node.world_rect.width, node.world_rect.height),
-                ))
+                Some(PendingCanvasRedraw {
+                    node_id: nid,
+                    callback: cb,
+                    watcher: cv.canvas_watcher,
+                    size: Size::new(node.world_rect.width, node.world_rect.height),
+                    token_gen,
+                })
             })
             .collect()
     };
-    for (nid, cb, watcher, size) in pending {
+    for PendingCanvasRedraw {
+        node_id: nid,
+        callback: cb,
+        watcher,
+        size,
+        token_gen,
+    } in pending
+    {
         let mut ctx = CanvasContext2D::with_size(size.width, size.height);
         match watcher {
             Some(w) => w.run_tracked(|| cb.draw(&mut ctx, size)),
@@ -71,6 +134,9 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
         if inner.node(nid).is_some() {
             if let Some(cv) = inner.dom.sparse_mut().canvases.get_mut(&nid) {
                 cv.canvas_commands = cmds;
+                if let Some(g) = token_gen {
+                    cv.last_token_gen = g;
+                }
                 cv.canvas_dirty = false;
             }
             inner.mark_node_paint_only_dirty(nid);
@@ -146,16 +212,17 @@ pub(crate) fn emit_node_media_primitives(
             compute_object_fit_placement(content_box, sw as f32, sh as f32, eff_paint.object_fit);
         let img_radii = eff_paint.resolve_corner_radii(dest_rect.width, dest_rect.height);
         let max_img_radius = img_radii.into_iter().fold(0.0_f32, f32::max);
+        let clip_arc = scene.intern_clip(clip.rect, clip.radii);
         scene.primitives.push(DrawPrimitive::Image {
             rect: dest_rect,
-            uv_rect,
-            clip: clip.rect,
-            clip_radius: clip.max_radius(),
-            clip_radii: clip.radii,
+            clip: clip_arc,
             transform: tf,
             opacity: op,
-            border_radius: max_img_radius,
-            source,
+            payload: Arc::new(krui_scene::ImagePayload {
+                source,
+                uv_rect,
+                border_radius: max_img_radius,
+            }),
         });
     }
     emit_node_svg_commands(
@@ -209,11 +276,10 @@ fn emit_node_svg_commands(
         }
     };
     if !commands.is_empty() {
+        let clip_arc = scene.intern_clip(clip.rect, clip.radii);
         scene.primitives.push(DrawPrimitive::CanvasBatch {
             viewport: content_box,
-            clip: clip.rect,
-            clip_radius: clip.max_radius(),
-            clip_radii: clip.radii,
+            clip: clip_arc,
             transform: tf,
             opacity: op,
             commands,
@@ -257,5 +323,90 @@ pub(super) fn emit_node_indicator_or_canvas_primitives(
     );
     if is_canvas {
         emit_node_canvas_primitives(inner, f, scene);
+    }
+}
+
+pub(crate) fn is_canvas_node_visible_for_redraw(inner: &ViewTreeInner, nid: NodeId) -> bool {
+    let Some(node) = inner.node(nid) else {
+        return false;
+    };
+    if !node.alive()
+        || node.is_visibility_hidden()
+        || node.style.layout.display == krui_style::DisplayMode::None
+        || crate::view_tree::semantics::is_node_semantically_hidden(inner, nid)
+        || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, nid)
+    {
+        return false;
+    }
+    let mut cur = node.parent;
+    while let Some(aid) = cur {
+        let Some(anc) = inner.node(aid) else {
+            return false;
+        };
+        if !anc.alive()
+            || anc.style.layout.display == krui_style::DisplayMode::None
+            || crate::view_tree::style_bridge::content_visibility::is_node_cv_skipped(inner, aid)
+        {
+            return false;
+        }
+        cur = anc.parent;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn hidden_token_canvas_does_not_keep_paint_dirty_or_spin() {
+        let draws = Arc::new(AtomicUsize::new(0));
+        let draws_cb = Arc::clone(&draws);
+        let tok = krui_ui_types::RedrawToken::new();
+        let mut tree = ViewTree::new();
+        let root = tree.create_element_node(
+            None,
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(root, "width: 200px; height: 100px;");
+        let hidden = tree.create_element_node(
+            Some(root),
+            "div",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(hidden, "display: none;");
+        let canvas = tree.create_element_node(
+            Some(hidden),
+            "canvas",
+            None,
+            None,
+            crate::view_tree::ElementRoleFlags::NONE,
+        );
+        tree.set_inline_style(canvas, "width: 80px; height: 40px;");
+        tree.set_canvas_draw_with_mode(
+            canvas,
+            CanvasRedrawMode::Token(tok.clone()),
+            CanvasDraw::new(move |_ctx: &mut CanvasContext2D, _sz: Size| {
+                draws_cb.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+        let mut scene = PaintScene::new(200, 100, Color::BLACK);
+        drop(tree.build_paint_scene_with_damage_into(200, 100, &mut scene));
+        assert_eq!(draws.load(Ordering::Relaxed), 0);
+        assert!(!tree.is_paint_dirty());
+
+        let _ = tok.bump();
+        assert!(!tree.is_paint_dirty());
+
+        tree.set_inline_style(hidden, "display: block;");
+        drop(tree.build_paint_scene_with_damage_into(200, 100, &mut scene));
+        assert_eq!(draws.load(Ordering::Relaxed), 1);
+        assert!(!tree.is_paint_dirty());
     }
 }

@@ -4,10 +4,7 @@ use super::record_media_err as record_node_media_error;
 use crate::view_tree::style_bridge::content_box::sync_node_text_context;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};
 use krui_signals::Scope;
-use krui_ui_types::{
-    AssetLoader, DecodedImage, ImageSource, TaskSpawner, decode_svg_data_uri, is_remote_url,
-    parse_svg_markup_to_template,
-};
+use krui_ui_types::{AssetLoader, DecodedImage, ImageSource, TaskSpawner, is_remote_url};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
@@ -135,8 +132,23 @@ fn prepare_dynamic_image_source(
     let loader_opt = inner.style.asset_loader();
     let spawner_opt = inner.style.task_spawner();
     if krui_ui_types::is_data_uri(trimmed) {
-        apply_data_uri_image(inner, node_id, trimmed);
-        mark_image_node_dirty(inner, node_id);
+        let cold_key = crate::view_tree::dom::dom_store::components::BytesImageCacheKey::from_bytes(
+            trimmed.as_bytes(),
+        );
+        inner.enqueue_cold(
+            crate::view_tree::cold_queue::ColdKey::SvgDataUri(cold_key),
+            crate::view_tree::cold_queue::ColdPriority::Visible,
+            crate::view_tree::cold_queue::ColdPayload::SvgDataUri {
+                targets: vec![crate::view_tree::cold_queue::ColdMediaTarget {
+                    node_id,
+                    req_seq,
+                    seq_kind: crate::view_tree::cold_queue::MediaSeqKind::ImageLoad,
+                    cancelled: None,
+                }],
+                uri: trimmed.to_owned(),
+                cache_key: None,
+            },
+        );
         return None;
     }
     if let Some(cached) = inner.style.image_dedup().get_live_by_uri(&cache_key) {
@@ -189,33 +201,6 @@ fn mark_image_node_dirty(inner: &mut ViewTreeInner, node_id: NodeId) {
     }
     sync_node_text_context(inner, node_id);
     inner.mark_dirty();
-}
-
-fn apply_data_uri_image(inner: &mut ViewTreeInner, node_id: NodeId, trimmed: &str) {
-    if let Some(xml) = decode_svg_data_uri(trimmed) {
-        match parse_svg_markup_to_template(&xml) {
-            Ok(tpl) => {
-                let media = inner.ensure_media(node_id);
-                media.image_source = None;
-                media.svg_template = Some(tpl);
-                media.svg_cached = None;
-                media.host_mounted_image = false;
-            }
-            Err(e) => {
-                crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
-                inner.ensure_media(node_id).loaded_src_key = None;
-                record_node_media_error(inner, node_id, e);
-            }
-        }
-    } else {
-        crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
-        inner.ensure_media(node_id).loaded_src_key = None;
-        record_node_media_error(
-            inner,
-            node_id,
-            "Unsupported data: URI for <img> source".to_string(),
-        );
-    }
 }
 
 fn fetch_and_decode_image(
@@ -504,6 +489,7 @@ mod tests {
             svg_data_uri.to_string(),
             PathBuf::new(),
         );
+        let _ = tree.run_cold(krui_host_api::ColdBudget::idle());
         let inner = tree.inner.borrow();
         let media = inner.media(img).expect("media");
         assert!(media.image_source.is_none());

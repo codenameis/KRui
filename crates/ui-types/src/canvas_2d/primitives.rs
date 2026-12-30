@@ -1,5 +1,8 @@
 //! Primitive geometric value types and enums for 2D canvas drawing.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 /// Logical 2D size (`width`, `height`) in logical pixels passed to `<canvas>` drawing callbacks.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Size {
@@ -16,13 +19,60 @@ impl Size {
     }
 }
 
+/// Atomic generation token waking canvas redraws without running UI turns or layout (`I5`).
+#[derive(Clone, Debug)]
+pub struct RedrawToken(Arc<AtomicU64>);
+
+impl RedrawToken {
+    /// Creates a new `RedrawToken` starting at generation `1`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Arc::new(AtomicU64::new(1)))
+    }
+
+    /// Increments the token generation and returns the updated generation.
+    pub fn bump(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+    }
+
+    /// Returns the current token generation.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// Increments the token generation and wakes the host loop via `waker`.
+    pub fn bump_and_wake(&self, waker: &dyn crate::UiWaker) -> u64 {
+        let next = self.bump();
+        waker.wake();
+        next
+    }
+}
+
+impl Default for RedrawToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PartialEq for RedrawToken {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for RedrawToken {}
+
 /// Redraw policy for a `<canvas>` element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum CanvasRedrawMode {
     /// Re-runs the draw closure only when reactive `Signal`s read inside it change.
+    #[default]
     Reactive,
     /// Re-runs the draw closure on every frame tick (for game loops and real-time visualization).
     PerFrame,
+    /// Re-runs the draw closure only when the shared [`RedrawToken`] generation advances.
+    Token(RedrawToken),
 }
 
 /// A single segment in a 2D vector path recorded on a [`super::CanvasContext2D`].

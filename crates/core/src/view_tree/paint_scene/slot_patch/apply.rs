@@ -8,7 +8,7 @@ use crate::view_tree::ViewTreeInner;
 use crate::view_tree::clip_shape::{ClipState, LocalClipLayer};
 use crate::view_tree::paint::{NodePaintFrame, ScrollbarThumbSpec, emit_scrollbar_thumb};
 use krui_scene::PaintScene;
-use krui_style::DamageRect;
+use krui_ui_types::DamageRect;
 
 pub(crate) struct ScrollSlotCapture {
     pub(crate) child_clip: ClipState,
@@ -53,6 +53,12 @@ pub(crate) fn record_scroll_slot_and_thumb(
     });
 }
 
+#[derive(Default)]
+pub(crate) struct SlotPatchScratch {
+    staged: Vec<PreparedSlotPatch>,
+    dirty_rects: Vec<DamageRect>,
+}
+
 pub(in crate::view_tree::paint_scene) fn try_fast_patch_nodes(
     inner: &mut ViewTreeInner,
     scene: &mut PaintScene,
@@ -60,13 +66,17 @@ pub(in crate::view_tree::paint_scene) fn try_fast_patch_nodes(
     phys_w: u32,
     phys_h: u32,
 ) -> Option<Vec<DamageRect>> {
+    if !scene.prim_layer_ids.is_empty() || inner.dirty.has_compositor_anims() {
+        return None;
+    }
     let nodes = inner.dirty.take_dirty_paint_only_nodes();
     if nodes.is_empty() {
         inner.dirty.restore_dirty_paint_only_nodes(nodes);
         return None;
     }
-    let mut staged: Vec<PreparedSlotPatch> = Vec::with_capacity(nodes.len());
-    let mut dirty_rects: Vec<DamageRect> = Vec::with_capacity(nodes.len());
+    let mut patch_buf = inner.dirty.take_slot_patch_scratch();
+    patch_buf.staged.clear();
+    patch_buf.dirty_rects.clear();
     let mut scratch = inner
         .dirty
         .take_scratch_scene(scene.width, scene.height, scene.clear_color);
@@ -97,29 +107,35 @@ pub(in crate::view_tree::paint_scene) fn try_fast_patch_nodes(
             break;
         };
         if !prepared.dirty_bounds.is_empty() {
-            dirty_rects.push(prepared.dirty_bounds);
+            patch_buf.dirty_rects.push(prepared.dirty_bounds);
         }
-        staged.push(prepared);
+        patch_buf.staged.push(prepared);
     }
     inner.dirty.restore_scratch_scene(scratch);
     inner.dirty.restore_dirty_paint_only_nodes(nodes);
-    if !ok {
-        return None;
-    }
-    if !commit_fast_patch_entries(inner, scene, staged, scale, (phys_w, phys_h)) {
+    if !ok
+        || !commit_fast_patch_entries(inner, scene, &mut patch_buf.staged, scale, (phys_w, phys_h))
+    {
+        patch_buf.staged.clear();
+        patch_buf.dirty_rects.clear();
+        inner.dirty.restore_slot_patch_scratch(patch_buf);
         return None;
     }
     let (max_rects, split_ratio) = match inner.dirty.damage_mode() {
-        krui_style::DamageTrackingMode::BoundingRects {
+        krui_ui_types::DamageTrackingMode::BoundingRects {
             split_area_ratio_x10,
             max_rects_per_commit,
         } => (max_rects_per_commit.max(1) as usize, split_area_ratio_x10),
-        krui_style::DamageTrackingMode::DirtyFlagOnly => (1, 15),
+        krui_ui_types::DamageTrackingMode::DirtyFlagOnly => (1, 15),
     };
     crate::view_tree::paint_scene::damage_tracker::merge_damage_rects(
-        &mut dirty_rects,
+        &mut patch_buf.dirty_rects,
         max_rects,
         split_ratio,
     );
-    Some(dirty_rects)
+    let out = patch_buf.dirty_rects.clone();
+    patch_buf.staged.clear();
+    patch_buf.dirty_rects.clear();
+    inner.dirty.restore_slot_patch_scratch(patch_buf);
+    Some(out)
 }

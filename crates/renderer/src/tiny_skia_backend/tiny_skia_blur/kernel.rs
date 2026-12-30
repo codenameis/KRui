@@ -154,7 +154,8 @@ fn extract_sub_pixmap(
 }
 
 fn box_blur_horizontal(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
-    let kernel = (2 * r + 1) as u32;
+    let kernel = (2 * r + 1) as u64;
+    let inv = ((1_u64 << 24) + (kernel / 2)) / kernel;
     for y in 0..h {
         let row_off = y * w * 4;
         let mut acc = [0_u32; 4];
@@ -162,45 +163,80 @@ fn box_blur_horizontal(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize)
             let cx = k.saturating_sub(r).min(w - 1);
             let p = row_off + cx * 4;
             for c in 0..4 {
-                acc[c] += src[p + c] as u32;
+                acc[c] += u32::from(src[p + c]);
             }
         }
         for x in 0..w {
             let out_p = row_off + x * 4;
             for c in 0..4 {
-                dst[out_p + c] = ((acc[c] + kernel / 2) / kernel) as u8;
+                dst[out_p + c] = ((u64::from(acc[c]) * inv + (1 << 23)) >> 24).min(255) as u8;
             }
             let rem_x = x.saturating_sub(r);
             let add_x = (x + r + 1).min(w - 1);
             for c in 0..4 {
-                acc[c] = acc[c] + src[row_off + add_x * 4 + c] as u32
-                    - src[row_off + rem_x * 4 + c] as u32;
+                acc[c] = acc[c] + u32::from(src[row_off + add_x * 4 + c])
+                    - u32::from(src[row_off + rem_x * 4 + c]);
             }
         }
     }
 }
 
 fn box_blur_vertical(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
-    let kernel = (2 * r + 1) as u32;
-    for x in 0..w {
-        let mut acc = [0_u32; 4];
-        for k in 0..=2 * r {
-            let cy = k.saturating_sub(r).min(h - 1);
-            let p = (cy * w + x) * 4;
-            for c in 0..4 {
-                acc[c] += src[p + c] as u32;
-            }
+    let kernel = (2 * r + 1) as u64;
+    let inv = ((1_u64 << 24) + (kernel / 2)) / kernel;
+    let row_len = w * 4;
+    let mut row_acc = vec![0_u32; row_len];
+    for k in 0..=2 * r {
+        let cy = k.saturating_sub(r).min(h - 1);
+        let s_row = &src[cy * row_len..(cy + 1) * row_len];
+        for (a, &v) in row_acc.iter_mut().zip(s_row.iter()) {
+            *a += u32::from(v);
         }
+    }
+    for y in 0..h {
+        let d_row = &mut dst[y * row_len..(y + 1) * row_len];
+        for (out, &a) in d_row.iter_mut().zip(row_acc.iter()) {
+            *out = ((u64::from(a) * inv + (1 << 23)) >> 24).min(255) as u8;
+        }
+        let rem_y = y.saturating_sub(r);
+        let add_y = (y + r + 1).min(h - 1);
+        let r_row = &src[rem_y * row_len..(rem_y + 1) * row_len];
+        let a_row = &src[add_y * row_len..(add_y + 1) * row_len];
+        for ((acc, &add_v), &rem_v) in row_acc.iter_mut().zip(a_row.iter()).zip(r_row.iter()) {
+            *acc = *acc + u32::from(add_v) - u32::from(rem_v);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_major_vertical_and_recip_horizontal_blur_match_exact() {
+        let (w, h, r) = (19_usize, 13_usize, 3_usize);
+        let src: Vec<u8> = (0..(w * h * 4)).map(|i| ((i * 37) % 256) as u8).collect();
+        let mut dst_h = vec![0_u8; src.len()];
+        let mut dst_v = vec![0_u8; src.len()];
+        box_blur_horizontal(&src, &mut dst_h, w, h, r);
+        box_blur_vertical(&src, &mut dst_v, w, h, r);
+        let k = (2 * r + 1) as u32;
         for y in 0..h {
-            let out_p = (y * w + x) * 4;
-            for c in 0..4 {
-                dst[out_p + c] = ((acc[c] + kernel / 2) / kernel) as u8;
-            }
-            let rem_y = y.saturating_sub(r);
-            let add_y = (y + r + 1).min(h - 1);
-            for c in 0..4 {
-                acc[c] = acc[c] + src[(add_y * w + x) * 4 + c] as u32
-                    - src[(rem_y * w + x) * 4 + c] as u32;
+            for x in 0..w {
+                for c in 0..4 {
+                    let mut sum_h = 0_u32;
+                    let mut sum_v = 0_u32;
+                    for d in -(r as isize)..=(r as isize) {
+                        let sx = (x as isize + d).clamp(0, w as isize - 1) as usize;
+                        let sy = (y as isize + d).clamp(0, h as isize - 1) as usize;
+                        sum_h += u32::from(src[(y * w + sx) * 4 + c]);
+                        sum_v += u32::from(src[(sy * w + x) * 4 + c]);
+                    }
+                    let eh = ((sum_h + k / 2) / k) as u8;
+                    let ev = ((sum_v + k / 2) / k) as u8;
+                    assert!(dst_h[(y * w + x) * 4 + c].abs_diff(eh) <= 1);
+                    assert!(dst_v[(y * w + x) * 4 + c].abs_diff(ev) <= 1);
+                }
             }
         }
     }

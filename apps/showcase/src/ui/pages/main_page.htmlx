@@ -21,6 +21,8 @@
     </template>
   </section>
 
+  <sparkline-card :label="sparkline_title" />
+
   <output class="console" d:text="[컨트롤 #1] 클릭 이벤트 메시지 출력">
     {{ output_message }}
   </output>

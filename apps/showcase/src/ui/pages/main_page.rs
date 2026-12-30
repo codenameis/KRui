@@ -1,4 +1,5 @@
 use crate::ui::controls::item_chip::ItemChip;
+use crate::ui::controls::sparkline_card::SparklineCard;
 use ui::{Async, Job, Use, View};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,6 +20,7 @@ pub struct MainPage {
 
     items: Vec<ControlItem>,
     output_message: String,
+    sparkline_title: String,
 }
 
 impl MainPage {

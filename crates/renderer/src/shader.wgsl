@@ -41,18 +41,18 @@ struct SdfVaryings {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) pos_and_local: vec4<f32>,
     @location(1) uv_and_scale: vec4<f32>,
-    @location(2) box_geom: vec4<f32>,
-    @location(3) clip_geom: vec4<f32>,
-    @location(4) color_a: vec4<f32>,
-    @location(5) color_b: vec4<f32>,
-    @location(6) grad_start: vec4<f32>,
-    @location(7) grad_end: vec4<f32>,
-    @location(8) uv_bounds: vec4<f32>,
-    @location(9) shadow_params: vec4<f32>,
-    @location(10) extra: vec4<f32>,
+    @location(2) @interpolate(flat) box_geom: vec4<f32>,
+    @location(3) @interpolate(flat) clip_geom: vec4<f32>,
+    @location(4) @interpolate(flat) color_a: vec4<f32>,
+    @location(5) @interpolate(flat) color_b: vec4<f32>,
+    @location(6) @interpolate(flat) grad_start: vec4<f32>,
+    @location(7) @interpolate(flat) grad_end: vec4<f32>,
+    @location(8) @interpolate(flat) uv_bounds: vec4<f32>,
+    @location(9) @interpolate(flat) shadow_params: vec4<f32>,
+    @location(10) @interpolate(flat) extra: vec4<f32>,
     @location(11) @interpolate(flat) flags: vec4<u32>,
-    @location(12) corner_radii: vec4<f32>,
-    @location(13) clip_radii: vec4<f32>,
+    @location(12) @interpolate(flat) corner_radii: vec4<f32>,
+    @location(13) @interpolate(flat) clip_radii: vec4<f32>,
 };
 
 fn quad_corner(vid: u32) -> vec2<f32> {
@@ -99,14 +99,45 @@ fn vs_main(in: SdfInstanceInput) -> SdfVaryings {
     out.grad_end = in.grad_end;
     out.uv_bounds = in.uv_rect;
     if in.flags.x == KIND_IMAGE_TEX {
-        out.shadow_params = in.inv_linear;
+        let tex_dims = vec2<f32>(max(textureDimensions(t_aux, 0), vec2<u32>(1u, 1u)));
+        let uv_span = abs(in.uv_rect.zw - in.uv_rect.xy);
+        let duv_dlocal = (uv_span * tex_dims) / max(2.0 * in.box_geom.xy, vec2<f32>(1e-4, 1e-4));
+        let j_x = vec2<f32>(in.inv_linear.x, in.inv_linear.y) * duv_dlocal;
+        let j_y = vec2<f32>(in.inv_linear.z, in.inv_linear.w) * duv_dlocal;
+        let max_mip = f32(max(textureNumLevels(t_aux), 1u) - 1u);
+        let lod = clamp(log2(max(max(length(j_x), length(j_y)), 1e-4)) - 0.15, 0.0, max_mip);
+        let mip_dims = max(floor(tex_dims * exp2(-ceil(lod))), vec2<f32>(1.0, 1.0));
+        let half_tex = vec2<f32>(0.5, 0.5) / mip_dims;
+        let uv_lo = min(in.uv_rect.xy, in.uv_rect.zw);
+        let uv_hi = max(in.uv_rect.xy, in.uv_rect.zw);
+        let uv_mid = 0.5 * (uv_lo + uv_hi);
+        let uv_min = min(uv_lo + half_tex, uv_mid);
+        let uv_max = max(uv_hi - half_tex, uv_mid);
+        out.shadow_params = vec4<f32>(uv_min, uv_max);
+        out.extra = vec4<f32>(lod, 0.0, 0.0, in.extra_params.w);
+    } else if in.flags.x == KIND_MASK_GLYPH || in.flags.x == KIND_COLOR_GLYPH {
+        let tex_dim = select(
+            textureDimensions(t_mask_atlas),
+            textureDimensions(t_color_atlas),
+            in.flags.x == KIND_COLOR_GLYPH,
+        );
+        let half_tex = vec2<f32>(0.5) / vec2<f32>(tex_dim);
+        let uv_lo = min(in.uv_rect.xy, in.uv_rect.zw);
+        let uv_hi = max(in.uv_rect.xy, in.uv_rect.zw);
+        let uv_mid = 0.5 * (uv_lo + uv_hi);
+        let uv_min = min(uv_lo + half_tex, uv_mid);
+        let uv_max = max(uv_hi - half_tex, uv_mid);
+        let luma = clamp(dot(in.color_a.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+        let gamma_exp = mix(1.25, 0.60, luma);
+        out.shadow_params = vec4<f32>(uv_min, uv_max);
+        out.extra = vec4<f32>(in.extra_params.y, grad_dir.x, grad_dir.y, gamma_exp);
     } else {
         out.shadow_params = in.shadow_params;
-    }
-    if in.flags.z == 3u || in.flags.z == 5u || in.flags.z == 6u || (in.flags.x == KIND_SAMPLE_AUX_TEX && in.flags.w == 1u) {
-        out.extra = in.extra_params;
-    } else {
-        out.extra = vec4<f32>(in.extra_params.y, grad_dir.x, grad_dir.y, in.extra_params.w);
+        if in.flags.z == 3u || in.flags.z == 5u || in.flags.z == 6u || (in.flags.x == KIND_SAMPLE_AUX_TEX && in.flags.w == 1u) {
+            out.extra = in.extra_params;
+        } else {
+            out.extra = vec4<f32>(in.extra_params.y, grad_dir.x, grad_dir.y, in.extra_params.w);
+        }
     }
     out.flags = in.flags;
     out.corner_radii = in.corner_radii;
@@ -116,6 +147,27 @@ fn vs_main(in: SdfInstanceInput) -> SdfVaryings {
 
 fn sd_round_rect(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
     let r = clamp(radius, 0.0, min(half_size.x, half_size.y));
+    let q = abs(p) - (half_size - vec2<f32>(r, r));
+    return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn sd_box(p: vec2<f32>, half_size: vec2<f32>) -> f32 {
+    let q = abs(p) - half_size;
+    return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0);
+}
+
+fn sd_round_rect_4_norm(p: vec2<f32>, half_size: vec2<f32>, nr: vec4<f32>) -> f32 {
+    var r_sel = nr.x;
+    if p.x > 0.0 {
+        if p.y > 0.0 {
+            r_sel = nr.z;
+        } else {
+            r_sel = nr.y;
+        }
+    } else if p.y > 0.0 {
+        r_sel = nr.w;
+    }
+    let r = clamp(r_sel, 0.0, min(half_size.x, half_size.y));
     let q = abs(p) - (half_size - vec2<f32>(r, r));
     return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
@@ -131,20 +183,7 @@ fn sd_round_rect_4(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 
             min(h / max(r0.x + r0.w, 1e-4), h / max(r0.y + r0.z, 1e-4)),
         ),
     );
-    let nr = r0 * f;
-    var r_sel = nr.x;
-    if p.x > 0.0 {
-        if p.y > 0.0 {
-            r_sel = nr.z;
-        } else {
-            r_sel = nr.y;
-        }
-    } else if p.y > 0.0 {
-        r_sel = nr.w;
-    }
-    let r = clamp(r_sel, 0.0, min(half_size.x, half_size.y));
-    let q = abs(p) - (half_size - vec2<f32>(r, r));
-    return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+    return sd_round_rect_4_norm(p, half_size, r0 * f);
 }
 
 fn erf_approx(x: f32) -> f32 {
@@ -167,13 +206,13 @@ fn eval_clip_coverage(screen_pos: vec2<f32>, clip_geom: vec4<f32>, clip_radii: v
     if clip_geom.z < 0.0 {
         return 1.0;
     }
-    let d_clip = sd_round_rect_4(screen_pos - clip_geom.xy, clip_geom.zw, clip_radii);
+    let d_clip = sd_round_rect_4_norm(screen_pos - clip_geom.xy, clip_geom.zw, clip_radii);
     return smoothstep(0.5, -0.5, d_clip);
 }
 
-fn sample_gradient_lut(t: f32) -> vec4<f32> {
+fn sample_gradient_lut(t: f32, lut_v: f32) -> vec4<f32> {
     let u = mix(0.5 / 256.0, 255.5 / 256.0, clamp(t, 0.0, 1.0));
-    return textureSampleLevel(t_aux, s_linear, vec2<f32>(u, 0.5), 0.0);
+    return textureSampleLevel(t_aux, s_linear, vec2<f32>(u, lut_v), 0.0);
 }
 
 fn wrap_grad_t(t_raw: f32, max_pos: f32, repeating: u32) -> f32 {
@@ -187,7 +226,7 @@ fn wrap_grad_t(t_raw: f32, max_pos: f32, repeating: u32) -> f32 {
 fn eval_styled_box(in: SdfVaryings, local_p: vec2<f32>, aa: f32) -> vec4<f32> {
     let half_size = in.box_geom.xy;
     let bw = in.box_geom.w;
-    let d_outer = sd_round_rect_4(local_p, half_size, in.corner_radii);
+    let d_outer = sd_round_rect_4_norm(local_p, half_size, in.corner_radii);
     let outer_cov = smoothstep(aa, -aa, d_outer);
     if outer_cov <= 0.0 {
         return vec4<f32>(0.0);
@@ -208,18 +247,18 @@ fn eval_styled_box(in: SdfVaryings, local_p: vec2<f32>, aa: f32) -> vec4<f32> {
         let half_proj = max(abs(dir.x) * half_size.x + abs(dir.y) * half_size.y, 1e-4);
         let t_raw = clamp(0.5 + dot(local_p, dir) / (2.0 * half_proj), 0.0, 1.0);
         let t = wrap_grad_t(t_raw, in.uv_bounds.x, in.flags.w);
-        fill_pm = over_premul(sample_gradient_lut(t), fill_pm);
+        fill_pm = over_premul(sample_gradient_lut(t, in.extra.w), fill_pm);
     } else if in.flags.z == 5u {
         let d = (local_p - in.uv_bounds.xy) / max(in.uv_bounds.zw, vec2<f32>(1e-3, 1e-3));
         let t = wrap_grad_t(length(d), in.extra.z, in.flags.w);
-        fill_pm = over_premul(sample_gradient_lut(t), fill_pm);
+        fill_pm = over_premul(sample_gradient_lut(t, in.extra.w), fill_pm);
     } else if in.flags.z == 6u {
         let d = local_p - in.uv_bounds.xy;
-        let theta = atan2(d.x, -d.y) - in.extra.z;
+        let theta = select(0.0, atan2(d.x, -d.y), dot(d, d) > 1e-12) - in.extra.z;
         let turn = theta / 6.28318530718;
         let norm = turn - floor(turn);
         let t = wrap_grad_t(norm, in.uv_bounds.z, in.flags.w);
-        fill_pm = over_premul(sample_gradient_lut(t), fill_pm);
+        fill_pm = over_premul(sample_gradient_lut(t, in.extra.w), fill_pm);
     } else if in.flags.z != 0u {
         let dir = in.extra.yz;
         let half_proj = max(abs(dir.x) * half_size.x + abs(dir.y) * half_size.y, 1e-4);
@@ -260,7 +299,7 @@ fn eval_styled_box(in: SdfVaryings, local_p: vec2<f32>, aa: f32) -> vec4<f32> {
 
 fn eval_outer_shadow(in: SdfVaryings, local_p: vec2<f32>, aa: f32) -> vec4<f32> {
     let half_size = in.box_geom.xy;
-    let d_box = sd_round_rect_4(local_p, half_size, in.corner_radii);
+    let d_box = sd_round_rect_4_norm(local_p, half_size, in.corner_radii);
     let outside_mask = smoothstep(-aa, aa, d_box);
     if outside_mask <= 0.0 {
         return vec4<f32>(0.0);
@@ -332,12 +371,10 @@ fn apply_color_matrix_if_needed(in: SdfVaryings, pm: vec4<f32>) -> vec4<f32> {
     return pm;
 }
 
-fn adjust_mask_glyph_cov(cov: f32, fg_rgb: vec3<f32>) -> f32 {
+fn adjust_mask_glyph_cov(cov: f32, gamma_exp: f32) -> f32 {
     if cov <= 0.0 || cov >= 1.0 {
         return cov;
     }
-    let luma = clamp(dot(fg_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    let gamma_exp = mix(1.25, 0.60, luma);
     return pow(cov, gamma_exp);
 }
 
@@ -362,7 +399,7 @@ fn eval_sdf_fragment(in: SdfVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
         pm = eval_inset_shadow(in, local_p, aa);
     } else if kind == KIND_MASK_GLYPH || kind == KIND_COLOR_GLYPH {
         let half_size = in.box_geom.xy;
-        let d_glyph = sd_round_rect_4(local_p, half_size, vec4<f32>(0.0));
+        let d_glyph = sd_box(local_p, half_size);
         let edge_cov = smoothstep(aa, -aa, d_glyph);
         if edge_cov > 0.0 {
             let t_uv = clamp(
@@ -370,21 +407,12 @@ fn eval_sdf_fragment(in: SdfVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
                 vec2<f32>(0.0),
                 vec2<f32>(1.0),
             );
-            let tex_dim = select(
-                textureDimensions(t_mask_atlas),
-                textureDimensions(t_color_atlas),
-                kind == KIND_COLOR_GLYPH,
-            );
-            let half_tex = vec2<f32>(0.5) / vec2<f32>(tex_dim);
-            let uv_mid = 0.5 * (in.uv_bounds.xy + in.uv_bounds.zw);
-            let uv_min = min(in.uv_bounds.xy + half_tex, uv_mid);
-            let uv_max = max(in.uv_bounds.zw - half_tex, uv_mid);
-            let guv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, t_uv), uv_min, uv_max);
+            let guv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, t_uv), in.shadow_params.xy, in.shadow_params.zw);
             let layer = i32(in.flags.y);
             if kind == KIND_MASK_GLYPH {
                 let raw_cov = textureSampleLevel(t_mask_atlas, s_linear, guv, layer, 0.0).r;
                 let do_gamma = apply_glyph_gamma && (in.flags.w == 0u);
-                let cov = select(raw_cov, adjust_mask_glyph_cov(raw_cov, in.color_a.rgb), do_gamma);
+                let cov = select(raw_cov, adjust_mask_glyph_cov(raw_cov, in.extra.w), do_gamma);
                 pm = to_premul(in.color_a) * (cov * edge_cov);
             } else {
                 pm = textureSampleLevel(t_color_atlas, s_linear, guv, layer, 0.0) * edge_cov;
@@ -397,7 +425,7 @@ fn eval_sdf_fragment(in: SdfVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
                 let sx = (in.uv_bounds.x * screen_pos.x + in.uv_bounds.y * screen_pos.y + in.uv_bounds.z) / src_w;
                 let sy = (in.uv_bounds.w * screen_pos.x + in.shadow_params.x * screen_pos.y + in.shadow_params.y) / src_w;
                 let src_px = vec2<f32>(sx, sy);
-                let d_src = sd_round_rect_4(src_px - in.box_geom.xy, in.box_geom.zw, vec4<f32>(0.0));
+                let d_src = sd_box(src_px - in.box_geom.xy, in.box_geom.zw);
                 let mask = smoothstep(0.5, -0.5, d_src);
                 if mask > 0.0 {
                     pm = apply_color_matrix_if_needed(
@@ -409,7 +437,7 @@ fn eval_sdf_fragment(in: SdfVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
         } else {
             var mask = 1.0;
             if in.extra.w > 0.5 {
-                let d_box = sd_round_rect_4(local_p, in.box_geom.xy, in.corner_radii);
+                let d_box = sd_round_rect_4_norm(local_p, in.box_geom.xy, in.corner_radii);
                 mask = smoothstep(aa, -aa, d_box);
             }
             if mask > 0.0 {
@@ -421,7 +449,7 @@ fn eval_sdf_fragment(in: SdfVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
         }
     } else if kind == KIND_IMAGE_TEX {
         let half_size = in.box_geom.xy;
-        let d_box = sd_round_rect_4(local_p, half_size, in.corner_radii);
+        let d_box = sd_round_rect_4_norm(local_p, half_size, in.corner_radii);
         let mask = smoothstep(aa, -aa, d_box);
         if mask > 0.0 {
             let local_uv = clamp(
@@ -429,20 +457,8 @@ fn eval_sdf_fragment(in: SdfVaryings, apply_glyph_gamma: bool) -> vec4<f32> {
                 vec2<f32>(0.0),
                 vec2<f32>(1.0),
             );
-            let tex_dims = vec2<f32>(max(textureDimensions(t_aux, 0), vec2<u32>(1u, 1u)));
-            let uv_span = abs(in.uv_bounds.zw - in.uv_bounds.xy);
-            let duv_dlocal = (uv_span * tex_dims) / max(2.0 * half_size, vec2<f32>(1e-4, 1e-4));
-            let j_x = vec2<f32>(in.shadow_params.x, in.shadow_params.y) * duv_dlocal;
-            let j_y = vec2<f32>(in.shadow_params.z, in.shadow_params.w) * duv_dlocal;
-            let max_mip = f32(max(textureNumLevels(t_aux), 1u) - 1u);
-            let lod = clamp(log2(max(max(length(j_x), length(j_y)), 1e-4)) - 0.15, 0.0, max_mip);
-            let mip_dims = max(tex_dims * exp2(-ceil(lod)), vec2<f32>(1.0, 1.0));
-            let half_tex = vec2<f32>(0.5, 0.5) / mip_dims;
-            let uv_mid = 0.5 * (in.uv_bounds.xy + in.uv_bounds.zw);
-            let uv_min = min(in.uv_bounds.xy + half_tex, uv_mid);
-            let uv_max = max(in.uv_bounds.zw - half_tex, uv_mid);
-            let iuv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, local_uv), uv_min, uv_max);
-            let texel = textureSampleLevel(t_aux, s_linear, iuv, lod);
+            let iuv = clamp(mix(in.uv_bounds.xy, in.uv_bounds.zw, local_uv), in.shadow_params.xy, in.shadow_params.zw);
+            let texel = textureSampleLevel(t_aux, s_linear, iuv, in.extra.x);
             if in.flags.y != 0u {
                 pm = texel * mask;
             } else {
@@ -487,12 +503,10 @@ fn vs_canvas(in: CanvasVertexInput) -> CanvasVertexOutput {
 
 @fragment
 fn fs_canvas(in: CanvasVertexOutput) -> @location(0) vec4<f32> {
-    let mask_alpha = textureSampleLevel(t_mask_atlas, s_linear, in.uv, 0, 0.0).r;
-    return in.color * mask_alpha;
+    return in.color;
 }
 
 @fragment
 fn fs_canvas_srgb(in: CanvasVertexOutput) -> @location(0) vec4<f32> {
-    let mask_alpha = textureSampleLevel(t_mask_atlas, s_linear, in.uv, 0, 0.0).r;
-    return pm_srgb_to_linear(in.color) * mask_alpha;
+    return pm_srgb_to_linear(in.color);
 }

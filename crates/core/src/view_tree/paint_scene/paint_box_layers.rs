@@ -177,11 +177,10 @@ fn emit_rounded_per_side_borders(
         }
     }
     if !cmds.is_empty() {
+        let clip_arc = scene.intern_clip(clip.rect, clip.radii);
         scene.primitives.push(DrawPrimitive::CanvasBatch {
             viewport: r,
-            clip: clip.rect,
-            clip_radius: clip.max_radius(),
-            clip_radii: clip.radii,
+            clip: clip_arc,
             transform,
             opacity,
             commands: Arc::from(cmds),

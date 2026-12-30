@@ -125,12 +125,11 @@ pub(in crate::view_tree::paint_scene) fn emit_shaped_glyph_and_ime_primitives(
         active_cursor_char,
         ctx.selection_fg,
     );
+    let clip_arc = scene.intern_clip(ctx.clip_bounds, ctx.clip_radii);
     scene.primitives.push(DrawPrimitive::TextGlyphs {
         origin_x,
         origin_y,
-        clip: ctx.clip_bounds,
-        clip_radius: ctx.clip_radius,
-        clip_radii: ctx.clip_radii,
+        clip: clip_arc,
         transform: ctx.transform,
         opacity: ctx.opacity,
         color: ctx.text_color,

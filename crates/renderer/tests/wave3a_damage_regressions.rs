@@ -5,7 +5,8 @@
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
 use krui_style::LayoutRect;
-use krui_style::{Affine2, BoxShadow, Color, DamageRect};
+use krui_style::{Affine2, BoxShadow, Color};
+use krui_ui_types::DamageRect;
 
 fn shadow_scene(bg: Color) -> PaintScene {
     let mut scene = PaintScene::new(160, 120, Color::rgba(240, 240, 240, 255));
@@ -17,27 +18,23 @@ fn shadow_scene(bg: Color) -> PaintScene {
             height: 40.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: bg,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 4.0,
         corner_radii: [4.0; 4],
-        box_shadow: Some(BoxShadow {
-            offset_x: 10.0,
-            offset_y: 8.0,
-            blur_radius: 8.0,
-            spread_radius: 2.0,
-            color: Color::rgba(0, 0, 0, 160),
-            inset: false,
-        }),
-        backdrop_blur_px: 0.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            box_shadow: Some(BoxShadow {
+                offset_x: 10.0,
+                offset_y: 8.0,
+                blur_radius: 8.0,
+                spread_radius: 2.0,
+                color: Color::rgba(0, 0, 0, 160),
+                inset: false,
+            }),
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     scene
 }
@@ -73,20 +70,13 @@ fn wgpu_non_64_viewport_gaining_backdrop_blur_matches_full_render() {
             height: 130.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: Color::rgb(120, 180, 220),
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     });
     let mut blurred = base.clone();
     blurred.primitives.push(DrawPrimitive::StyledBox {
@@ -97,20 +87,16 @@ fn wgpu_non_64_viewport_gaining_backdrop_blur_matches_full_render() {
             height: 60.0,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 0.8,
         background_color: Color::rgba(255, 255, 255, 140),
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 6.0,
+        effects: Some(std::sync::Arc::new(krui_scene::BoxEffects {
+            backdrop_blur_px: 6.0,
+            ..krui_scene::BoxEffects::default()
+        })),
     });
     let _ = damaged.render_scene(&base);
     let _ = damaged.render_scene_damaged(&blurred, &[DamageRect::new(60, 45, 80, 60)], &[]);

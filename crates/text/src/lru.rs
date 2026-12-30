@@ -104,6 +104,13 @@ impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
         }
     }
 
+    pub(crate) fn trim_to_warm_floor(&mut self) {
+        let cap = self.capacity;
+        let warm_floor = (cap / 4).max(128).min(cap);
+        self.set_capacity(warm_floor);
+        self.set_capacity(cap);
+    }
+
     pub(crate) fn set_capacity(&mut self, cap: usize) {
         self.capacity = cap.max(1);
         while self.len > self.capacity {

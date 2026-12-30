@@ -70,7 +70,7 @@ pub trait WindowEventHooks<A: HostedApp> {
     /// Invoked on each frame right before scene presentation.
     fn on_before_present(&mut self, _session: &mut EngineSession<A>, _dt_secs: f32) {}
 
-    /// Returns `true` when external host animations require continuous 120Hz frame pacing.
+    /// Returns `true` when external host animations require continuous display-native frame pacing.
     fn has_active_animations(&self, _session: &EngineSession<A>) -> bool {
         false
     }

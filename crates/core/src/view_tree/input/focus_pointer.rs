@@ -3,7 +3,8 @@
 mod press;
 pub(crate) use self::press::set_focus_to_node_inner;
 use crate::view_tree::controls::{
-    ControlActivationCallbacks, apply_slider_pointer_at, resolve_label_target_node,
+    ControlActivationCallbacks, SliderUpdateMode, apply_slider_pointer_at,
+    resolve_label_target_node,
 };
 use crate::view_tree::focus_transition::{FocusTransitionCallbacks, transition_focus_with_origin};
 use crate::view_tree::hit_test::hit_test_interactive_node;
@@ -34,12 +35,15 @@ fn resolve_focus_target_flags(
     let has_focus_cb = inner
         .listeners(focus_nid)
         .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());
+    let has_tabindex = inner
+        .control(focus_nid)
+        .is_some_and(|c| c.tabindex.is_some());
     inner
         .node(focus_nid)
         .map(|n| {
             (
                 is_node_text_selectable(n),
-                n.role.is_focusable() || has_focus_cb,
+                n.role.is_focusable() || has_tabindex || has_focus_cb,
                 n.role.is_text_editable(),
                 n.role == SemanticRole::Slider,
                 n.style.paint.user_select == UserSelect::All,
@@ -277,7 +281,7 @@ fn apply_hit_local_pointer_down(
     let (aff, rect) = effective_node_world_matrix_and_rect(inner, nid);
     let (lx, ly) = aff.inverse()?.transform_point(ctx.pos.0, ctx.pos.1);
     if ctx.is_slider {
-        let act = apply_slider_pointer_at(inner, nid, lx, rect);
+        let act = apply_slider_pointer_at(inner, nid, lx, rect, SliderUpdateMode::DragInputOnly);
         inner.interaction.set_selecting_node(Some(nid));
         return act;
     }

@@ -35,14 +35,10 @@ pub mod window_loop;
 pub use app_icon::{AppIcon, AppIconError, CloseBehavior, MAX_ICON_DIMENSION};
 pub use clipboard::{get_clipboard_text, set_clipboard_text};
 pub use frame_pacing::{
-    AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, FRAME_PACE_120HZ,
-    IdleControlInput, IdlePacingInput, InputFocusState, KruiWinitEvent, ResizeCoalescer,
-    TrayIdleState, TrayWindowVisibility, WindowEventHooks, WindowFocusState, WindowIdleInput,
-    WinitWakeHandle, compute_idle_control_flow, compute_idle_control_flow_with_interval,
-    compute_paced_idle_control_flow, compute_tray_aware_idle_control_flow,
-    compute_tray_aware_idle_control_flow_with_interval, compute_window_idle_control_flow,
-    compute_window_idle_control_flow_with_interval, key_info_from_logical_key, key_info_from_winit,
-    monitor_refresh_interval, touch_phase_from_winit,
+    AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, IdlePacingInput, InputFocusState,
+    KruiWinitEvent, ResizeCoalescer, TrayIdleState, TrayWindowVisibility, WindowEventHooks,
+    WindowFocusState, WinitWakeHandle, compute_paced_idle_control_flow, key_info_from_logical_key,
+    key_info_from_winit, monitor_refresh_interval, touch_phase_from_winit,
 };
 pub use ime_adapter::{
     ImePlatformSink, RecordedImeOp, RecordedImeSink, WinitImeStateCache, WinitTextInputHost,
@@ -50,7 +46,8 @@ pub use ime_adapter::{
     sync_window_ime_cursor_area, sync_window_ime_cursor_area_cached,
 };
 pub use launch::{
-    run_app_window, run_app_window_with_hooks, run_app_window_with_options, run_headless_session,
+    HeadlessStepConfig, run_app_window, run_app_window_with_hooks, run_app_window_with_options,
+    run_headless_session,
 };
 pub use multi_window::{KruiMultiWindowEvent, MultiWindowApp, WindowSpec};
 pub use session::{EngineSession, FrameTelemetry};

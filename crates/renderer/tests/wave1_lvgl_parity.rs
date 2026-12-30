@@ -4,26 +4,32 @@
 
 use krui_renderer::{GpuContext, RendererBackend, TinySkiaRenderer, WgpuRenderer};
 use krui_scene::{
-    DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive, GpuResourceLimits, InlineGlyphSource,
-    MemoryBudgetProfile, PaintScene, PositionedGlyph, ScrollShiftHint,
+    DecodedGlyphBitmap, DeferredGlyphSource, DrawPrimitive, GlyphResolve, GpuResourceLimits,
+    InlineGlyphSource, MemoryBudgetProfile, PaintScene, PositionedGlyph, ScrollShiftHint,
 };
 use krui_style::LayoutRect;
-use krui_style::{Affine2, Color, DamageRect, TextStyle};
+use krui_style::{Affine2, Color, TextStyle};
 use krui_text::{RasterizedGlyph, TextEngine};
+use krui_ui_types::DamageRect;
 use std::sync::Arc;
 
 #[derive(Debug)]
 struct TestShapedGlyphSource(Arc<[RasterizedGlyph]>);
 
 impl DeferredGlyphSource for TestShapedGlyphSource {
-    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> Option<DecodedGlyphBitmap> {
-        let g = self
+    fn resolve_glyph(&self, glyph_index: usize, cache_key: u64) -> GlyphResolve {
+        let Some(g) = self
             .0
             .get(glyph_index)
             .filter(|g| g.cache_key == cache_key)
-            .or_else(|| self.0.iter().find(|g| g.cache_key == cache_key))?;
-        let d = krui_text::rasterize_deferred_glyph(g)?;
-        Some(DecodedGlyphBitmap {
+            .or_else(|| self.0.iter().find(|g| g.cache_key == cache_key))
+        else {
+            return GlyphResolve::Missing;
+        };
+        let Some(d) = krui_text::rasterize_deferred_glyph(g) else {
+            return GlyphResolve::Missing;
+        };
+        GlyphResolve::Ready(DecodedGlyphBitmap {
             alpha_mask: d.alpha_mask,
             color_rgba: d.color_rgba,
             is_color: d.is_color,
@@ -59,20 +65,13 @@ fn make_box(x: f32, y: f32, w: f32, h: f32, color: Color) -> DrawPrimitive {
             height: h,
         },
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         background_color: color,
-        background_gradient: None,
-        radial_gradient: None,
-        conic_gradient: None,
         border_color: Color::TRANSPARENT,
         border_width: 0.0,
-        border_radius: 0.0,
         corner_radii: [0.0; 4],
-        box_shadow: None,
-        backdrop_blur_px: 0.0,
+        effects: None,
     }
 }
 
@@ -232,8 +231,6 @@ fn build_atlas_eviction_scene(glyph_count: usize) -> PaintScene {
         origin_x: 0.0,
         origin_y: 0.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,
@@ -264,8 +261,6 @@ fn deferred_glyph_layout_retains_zero_cpu_bitmap_bytes_and_survives_atlas_evicti
         origin_x: 8.0,
         origin_y: 8.0,
         clip: None,
-        clip_radius: 0.0,
-        clip_radii: [0.0; 4],
         transform: Affine2::IDENTITY,
         opacity: 1.0,
         color: Color::WHITE,

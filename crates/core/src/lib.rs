@@ -23,14 +23,17 @@
 mod app_widget;
 mod core_app;
 mod core_widget_app;
+mod hot_path_counters;
 mod view_tree;
 
 pub use app_widget::collect_widget_hotspots;
 pub use core_app::CoreApp;
 pub use core_widget_app::{CoreWidgetApp, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_RESET};
+pub use hot_path_counters::{
+    CoreHotPathSnapshot, core_hot_path_counters, reset_core_hot_path_counters,
+};
 pub use view_tree::{
-    BranchMountFn, CARET_RIGHT_MARGIN, DirectiveContext, ElementAttrs, ElementHandle,
-    ElementRoleFlags, FocusOrigin, HoveredCursorKind, ImeState, Navigator, RouteEntryMeta, Router,
-    RouterOutlet, TOUCH_SLOP_PX, TextEditSnapshot, ViewFragment, ViewTree, caret_rect,
-    create_router, key_name_for_keydown, route_key, route_key_with_repeat, use_navigator,
+    BranchMountFn, CARET_RIGHT_MARGIN, ColdPriority, ColdQueueStats, ElementAttrs,
+    ElementRoleFlags, FocusOrigin, HoveredCursorKind, ImeState, TOUCH_SLOP_PX, TextEditSnapshot,
+    ViewFragment, ViewTree, caret_rect, key_name_for_keydown, route_key, route_key_with_repeat,
 };

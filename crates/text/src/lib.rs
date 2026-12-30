@@ -26,6 +26,7 @@ mod font_presets;
 mod font_stacks;
 mod font_var_raster;
 mod grapheme_nav;
+mod hot_path_counters;
 mod ime_geometry;
 mod line_layout;
 #[cfg(all(
@@ -54,6 +55,9 @@ pub use editor::{
 };
 use font_stacks::FontContext;
 pub use font_stacks::is_cjk_or_hangul;
+pub use hot_path_counters::{
+    TextHotPathSnapshot, reset_text_hot_path_counters, text_hot_path_counters,
+};
 pub use line_layout::{
     DeferredGlyphDesc, RasterizedGlyph, RichTextSpan, ShapedTextLayout, TextLineMetrics,
     build_hollow_notdef_mask, empty_alpha_mask,
@@ -117,6 +121,40 @@ pub(crate) fn shared_font_policy() -> SystemFontPolicy {
     } else {
         SystemFontPolicy::None
     }
+}
+
+/// Capability token required at compile time to perform deferred font file I/O.
+///
+/// Hot layout/shaping code must pass [`FontLoadPolicy::NoLoad`]; only cold-lane workers
+/// and startup prewarm paths may construct a `ColdPermit`.
+#[derive(Debug)]
+pub struct ColdPermit(());
+
+impl ColdPermit {
+    /// Issues a cold-lane font-loading capability token strictly for `krui-core`'s cold lane.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn issue_for_cold_lane() -> Self {
+        Self(())
+    }
+
+    pub(crate) const fn new_internal() -> Self {
+        Self(())
+    }
+}
+
+/// Compile-time enforcement policy controlling whether font resolution may touch disk.
+#[derive(Clone, Copy, Debug)]
+pub enum FontLoadPolicy<'p> {
+    /// Hot path: never load font files; queue missed families for the cold lane.
+    NoLoad,
+    /// Cold lane: authorized to load deferred font files from disk.
+    Load(&'p ColdPermit),
+}
+
+/// Prewarms locale-appropriate fallback font families on the shared font context.
+pub fn prewarm_shared_fonts(permit: &ColdPermit, locale: &str) -> usize {
+    with_shared_fonts(|ctx| ctx.prewarm_locale_families(permit, locale))
 }
 
 /// Loads encoded SFNT font bytes (`TTF`/`OTF`/`TTC`) into the shared font database

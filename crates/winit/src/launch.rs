@@ -27,20 +27,33 @@ pub fn run_app_window_with_hooks<A: HostedApp, H: WindowEventHooks<A>>(
     run_app_window_with_options(title, session, hooks, WindowOptions::default());
 }
 
-/// Runs an explicit headless session for `frames` frames without spawning an OS window.
+/// Stepping configuration for headless execution without an OS window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeadlessStepConfig {
+    pub frames: usize,
+    pub step_dt_secs: f32,
+}
+
+/// Runs an explicit headless session without spawning an OS window.
 pub fn run_headless_session<A: HostedApp, H: WindowEventHooks<A>>(
     session: &mut EngineSession<A>,
     hooks: &mut H,
-    frames: usize,
+    config: HeadlessStepConfig,
 ) {
-    let total = frames.max(1);
+    let total = config.frames.max(1);
+    let step_dt = if config.step_dt_secs.is_finite() && config.step_dt_secs > 0.0 {
+        config.step_dt_secs
+    } else {
+        0.0
+    };
+    let step_us = (step_dt as f64 * 1_000_000.0).round() as u64;
     let mut elapsed_us = 0_u64;
     for _ in 0..total {
         let poll = session.app_mut().poll(Timestamp::from_micros(elapsed_us));
         session.absorb_standalone_platform(poll.platform);
         let _ = hooks.on_turn_flush(session);
-        let _ = session.step_frame(1.0 / 120.0);
-        elapsed_us = elapsed_us.saturating_add(8_333);
+        let _ = session.step_frame(step_dt);
+        elapsed_us = elapsed_us.saturating_add(step_us);
     }
 }
 
@@ -54,7 +67,7 @@ pub fn run_app_window_with_options<A: HostedApp, H: WindowEventHooks<A>>(
     let Ok(event_loop) = EventLoop::<KruiWinitEvent>::with_user_event().build() else {
         eprintln!("krui-winit: failed to build event loop; running headless fallback");
         let _ = hooks.on_turn_flush(&mut session);
-        let _ = session.step_frame(1.0 / 120.0);
+        let _ = session.step_frame(0.0);
         return;
     };
     let proxy = event_loop.create_proxy();

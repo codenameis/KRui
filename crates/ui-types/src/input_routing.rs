@@ -4,6 +4,21 @@
 use crate::NodeId;
 use krui_style::LayoutRect;
 
+/// Normalizes a DOM/platform `@keydown` key name to the W3C standard contract (`E1`).
+///
+/// Returns `None` for IME/dead/unidentified keys (`""`, `"Process"`, `"Dead"`, `"Unidentified"`)
+/// that must not fire `@keydown` handlers.
+#[must_use]
+pub fn normalize_keydown_key(raw: &str) -> Option<String> {
+    match raw {
+        "" | "Process" | "Dead" | "Unidentified" => None,
+        "Space" | "Spacebar" => Some(" ".to_owned()),
+        "Super" | "OS" => Some("Meta".to_owned()),
+        "Esc" => Some("Escape".to_owned()),
+        other => Some(other.to_owned()),
+    }
+}
+
 /// Logical key identity passed to key routers for pure, platform-agnostic key handling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyInfo {
