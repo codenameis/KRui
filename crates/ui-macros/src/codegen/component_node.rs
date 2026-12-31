@@ -173,13 +173,7 @@ pub(super) fn emit_text_node(
         out.field_inits
             .push(quote! { #txt_f: ::std::option::Option::None });
         out.reconcile.push(quote! {
-            {
-                let __next_txt = #fmt_ts;
-                if #state_ts.#txt_f.as_deref() != ::std::option::Option::Some(__next_txt.as_str()) {
-                    __tree.set_text(#state_ts.#el_f, &__next_txt);
-                    #state_ts.#txt_f = ::std::option::Option::Some(__next_txt);
-                }
-            }
+            ::ui::__private::sync_text(__tree, #state_ts.#el_f, &mut #state_ts.#txt_f, #fmt_ts);
         });
     } else {
         out.mount.push(quote! { __tree.set_text(#el_f, #fmt_ts); });
@@ -405,17 +399,17 @@ fn emit_slot_reconcile(
                 #state_ts.#target_f = __next_anchor;
                 if let ::std::option::Option::Some(__anc) = __next_anchor {
                     let __ui_slot_p = __anc.parent;
-                    let mut #slot_var = { #(#sm)* #slot_struct { #(#sfi,)* _ctx: ::std::marker::PhantomData } };
+                    let #slot_var = { #(#sm)* #slot_struct { #(#sfi,)* _ctx: ::std::marker::PhantomData } };
                     let mut __ui_roots: ::std::vec::Vec<::ui::__private::BridgeNodeId> = ::std::vec::Vec::new();
                     {
                         let __ui_out = &mut __ui_roots;
                         #(#src)*
                     }
                     __tree.place_nodes_before_anchor(::std::option::Option::Some(__anc.parent), __anc.anchor, &__ui_roots);
-                    #(#sr)*
                     #state_ts.#sstate_f = ::std::option::Option::Some(::std::boxed::Box::new(#slot_var));
                 }
-            } else if let ::std::option::Option::Some(#slot_var) = #state_ts.#sstate_f.as_deref_mut() {
+            }
+            if let ::std::option::Option::Some(#slot_var) = #state_ts.#sstate_f.as_deref_mut() {
                 #(#sr)*
             }
         }
@@ -543,17 +537,20 @@ fn emit_component_classes(
     );
 }
 
-fn emit_dyn_class_collect(dyn_cls_exprs: &[TokenStream]) -> TokenStream {
-    quote! {
+fn emit_dyn_class_collect(dyn_cls_exprs: &[TokenStream]) -> (TokenStream, TokenStream) {
+    if dyn_cls_exprs.is_empty() {
+        return (quote! {}, quote! { &[] });
+    }
+    let collect = quote! {
         let mut __dyn_cls: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
         #(
-            if let ::std::option::Option::Some(__raw) = ::ui::__private::IntoHtmlAttr::to_html_attr(&(#dyn_cls_exprs)) {
-                for __tok in __raw.split_whitespace() {
-                    __dyn_cls.push(::std::string::String::from(__tok));
-                }
-            }
+            ::ui::__private::push_dyn_classes(
+                &mut __dyn_cls,
+                ::ui::__private::IntoHtmlAttr::to_html_attr(&(#dyn_cls_exprs)),
+            );
         )*
-    }
+    };
+    (collect, quote! { &__dyn_cls })
 }
 
 fn push_component_class_sync(
@@ -566,18 +563,21 @@ fn push_component_class_sync(
 ) {
     let (cf, cs, state_ts) = (target.cf, target.cs, &target.scope.state_ts);
     let cls_f = format_ident!("comp_cls_{}", target.id);
-    let dyn_collect = emit_dyn_class_collect(dyn_cls_exprs);
+    let (dyn_collect, ext_slice) = emit_dyn_class_collect(dyn_cls_exprs);
     out.fields
         .push(quote! { #cls_f: ::std::vec::Vec<::std::string::String> });
     out.field_inits.push(quote! { #cls_f });
     out.mount.push(quote! {
         let #cls_f: ::std::vec::Vec<::std::string::String> = {
             #dyn_collect
-            let __init_cls = ::ui::__private::merge_class_lists(&[#(#static_cls),*], &[#(#toggles),*], &__dyn_cls);
-            if !__init_cls.is_empty() {
-                #cf.set_external_classes(&mut #cs, &__init_cls, __tree);
-            }
-            __init_cls.iter().map(|s| ::std::string::String::from(*s)).collect()
+            ::ui::__private::mount_component_classes(
+                &[#(#static_cls),*],
+                &[#(#toggles),*],
+                #ext_slice,
+                &mut |__init_cls| {
+                    #cf.set_external_classes(&mut #cs, __init_cls, __tree);
+                },
+            )
         };
     });
     let child_reconcile = emit_child_reconcile_call(state_ts, cf, cs, rec_props);
@@ -586,13 +586,15 @@ fn push_component_class_sync(
         #child_reconcile
         {
             #dyn_collect
-            let __next_cls = ::ui::__private::merge_class_lists(&[#(#static_cls),*], &[#(#toggles),*], &__dyn_cls);
-            let __changed = __next_cls.len() != #state_ts.#cls_f.len()
-                || __next_cls.iter().zip(#state_ts.#cls_f.iter()).any(|(a, b)| *a != b.as_str());
-            if __changed {
-                #state_ts.#cf.set_external_classes(&mut #state_ts.#cs, &__next_cls, __tree);
-                #state_ts.#cls_f = __next_cls.iter().map(|s| ::std::string::String::from(*s)).collect();
-            }
+            ::ui::__private::sync_classes_with(
+                &mut #state_ts.#cls_f,
+                &[#(#static_cls),*],
+                &[#(#toggles),*],
+                #ext_slice,
+                &mut |__next_cls| {
+                    #state_ts.#cf.set_external_classes(&mut #state_ts.#cs, __next_cls, __tree);
+                },
+            );
         }
     });
 }

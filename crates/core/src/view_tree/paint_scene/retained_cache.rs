@@ -190,9 +190,12 @@ impl RetainedPaintCache {
     }
 
     pub(crate) fn trim_idle(&mut self) {
-        // [Perf Why]: Retain warm retained-paint entries across idle periods (I13) so the first
-        // interaction after 5s idle avoids full subtree rebuilds; reclaim only excess scratch cap.
+        if self.entries.len() > 64 || self.total_prims > 2_048 {
+            self.entries.clear();
+            self.total_prims = 0;
+        }
         self.entries.shrink_to_fit();
+        self.capture_reusable_stack.clear();
         self.capture_reusable_stack.shrink_to_fit();
     }
 

@@ -415,11 +415,23 @@ impl WindowSurfacePresenter {
     }
 
     /// Releases transient offscreen scratch pools and stale image textures while preserving
-    /// prewarmed pipelines, blur chain (non-low-memory), and the persistent composed target (I13).
+    /// prewarmed pipelines, recently used blur targets (non-low-memory), and the composed target (I13).
     pub fn trim_idle_resources(&mut self) {
-        let keep_blur = !self.context.memory_budget().is_low_memory;
+        let used_blur = self.resources.take_used_blur_since_last_trim();
+        let keep_blur = !self.context.memory_budget().is_low_memory && used_blur;
+        self.composed_scene = None;
         self.resources
             .trim_idle_resources(self.context.device(), keep_blur);
+        self.context.trim_idle_caches();
+    }
+
+    /// Lightweight periodic cache maintenance safe to run while animations stay active.
+    pub fn prune_dead_caches(&mut self) {
+        let used_blur = self.resources.take_used_blur_since_last_trim();
+        let keep_blur = !self.context.memory_budget().is_low_memory && used_blur;
+        let _ = self
+            .resources
+            .prune_dead_caches(self.context.device(), keep_blur);
         self.context.trim_idle_caches();
     }
 

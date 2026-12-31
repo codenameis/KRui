@@ -346,7 +346,7 @@ impl WgpuRenderer {
             return Err(format!("Rendered target has zero dimension: ({vw}, {vh})"));
         }
         let rgba = self.try_readback_framebuffer()?;
-        crate::tiny_skia_backend::save_premultiplied_rgba_png(vw, vh, rgba, path)
+        crate::png_export::save_premultiplied_rgba_png(vw, vh, rgba, path)
     }
 
     /// Prewarms all shader pipelines, blur pipelines/targets, and initial atlas pages ahead of the hot path (H3, H4, I7).

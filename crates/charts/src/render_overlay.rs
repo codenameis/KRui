@@ -319,7 +319,10 @@ fn draw_hovered_marker_halo(
                 .unwrap_or(CanvasMarkerShape::Circle),
             crate::tooltip::resolve_series_legend_color(series, theme),
         ),
-        SeriesStyle::Area(_) | SeriesStyle::Scatter(_) | SeriesStyle::Radar(_) => (
+        SeriesStyle::Area(_)
+        | SeriesStyle::Scatter(_)
+        | SeriesStyle::Radar(_)
+        | SeriesStyle::Bar(_) => (
             CanvasMarkerShape::Circle,
             crate::tooltip::resolve_series_legend_color(series, theme),
         ),

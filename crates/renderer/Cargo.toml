@@ -7,10 +7,11 @@ publish.workspace = true
 description = "Dual wgpu + tiny-skia rendering engine, lyon 2D canvas tessellator, and 3D/VR-AR extensibility hooks for KRui"
 
 [features]
-default = ["gpu", "gpu-vulkan", "image-decode"]
+default = ["gpu", "gpu-vulkan", "cpu-fallback", "image-decode"]
 gpu = ["dep:bytemuck", "dep:lyon_tessellation", "dep:lyon_path", "dep:pollster", "dep:wgpu"]
 gpu-dx12 = ["gpu", "wgpu/dx12"]
 gpu-vulkan = ["gpu", "wgpu/vulkan"]
+cpu-fallback = ["dep:tiny-skia"]
 image-decode = ["dep:image"]
 test-harness = []
 
@@ -18,7 +19,7 @@ test-harness = []
 krui-scene = { workspace = true }
 krui-ui-types = { workspace = true }
 krui-style = { workspace = true }
-tiny-skia = { workspace = true }
+tiny-skia = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 lyon_tessellation = { workspace = true, optional = true }
@@ -39,28 +40,48 @@ workspace = true
 krui-text = { workspace = true, features = ["system-fonts"] }
 
 [[test]]
+name = "batch_canvas_commands"
+required-features = ["gpu", "cpu-fallback"]
+
+[[test]]
 name = "media_svg_gpu_aa_tests"
 required-features = ["gpu"]
 
 [[test]]
 name = "media_svg_gpu_tests"
-required-features = ["gpu"]
+required-features = ["gpu", "cpu-fallback"]
+
+[[test]]
+name = "persistent_target_damage_parity"
+required-features = ["gpu", "cpu-fallback"]
 
 [[test]]
 name = "phase4_blur_atlas_layers"
-required-features = ["gpu"]
+required-features = ["gpu", "cpu-fallback"]
 
 [[test]]
 name = "phase4_sdf_and_effects"
-required-features = ["gpu"]
+required-features = ["gpu", "cpu-fallback"]
 
 [[test]]
 name = "renderer_tests"
-required-features = ["gpu"]
+required-features = ["gpu", "cpu-fallback"]
+
+[[test]]
+name = "round7_renderer_regressions"
+required-features = ["cpu-fallback"]
 
 [[test]]
 name = "wave1_lvgl_parity"
-required-features = ["gpu"]
+required-features = ["gpu", "cpu-fallback"]
+
+[[test]]
+name = "wave3a_damage_regressions"
+required-features = ["gpu", "cpu-fallback"]
+
+[[test]]
+name = "wave4_renderer_regressions"
+required-features = ["cpu-fallback"]
 
 [[test]]
 name = "wgpu_damage_parity"

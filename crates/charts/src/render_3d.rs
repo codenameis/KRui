@@ -66,14 +66,8 @@ fn fill_studio_backdrop(ctx: &mut CanvasContext2D, size: Size, theme: &ChartThem
     let cy = size.height * 0.46;
     let radius = size.width.hypot(size.height) * 0.58;
     let mut grad = CanvasGradient::radial(cx, cy, 12.0, cx, cy, radius.max(32.0));
-    if theme.is_dark {
-        grad.add_stop(0.0, rgba(0x14, 0x1d, 0x33, 255));
-        grad.add_stop(0.55, rgba(0x0c, 0x12, 0x22, 255));
-        grad.add_stop(1.0, theme.surface.background);
-    } else {
-        grad.add_stop(0.0, rgba(0xff, 0xff, 0xff, 255));
-        grad.add_stop(1.0, rgba(0xee, 0xf2, 0xf7, 255));
-    }
+    grad.add_stop(0.0, theme.surface.plot_background);
+    grad.add_stop(1.0, theme.surface.background);
     ctx.fill_rect_gradient(
         krui_style::LayoutRect {
             x: 0.0,

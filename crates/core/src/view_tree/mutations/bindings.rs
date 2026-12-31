@@ -472,18 +472,24 @@ impl ViewTree {
                     krui_signals::wake_ui_loop();
                 }
             });
-            let prev_dup = {
+            let (prev_dup, live) = {
                 let mut inner = self.inner.borrow_mut();
                 if inner.node(node_id).is_some() {
-                    inner.ensure_canvas(node_id).canvas_watcher.replace(watcher)
+                    (
+                        inner.ensure_canvas(node_id).canvas_watcher.replace(watcher),
+                        true,
+                    )
                 } else {
-                    None
+                    (None, false)
                 }
             };
             if let Some(prev) = prev_dup {
                 prev.dispose();
             }
-            self.attach_effect(node_id, watcher);
+            if !live {
+                watcher.dispose();
+            }
+            self.drain_deferred_disposals();
         }
     }
 

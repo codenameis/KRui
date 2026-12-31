@@ -220,6 +220,7 @@ pub struct HostEnvPatch {
     pub root_profile: Option<RootProfileAttrs>,
     pub damage_mode: Option<DamageTrackingMode>,
     pub animations_paused: Option<bool>,
+    pub memory_budget: Option<krui_scene::MemoryBudgetProfile>,
 }
 
 /// Outcome returned by [`HostedApp::input`].

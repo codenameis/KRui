@@ -122,26 +122,59 @@ impl ViewTree {
 
     /// Handles pointer leaving the viewport (`CursorLeft`), clearing non-captured hover state.
     pub fn dispatch_pointer_leave(&mut self) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let mut changed = set_hovered_node_and_notify(&mut inner, None);
-        crate::view_tree::pointer_vars::update_hover_pointer_coords(
-            &mut inner, None, -10_000.0, -10_000.0,
-        );
-        if let Some(cid) = inner.interaction.pointer_capture()
-            && inner.interaction.pointer_inside_captured()
-        {
-            inner.interaction.set_pointer_inside_captured(false);
-            crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
-            changed = true;
-        }
-        if changed {
-            if inner.dirty.tooltip_drawn_last_frame() {
-                inner.mark_dirty();
+        let (leave_cb, changed) = {
+            let mut inner = self.inner.borrow_mut();
+            let leave_cb = if inner.interaction.pointer_capture().is_none() {
+                crate::view_tree::pointer_events::find_pointer_move_handler_node(
+                    &inner,
+                    inner.interaction.hovered_node(),
+                )
+                .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
+                .and_then(|nid| {
+                    let ev = build_pointer_event_for_node(
+                        &inner,
+                        nid,
+                        (-10_000.0, -10_000.0),
+                        (0.0, 0.0),
+                        PointerEventMeta {
+                            button: PointerButton::Primary,
+                            click_count: 0,
+                            mods: Mods::default(),
+                        },
+                    );
+                    inner
+                        .listeners(nid)
+                        .and_then(|l| l.on_pointer_move.clone())
+                        .map(|cb| (cb, ev))
+                })
             } else {
-                inner.mark_restyle_pending();
+                None
+            };
+            let mut changed = set_hovered_node_and_notify(&mut inner, None);
+            crate::view_tree::pointer_vars::update_hover_pointer_coords(
+                &mut inner, None, -10_000.0, -10_000.0,
+            );
+            if let Some(cid) = inner.interaction.pointer_capture()
+                && inner.interaction.pointer_inside_captured()
+            {
+                inner.interaction.set_pointer_inside_captured(false);
+                crate::view_tree::sync::notify_selector_state_change(&mut inner, cid);
+                changed = true;
             }
+            if changed {
+                if inner.dirty.tooltip_drawn_last_frame() {
+                    inner.mark_dirty();
+                } else {
+                    inner.mark_restyle_pending();
+                }
+            }
+            (leave_cb, changed)
+        };
+        let had_cb = leave_cb.is_some();
+        if let Some((cb, ev)) = leave_cb {
+            batch(|| cb(ev));
         }
-        changed
+        changed || had_cb
     }
 
     /// Cancels active pointer capture, pressed controls, and drag states without activating clicks.

@@ -111,7 +111,10 @@ impl TextEngine {
         self.measure_cache.trim_to_warm_floor();
         self.ellipsis_cache.clear_and_shrink();
         let permit = crate::ColdPermit::new_internal();
-        self.with_font_context(|ctx| ctx.maybe_reset_swash_cache_cold(&permit));
+        self.with_font_context(|ctx| {
+            ctx.trim_idle_caches();
+            ctx.maybe_reset_swash_cache_cold(&permit);
+        });
     }
 
     /// Drains deferred font family names queued during hot `NoLoad` shaping passes.

@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 krui-host-api = { workspace = true }
 krui-scene = { workspace = true }
 krui-a11y = { workspace = true, default-features = false }
-krui-renderer = { workspace = true }
+krui-renderer = { workspace = true, features = ["cpu-fallback"] }
 krui-ui-types = { workspace = true }
 krui-style = { workspace = true }
 jni = { workspace = true }

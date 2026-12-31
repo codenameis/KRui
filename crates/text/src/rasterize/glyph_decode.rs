@@ -252,9 +252,8 @@ pub(crate) fn rasterize_deferred_desc(
         ctx.swash_rasterize_ops = ctx.swash_rasterize_ops.wrapping_add(1);
         let img = ctx
             .swash_cache
-            .get_image(&mut ctx.font_system, desc.cache_key)
-            .as_ref()?;
-        (decode_swash_image(img), img.placement)
+            .get_image_uncached(&mut ctx.font_system, desc.cache_key)?;
+        (decode_swash_image(&img), img.placement)
     };
     ctx.glyph_bitmap_cache.insert(
         bitmap_key,
@@ -284,9 +283,8 @@ fn decode_cached_cosmic_glyph(
         ctx.swash_rasterize_ops = ctx.swash_rasterize_ops.wrapping_add(1);
         let img = ctx
             .swash_cache
-            .get_image(&mut ctx.font_system, cache_key)
-            .as_ref()?;
-        (decode_swash_image(img), img.placement)
+            .get_image_uncached(&mut ctx.font_system, cache_key)?;
+        (decode_swash_image(&img), img.placement)
     };
     ctx.glyph_bitmap_cache.insert(
         bitmap_key,

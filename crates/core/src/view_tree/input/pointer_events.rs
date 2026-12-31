@@ -1,6 +1,7 @@
 //! Viewport pointer button capture, `oncontextmenu`, `onwheel`, and OS pointer-lock dispatch.
 
 mod dispatch;
+pub(crate) use self::dispatch::find_pointer_move_handler_node;
 use crate::view_tree::key_routing::{KeydownOutcome, Mods};
 use crate::view_tree::style_bridge::world_geom::effective_node_world_matrix_and_rect;
 use crate::view_tree::{NodeId, ViewTree, ViewTreeInner};

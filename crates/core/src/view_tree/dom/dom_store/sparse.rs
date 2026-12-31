@@ -135,7 +135,10 @@ impl SparseComponents {
         self.controls.remove(&id);
         self.listeners.remove(&id);
         self.scrolls.remove(&id);
-        self.canvases.remove(&id);
+        let canvas_watcher = self
+            .canvases
+            .remove(&id)
+            .and_then(|mut c| c.canvas_watcher.take());
         let (media_scope, svg_scope) = match self.media.remove(&id) {
             Some(mut m) => (m.load_scope.take(), m.svg_load_scope.take()),
             None => (None, None),
@@ -153,7 +156,10 @@ impl SparseComponents {
         self.active_hover_pointer_nodes.retain(|&n| n != id);
         self.pending_flip_origins.remove(&id);
         let dir_scopes = self.directive_scopes.remove(&id).unwrap_or_default();
-        let effects = self.effects.remove(&id).unwrap_or_default();
+        let mut effects = self.effects.remove(&id).unwrap_or_default();
+        if let Some(watcher) = canvas_watcher {
+            effects.push(watcher);
+        }
         let mut scopes = self
             .anchors
             .remove(&id)
@@ -175,7 +181,12 @@ impl SparseComponents {
         self.controls.clear();
         self.listeners.clear();
         self.scrolls.clear();
-        self.canvases.clear();
+        let mut canvas_watchers = Vec::new();
+        for (_, mut cv) in self.canvases.drain() {
+            if let Some(w) = cv.canvas_watcher.take() {
+                canvas_watchers.push(w);
+            }
+        }
         let mut media_scopes = Vec::new();
         for (_, mut m) in self.media.drain() {
             if let Some(s) = m.load_scope.take() {
@@ -195,11 +206,12 @@ impl SparseComponents {
         self.clear_transitions();
         self.last_cascaded_animations.clear();
         self.last_activated_link = None;
-        let effects = self
+        let mut effects: Vec<Effect> = self
             .effects
             .drain()
             .flat_map(|(_, effs)| effs.into_iter())
             .collect();
+        effects.extend(canvas_watchers);
         let mut scopes: Vec<Scope> = self
             .anchors
             .drain()

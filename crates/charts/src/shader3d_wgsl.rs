@@ -34,6 +34,12 @@ pub struct Chart3dGpuMesh {
     pub alpha_indices: Vec<u32>,
 }
 
+/// Reinterprets a slice of packed [`Chart3dGpuVertex`] values as raw bytes for GPU upload.
+#[must_use]
+pub fn chart3d_vertices_as_bytes(verts: &[Chart3dGpuVertex]) -> &[u8] {
+    bytemuck::cast_slice(verts)
+}
+
 /// Theme tone flag for 3D chart shader uniforms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chart3dThemeTone {

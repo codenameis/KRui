@@ -1,0 +1,88 @@
+<section class="ui-stage-backdrop">
+  <div class="ui-orb ui-orb-1"></div>
+  <div class="ui-orb ui-orb-2"></div>
+  <div class="ui-orb ui-orb-3"></div>
+  <div class="ui-orb ui-orb-4"></div>
+
+  <div class="ui-page">
+    <header class="ui-theme-toolbar">
+      <div class="ui-toolbar-heading">
+        <span class="v3d-eyebrow">EXTERNAL 3D CITY VIEWER · RUNTIME FILE LOADER</span>
+        <h1 class="ui-toolbar-title">Open-Source 3D City Viewer</h1>
+        <span class="ui-toolbar-sub">Loaded from disk via std::fs::read (.glb / .obj + .mtl) · Drag to orbit · Wheel to zoom</span>
+      </div>
+      <div class="v3d-theme-pills" role="group" aria-label="City viewer theme sync">
+        <button type="button" class="v3d-theme-btn" :class.is-active="theme_sel.idx == 0" @click="select_m3">Material 3 Expressive</button>
+        <button type="button" class="v3d-theme-btn" :class.is-active="theme_sel.idx == 1" @click="select_tailwind">Tailwind CSS</button>
+        <button type="button" class="v3d-theme-btn" :class.is-active="theme_sel.idx == 2" @click="select_glass">Liquid Glass</button>
+        <span class="v3d-status-pill">
+          <template if="state.use_gpu">Backend: wgpu 4x MSAA</template>
+          <template else>Backend: CPU Fallback</template>
+        </span>
+      </div>
+    </header>
+
+    <article class="ui-card ui-card-elevated v3d-card">
+      <div class="v3d-file-row">
+        <input
+          type="text"
+          class="v3d-path-input"
+          :value="state.file_path"
+          placeholder="Path to external .glb or .obj city file..."
+          @input="on_path_input($value)"
+        />
+        <button type="button" class="v3d-btn is-primary" @click="load_custom_file">Load File</button>
+        <span class="v3d-sep"></span>
+        <button type="button" class="v3d-btn" :class.is-active="preset_idx == 0" @click="load_city_district">City District</button>
+        <button type="button" class="v3d-btn" :class.is-active="preset_idx == 1" @click="load_park_block">Park Block</button>
+        <button type="button" class="v3d-btn" :class.is-active="preset_idx == 2" @click="load_hotel_tower">Hotel Tower</button>
+      </div>
+
+      <div class="v3d-toolbar">
+        <button type="button" class="v3d-btn" @click="cam_aerial">Aerial</button>
+        <button type="button" class="v3d-btn" @click="cam_street">Street</button>
+        <button type="button" class="v3d-btn" @click="cam_top">Top-Down</button>
+        <button type="button" class="v3d-btn" @click="cam_reset">Reset</button>
+        <span class="v3d-sep"></span>
+        <button type="button" class="v3d-btn" :class.is-active="lighting_idx == 0" @click="light_theme">Theme Sync</button>
+        <button type="button" class="v3d-btn" :class.is-active="lighting_idx == 1" @click="light_day">Daylight</button>
+        <button type="button" class="v3d-btn" :class.is-active="lighting_idx == 2" @click="light_sunset">Sunset</button>
+        <button type="button" class="v3d-btn" :class.is-active="lighting_idx == 3" @click="light_night">Night</button>
+        <span class="v3d-sep"></span>
+        <button type="button" class="v3d-btn" :class.is-active="opts.wireframe" @click="toggle_wireframe">Wireframe</button>
+        <button type="button" class="v3d-btn" :class.is-active="opts.auto_orbit" @click="toggle_auto_orbit">Auto Orbit</button>
+      </div>
+
+      <template if="state.has_error">
+        <div class="v3d-error">{{ state.error_msg }}</div>
+      </template>
+
+      <div class="v3d-stage-frame">
+        <div
+          class="v3d-stage"
+          @pointerdown="on_stage_down($event)"
+          @pointermove="on_stage_move($event)"
+          @pointerup="on_stage_up($event)"
+          @wheel.prevent="on_stage_wheel($event)"
+        >
+          <div class="v3d-layer">
+            <template if="state.use_gpu">
+              <viewport class="krui-3d-gpu-viewport" :texture="state.gpu_tex_id" :viewport-size="state.gpu_vp_size" />
+            </template>
+            <template else>
+              <chart-canvas-widget :draw="state.data_draw" :redraw-mode="state.redraw_mode" />
+            </template>
+          </div>
+          <div class="v3d-hud">
+            <span class="v3d-hud-pill">{{ state.camera_status }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="v3d-footer">
+        <span class="v3d-readout">{{ state.meta_summary }}</span>
+        <span class="v3d-license">CC0 1.0 · kit-cidade-lowpoly (external file)</span>
+      </div>
+    </article>
+  </div>
+</section>

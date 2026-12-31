@@ -91,6 +91,34 @@ pub fn try_launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(
     Ok(())
 }
 
+/// Launches a native desktop window with an explicit `title` and custom [`krui_winit::WindowEventHooks`].
+pub fn launch_with_title_and_hooks<V, Ctx, H>(title: &str, ctx: Ctx, hooks: H)
+where
+    V: ViewRoot<Ctx> + 'static,
+    Ctx: 'static,
+    H: krui_winit::WindowEventHooks<NativeApp<V, Ctx, Ctx>>,
+{
+    if let Err(err) = try_launch_with_title_and_hooks::<V, Ctx, H>(title, ctx, hooks) {
+        eprintln!("[krui::launch_with_title_and_hooks] {err}");
+    }
+}
+
+/// Launches a native desktop window with custom [`krui_winit::WindowEventHooks`].
+pub fn try_launch_with_title_and_hooks<V, Ctx, H>(
+    title: &str,
+    ctx: Ctx,
+    hooks: H,
+) -> Result<(), &'static str>
+where
+    V: ViewRoot<Ctx> + 'static,
+    Ctx: 'static,
+    H: krui_winit::WindowEventHooks<NativeApp<V, Ctx, Ctx>>,
+{
+    let session = build_desktop_session::<V, Ctx>(ctx, renderer_config_from_env())?;
+    krui_winit::run_app_window_with_hooks(title, session, hooks);
+    Ok(())
+}
+
 /// Runs a headless software-rendered frontend session for `frames` frames without opening a window.
 pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(), &'static str> {
     let handle = krui_signals::try_tokio_handle()
@@ -101,7 +129,10 @@ pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(
         .non_quiescent_policy(NonQuiescentCommitPolicy::CommitPartial)
         .build();
     let config = RendererRuntimeConfig {
+        #[cfg(any(feature = "desktop", feature = "desktop-lite"))]
         backend_preference: RenderBackendPreference::ForceTinySkia,
+        #[cfg(not(any(feature = "desktop", feature = "desktop-lite")))]
+        backend_preference: RenderBackendPreference::Auto,
         ..RendererRuntimeConfig::default()
     };
     let mut session =

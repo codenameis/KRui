@@ -65,6 +65,7 @@ pub(crate) fn unmount_nodes_batch_inner(
     let mut all_effects = Vec::new();
     let mut all_scopes = Vec::new();
     let mut any_fixed = false;
+    let removed_count = to_remove.len();
     for id in to_remove {
         any_fixed |= cleanup_unmounted_descendant_links(inner, id, &seen);
         let (effs, scps) = release_node_slot(inner, id);
@@ -74,6 +75,8 @@ pub(crate) fn unmount_nodes_batch_inner(
     finalize_batch_unmount_parents(inner, &surviving_parents, any_fixed);
     if inner.dom.maybe_compact_after_unmount() {
         inner.style.compact_after_unmount();
+    } else if removed_count >= 32 {
+        inner.style.prune_dead_caches_after_unmount();
     }
     (all_effects, all_scopes)
 }

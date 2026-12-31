@@ -4,11 +4,12 @@ mod view_styles;
 
 use self::view_styles::series_style_for_pivot_view;
 use crate::data::{ChartDataset, HeatmapGrid, PieSlice, SeriesData, XyColumns};
-use crate::ids::{AxisId, AxisSide, PaneId, ScaleKind, SeriesId, VisibilityMode};
+use crate::ids::{AxisId, AxisSide, PaneId, ScaleKind, SeriesId, TooltipTrigger, VisibilityMode};
 use crate::pane::{ChartPaneSpec, ChartSpec, YAxisSpec};
 use crate::pivot_model::{AggFn, NormalizeMode, PivotChartView, PivotSpec, PivotTable, SortOrder};
 use crate::style::{HeatmapStyle, PieStyle, SeriesSpec, SeriesStyle};
-use crate::theme::rgba;
+use crate::theme::{ChartTheme, rgba};
+use krui_style::Color;
 use std::collections::HashMap;
 
 /// Evaluated 2D pivot matrix output (`row_labels.len() × col_labels.len()`).
@@ -255,14 +256,46 @@ impl PivotResult {
         percent_y: bool,
         orientation: crate::ids::ChartOrientation,
     ) -> (ChartSpec, ChartDataset) {
+        self.to_chart_model_inner(view, title, percent_y, orientation, None)
+    }
+
+    /// Projects this pivot matrix with explicit axis `orientation` and active [`ChartTheme`] colors.
+    pub fn to_chart_model_themed(
+        &self,
+        view: PivotChartView,
+        title: &str,
+        percent_y: bool,
+        orientation: crate::ids::ChartOrientation,
+        theme: &ChartTheme,
+    ) -> (ChartSpec, ChartDataset) {
+        let hm_colors = [
+            theme.surface.plot_background,
+            theme.series_color(0),
+            theme.series_color(1),
+        ];
+        self.to_chart_model_inner(view, title, percent_y, orientation, Some(hm_colors))
+    }
+
+    fn to_chart_model_inner(
+        &self,
+        view: PivotChartView,
+        title: &str,
+        percent_y: bool,
+        orientation: crate::ids::ChartOrientation,
+        heatmap_colors: Option<[Color; 3]>,
+    ) -> (ChartSpec, ChartDataset) {
         let mut dataset = ChartDataset::new();
         let pane_id = PaneId::new(0);
         let y_id = AxisId::new(0);
 
         match view {
-            PivotChartView::Heatmap => {
-                self.build_heatmap_model((pane_id, y_id), orientation, title, &mut dataset)
-            }
+            PivotChartView::Heatmap => self.build_heatmap_model(
+                (pane_id, y_id),
+                orientation,
+                title,
+                heatmap_colors,
+                &mut dataset,
+            ),
             PivotChartView::Pie => self.build_pie_model(pane_id, y_id, title, &mut dataset),
             _ => self.build_cartesian_model(
                 view,
@@ -323,6 +356,16 @@ impl PivotResult {
             series,
             x_categories: self.row_labels.clone(),
             orientation,
+            tooltip_trigger: if matches!(
+                view,
+                PivotChartView::GroupedBar
+                    | PivotChartView::StackedBar
+                    | PivotChartView::Stacked100Bar
+            ) {
+                TooltipTrigger::Item
+            } else {
+                TooltipTrigger::AxisX
+            },
             ..ChartSpec::default()
         };
         (spec, std::mem::take(dataset))
@@ -333,12 +376,18 @@ impl PivotResult {
         (pane_id, y_id): (PaneId, AxisId),
         orientation: crate::ids::ChartOrientation,
         title: &str,
+        heatmap_colors: Option<[Color; 3]>,
         dataset: &mut ChartDataset,
     ) -> (ChartSpec, ChartDataset) {
         let rows = self.row_labels.len();
         let cols = self.col_labels.len();
         let mut flat = Vec::with_capacity(rows * cols);
         flat.extend(self.cells.iter().flat_map(|r| r.iter().copied()));
+        let [low_color, mid_color, high_color] = heatmap_colors.unwrap_or([
+            rgba(0xdb, 0xea, 0xfe, 0xff),
+            rgba(0x3b, 0x82, 0xf6, 0xff),
+            rgba(0x1e, 0x3a, 0x8a, 0xff),
+        ]);
         let sid = dataset.push_series(SeriesData::Heatmap(
             HeatmapGrid::new(
                 rows,
@@ -370,9 +419,9 @@ impl PivotResult {
                 visibility: VisibilityMode::Visible,
                 palette_index: 0,
                 style: SeriesStyle::Heatmap(HeatmapStyle {
-                    low_color: rgba(0xdb, 0xea, 0xfe, 0xff),
-                    mid_color: rgba(0x3b, 0x82, 0xf6, 0xff),
-                    high_color: rgba(0x1e, 0x3a, 0x8a, 0xff),
+                    low_color,
+                    mid_color,
+                    high_color,
                     show_values: VisibilityMode::Visible,
                 }),
             }],

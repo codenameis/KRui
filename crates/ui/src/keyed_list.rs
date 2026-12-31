@@ -255,7 +255,7 @@ impl<K: Eq + Hash + Clone, S> KeyedListState<K, S> {
                 tree,
                 (start, old_end),
                 items.drain(start..new_end),
-                (ops.mount, ops.roots_of),
+                (ops.mount, ops.update, ops.roots_of),
             );
             return;
         }
@@ -281,7 +281,8 @@ impl<K: Eq + Hash + Clone, S> KeyedListState<K, S> {
                     });
                 }
                 None => {
-                    let state = (ops.mount)(tree, self.parent, &value);
+                    let mut state = (ops.mount)(tree, self.parent, &value);
+                    (ops.update)(tree, &mut state, &value);
                     new_to_old.push(None);
                     next_mid.push(KeyedListEntry { key, state });
                 }
@@ -320,7 +321,11 @@ impl<K: Eq + Hash + Clone, S> KeyedListState<K, S> {
         tree: &mut dyn RetainedTreeBridge,
         (start, old_end): (usize, usize),
         items: std::vec::Drain<'_, (K, T)>,
-        (mount, roots_of): (KeyedMountFn<'_, T, S>, KeyedRootsFn<'_, S>),
+        (mount, update, roots_of): (
+            KeyedMountFn<'_, T, S>,
+            KeyedUpdateFn<'_, T, S>,
+            KeyedRootsFn<'_, S>,
+        ),
     ) {
         let mut roots_buf = Vec::new();
         let mut next_ref = self.entries.get(old_end).map_or(self.anchor, |e| {
@@ -333,7 +338,8 @@ impl<K: Eq + Hash + Clone, S> KeyedListState<K, S> {
             if !seen.insert(key.clone()) {
                 continue;
             }
-            let state = mount(tree, self.parent, &value);
+            let mut state = mount(tree, self.parent, &value);
+            update(tree, &mut state, &value);
             inserted.push(KeyedListEntry { key, state });
         }
         for entry in inserted.iter().rev() {
@@ -424,5 +430,76 @@ mod tests {
         let b = AnyListKey::new(42_u32);
         assert!(a == b);
         assert_eq!(hash_key(&a), hash_key(&b));
+    }
+
+    #[test]
+    fn reconcile_calls_update_after_mount_for_inserted_items() {
+        struct DummyBridge(u32);
+        impl RetainedTreeBridge for DummyBridge {
+            fn register_scoped_stylesheet(&mut self, _: &'static str, _: &str) {}
+            fn create_element(&mut self, _: Option<BridgeNodeId>, _: &'static str) -> BridgeNodeId {
+                self.0 += 1;
+                BridgeNodeId::new(self.0, 0)
+            }
+            fn create_anchor(&mut self, _: Option<BridgeNodeId>) -> BridgeNodeId {
+                self.create_element(None, "anchor")
+            }
+            fn place_nodes_before_anchor(
+                &mut self,
+                _: Option<BridgeNodeId>,
+                _: BridgeNodeId,
+                _: &[BridgeNodeId],
+            ) {
+            }
+            fn unmount(&mut self, _: BridgeNodeId) {}
+            fn set_text(&mut self, _: BridgeNodeId, _: &str) {}
+            fn set_attr(&mut self, _: BridgeNodeId, _: &str, _: &str) {}
+            fn remove_attr(&mut self, _: BridgeNodeId, _: &str) {}
+            fn set_classes(&mut self, _: BridgeNodeId, _: &[&str]) {}
+            fn set_css_var(&mut self, _: BridgeNodeId, _: &str, _: &str) {}
+            fn set_disabled(&mut self, _: BridgeNodeId, _: bool) {}
+            fn set_event_listener(
+                &mut self,
+                _: BridgeNodeId,
+                _: krui_ui_types::UiDomEventKind,
+                _: krui_ui_types::EventModifiers,
+                _: krui_ui_types::EventTargetId,
+            ) {
+            }
+            fn drain_events(&mut self) -> Vec<krui_ui_types::DispatchedEvent> {
+                Vec::new()
+            }
+        }
+
+        let mut bridge = DummyBridge(0);
+        let anchor = bridge.create_anchor(None);
+        let mut list = KeyedListState::<u32, (BridgeNodeId, Vec<String>)>::new(None, anchor);
+        let log = std::cell::RefCell::new(Vec::new());
+        let mut run = |items: Vec<(u32, &'static str)>| {
+            list.reconcile(
+                &mut bridge,
+                items,
+                KeyedListOps {
+                    mount: &mut |b, _, v| {
+                        log.borrow_mut().push(format!("mount:{v}"));
+                        (b.create_element(None, "div"), Vec::new())
+                    },
+                    update: &mut |_, st, v| {
+                        log.borrow_mut().push(format!("update:{v}"));
+                        st.1.push((*v).to_string());
+                    },
+                    roots_of: &mut |st, out| out.push(st.0),
+                    unmount: &mut |_, _| {},
+                },
+            );
+        };
+        run(vec![(1, "a"), (2, "b")]);
+        assert_eq!(
+            *log.borrow(),
+            vec!["mount:a", "update:a", "mount:b", "update:b"]
+        );
+        log.borrow_mut().clear();
+        run(vec![(2, "b2"), (3, "c")]);
+        assert_eq!(*log.borrow(), vec!["update:b2", "mount:c", "update:c"]);
     }
 }

@@ -195,6 +195,11 @@ impl StyleSyncState {
         }
     }
 
+    pub(crate) fn prune_dead_caches_after_unmount(&mut self) {
+        self.stylo.compact_after_unmount();
+        self.assets.image_dedup.prune_dead();
+    }
+
     pub(crate) fn intern_text(&mut self, text: &str) -> Arc<str> {
         if text.is_empty() {
             return Arc::default();
@@ -343,6 +348,9 @@ impl StyleSyncState {
             return false;
         };
         let removed = self.stylo.remove_stylesheet(handle);
+        if removed {
+            self.stylo.compact_after_unmount();
+        }
         self.sheets.doc_sheet_hash = None;
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;

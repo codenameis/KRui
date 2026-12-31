@@ -135,7 +135,7 @@ impl ViewTree {
 
     /// Dispatches pointer movement at `(x, y)` with keyboard modifiers and deltas.
     pub fn dispatch_pointer_move_with_mods(&mut self, x: f32, y: f32, mods: Mods) -> bool {
-        let (ptr_move_cb, hover_changed) = {
+        let (ptr_move_cbs, hover_changed) = {
             let mut inner = self.inner.borrow_mut();
             let prev = inner.interaction.last_pointer_pos().unwrap_or((x, y));
             let delta = (x - prev.0, y - prev.1);
@@ -144,7 +144,9 @@ impl ViewTree {
                 crate::view_tree::sync::flush_pending_restyle(&mut inner);
             }
             if let Some(cap_id) = inner.interaction.effective_pointer_capture() {
-                inner.apply_captured_pointer_move_opts(cap_id, x, y, delta, mods)
+                let (cb, changed) =
+                    inner.apply_captured_pointer_move_opts(cap_id, x, y, delta, mods);
+                ([cb, None], changed)
             } else if let Some(popup_changed) =
                 crate::view_tree::select_popup::try_handle_select_popup_pointer_move(
                     &mut inner, x, y,
@@ -155,12 +157,12 @@ impl ViewTree {
                 dispatch_unconstrained_pointer_move(&mut inner, (x, y), delta, mods)
             }
         };
-        if let Some((cb, ev)) = ptr_move_cb {
+        let mut fired = false;
+        for (cb, ev) in ptr_move_cbs.into_iter().flatten() {
             batch(|| cb(ev));
-            true
-        } else {
-            hover_changed
+            fired = true;
         }
+        fired || hover_changed
     }
 
     /// Delivers raw relative pointer deltas `(dx, dy)` exclusively to the active pointer-locked node.
@@ -249,12 +251,45 @@ impl ViewTree {
     }
 }
 
+/// Walks ancestors from `start` to locate the nearest enabled `on_pointer_move` handler
+/// within the active modal boundary.
+pub(crate) fn find_pointer_move_handler_node(
+    inner: &ViewTreeInner,
+    start: Option<NodeId>,
+) -> Option<NodeId> {
+    let modal = crate::view_tree::semantics::active_modal_dialog(inner);
+    if let (Some(_), Some(s)) = (modal, start)
+        && !crate::view_tree::semantics::is_node_within_active_modal(inner, s)
+    {
+        return None;
+    }
+    let mut cur = start;
+    while let Some(nid) = cur {
+        let Some(node) = inner.node(nid) else { break };
+        if node.is_disabled() {
+            return None;
+        }
+        if inner
+            .listeners(nid)
+            .is_some_and(|l| l.on_pointer_move.is_some())
+        {
+            return Some(nid);
+        }
+        if modal == Some(nid) {
+            break;
+        }
+        cur = node.parent;
+    }
+    None
+}
+
 fn dispatch_unconstrained_pointer_move(
     inner: &mut ViewTreeInner,
     (x, y): (f32, f32),
     delta: (f32, f32),
     mods: Mods,
-) -> (Option<PointerCallback>, bool) {
+) -> ([Option<PointerCallback>; 2], bool) {
+    let prev_move = find_pointer_move_handler_node(inner, inner.interaction.hovered_node());
     let new_hover = hit_test_hover_node(inner, x, y);
     let hover_changed =
         if crate::view_tree::pointer_capture::set_hovered_node_and_notify(inner, new_hover) {
@@ -264,7 +299,31 @@ fn dispatch_unconstrained_pointer_move(
             false
         };
     crate::view_tree::pointer_vars::update_hover_pointer_coords(inner, new_hover, x, y);
-    let ptr_move_cb = new_hover
+    let next_move = find_pointer_move_handler_node(inner, new_hover);
+    let exit_cb = if prev_move != next_move {
+        prev_move
+            .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
+            .and_then(|nid| {
+                let ev = build_pointer_event_for_node(
+                    inner,
+                    nid,
+                    (x, y),
+                    (0.0, 0.0),
+                    PointerEventMeta {
+                        button: PointerButton::Primary,
+                        click_count: 0,
+                        mods,
+                    },
+                );
+                inner
+                    .listeners(nid)
+                    .and_then(|l| l.on_pointer_move.clone())
+                    .map(|cb| (cb, ev))
+            })
+    } else {
+        None
+    };
+    let move_cb = next_move
         .filter(|&nid| inner.node(nid).is_some_and(|n| !n.is_disabled()))
         .and_then(|nid| {
             let ev = build_pointer_event_for_node(
@@ -283,7 +342,7 @@ fn dispatch_unconstrained_pointer_move(
                 .and_then(|l| l.on_pointer_move.clone())
                 .map(|cb| (cb, ev))
         });
-    (ptr_move_cb, hover_changed)
+    ([exit_cb, move_cb], hover_changed)
 }
 
 fn find_context_menu_handler(
@@ -365,4 +424,67 @@ fn collect_wheel_handlers(
         cur = node.parent;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn pointer_move_bubbles_from_canvas_child_with_scrolled_local_coords() {
+        let mut tree = ViewTree::new();
+        tree.set_unstyled(true);
+        let scroll = tree.create_html_element(None, "div");
+        tree.set_inline_style(scroll, "width: 300px; height: 200px; overflow-y: scroll;");
+        let stage = tree.create_html_element(Some(scroll), "div");
+        tree.set_inline_style(stage, "position: relative; width: 260px; height: 240px;");
+        let layer = tree.create_html_element(Some(stage), "div");
+        tree.set_inline_style(
+            layer,
+            "position: absolute; top: 0px; left: 0px; width: 260px; height: 240px;",
+        );
+        let canvas = tree.create_html_element(Some(layer), "canvas");
+        tree.set_inline_style(canvas, "display: block; width: 260px; height: 240px;");
+        let sibling = tree.create_html_element(Some(scroll), "div");
+        tree.set_inline_style(sibling, "width: 260px; height: 200px;");
+
+        let events: Rc<RefCell<Vec<(f32, f32)>>> = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&events);
+        tree.set_on_pointer_move_event(stage, move |ev| {
+            log.borrow_mut().push((ev.local_x, ev.local_y));
+        });
+
+        drop(tree.build_paint_scene(300, 200));
+        assert!(tree.dispatch_pointer_move(80.0, 50.0));
+        assert_eq!(*events.borrow(), vec![(80.0, 50.0)]);
+
+        // Scroll container down by 120px and verify local_y reflects scrolled stage origin.
+        events.borrow_mut().clear();
+        assert!(tree.dispatch_scroll(100.0, 100.0, -120.0));
+        drop(tree.build_paint_scene(300, 200));
+        assert!(tree.dispatch_pointer_move(90.0, 40.0));
+        assert_eq!(*events.borrow(), vec![(90.0, 160.0)]);
+
+        // Moving onto sibling sends a single exit move with out-of-bounds local_y (> 240).
+        events.borrow_mut().clear();
+        assert!(tree.dispatch_pointer_move(90.0, 150.0));
+        let recorded = events.borrow().clone();
+        assert_eq!(recorded.len(), 1);
+        assert!(
+            recorded[0].1 > 240.0,
+            "expected exit local_y > 240, got {:?}",
+            recorded[0]
+        );
+
+        // Re-enter stage, then leave window via dispatch_pointer_leave.
+        events.borrow_mut().clear();
+        assert!(tree.dispatch_pointer_move(60.0, 30.0));
+        events.borrow_mut().clear();
+        assert!(tree.dispatch_pointer_leave());
+        let leave_ev = events.borrow().clone();
+        assert_eq!(leave_ev.len(), 1);
+        assert!(leave_ev[0].0 < -1_000.0 && leave_ev[0].1 < -1_000.0);
+    }
 }

@@ -3,17 +3,22 @@
 use krui_renderer::AdaptiveRenderer;
 #[cfg(feature = "gpu")]
 use krui_renderer::WindowSurfacePresenter;
+#[cfg(feature = "cpu-fallback")]
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 #[cfg(feature = "gpu")]
 use krui_scene::ActiveBackendKind;
-use krui_scene::{FrameRenderStats, GpuResourceLimits, PaintScene, ScrollShiftHint};
+#[cfg(feature = "cpu-fallback")]
+use krui_scene::{FrameRenderStats, PaintScene};
+use krui_scene::{GpuResourceLimits, ScrollShiftHint};
 use krui_ui_types::DamageRect;
+#[cfg(feature = "cpu-fallback")]
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use winit::window::Window;
 
 /// Converts premultiplied RGBA8 pixels (`[r, g, b, a]` bytes from `TinySkiaRenderer`) into
 /// `softbuffer`'s `0x00RRGGBB` `u32` surface format, vectorizing 4-pixel opaque batches.
+#[cfg(feature = "cpu-fallback")]
 pub fn pack_premultiplied_rgba_to_softbuffer_u32(rgba: &[u8], dst: &mut [u32]) {
     let px_count = dst.len().min(rgba.len() / 4);
     let rgba = &rgba[..px_count * 4];
@@ -38,6 +43,7 @@ pub fn pack_premultiplied_rgba_to_softbuffer_u32(rgba: &[u8], dst: &mut [u32]) {
     }
 }
 
+#[cfg(feature = "cpu-fallback")]
 const fn build_unpremul_recip() -> [u32; 256] {
     let mut table = [0_u32; 256];
     let mut a = 1_usize;
@@ -48,8 +54,10 @@ const fn build_unpremul_recip() -> [u32; 256] {
     table
 }
 
+#[cfg(feature = "cpu-fallback")]
 const UNPREMUL_RECIP: [u32; 256] = build_unpremul_recip();
 
+#[cfg(feature = "cpu-fallback")]
 #[inline]
 fn rgba_bytes_to_u32(r: u8, g: u8, b: u8, a: u8) -> u32 {
     match a {
@@ -65,10 +73,12 @@ fn rgba_bytes_to_u32(r: u8, g: u8, b: u8, a: u8) -> u32 {
     }
 }
 
+#[cfg(feature = "cpu-fallback")]
 const SOFTBUFFER_FULL_REDRAW_PCT: u64 = 65;
 
 /// CPU window presenter blitting `TinySkiaRenderer` frames onto a desktop `winit::window::Window`
 /// via `softbuffer`.
+#[cfg(feature = "cpu-fallback")]
 pub struct SoftbufferPresenter {
     _context: softbuffer::Context<Arc<Window>>,
     surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
@@ -80,6 +90,7 @@ pub struct SoftbufferPresenter {
     surface_valid: bool,
 }
 
+#[cfg(feature = "cpu-fallback")]
 impl SoftbufferPresenter {
     /// Initializes a `softbuffer` CPU presenter for `window` at physical dimensions `(width, height)`.
     pub fn try_new(
@@ -258,6 +269,7 @@ impl SoftbufferPresenter {
     }
 }
 
+#[cfg(feature = "cpu-fallback")]
 fn damage_exceeds_partial_threshold(w: u32, h: u32, dirty: &[DamageRect]) -> bool {
     if w == 0 || h == 0 {
         return true;
@@ -270,6 +282,7 @@ fn damage_exceeds_partial_threshold(w: u32, h: u32, dirty: &[DamageRect]) -> boo
     dmg_area.saturating_mul(100) >= fb_area.saturating_mul(SOFTBUFFER_FULL_REDRAW_PCT)
 }
 
+#[cfg(feature = "cpu-fallback")]
 pub(crate) fn apply_scroll_shifts_u32(
     dst: &mut [u32],
     w: u32,
@@ -325,6 +338,7 @@ pub(crate) fn apply_scroll_shifts_u32(
     true
 }
 
+#[cfg(feature = "cpu-fallback")]
 pub(crate) fn blit_dirty_rects_into_surface_buffer(
     rgba: &[u8],
     w: u32,
@@ -360,6 +374,7 @@ pub(crate) fn blit_dirty_rects_into_surface_buffer(
     true
 }
 
+#[cfg(feature = "cpu-fallback")]
 fn collect_softbuffer_damage_rects(
     dirty: &[DamageRect],
     scroll_shifts: &[ScrollShiftHint],
@@ -384,6 +399,7 @@ fn collect_softbuffer_damage_rects(
         .collect()
 }
 
+#[cfg(feature = "cpu-fallback")]
 fn blit_rgba_into_surface_buffer(
     rgba: &[u8],
     src_size: (u32, u32),
@@ -420,11 +436,16 @@ fn blit_rgba_into_surface_buffer(
     }
 }
 
+#[cfg(any(feature = "gpu", feature = "cpu-fallback"))]
 pub(crate) enum DesktopWindowPresenter {
     #[cfg(feature = "gpu")]
     Wgpu(Box<WindowSurfacePresenter>),
+    #[cfg(feature = "cpu-fallback")]
     Softbuffer(Box<SoftbufferPresenter>),
 }
+
+#[cfg(not(any(feature = "gpu", feature = "cpu-fallback")))]
+pub(crate) enum DesktopWindowPresenter {}
 
 impl DesktopWindowPresenter {
     pub(crate) fn try_create_with_pacing(
@@ -454,14 +475,29 @@ impl DesktopWindowPresenter {
         }
         #[cfg(not(feature = "gpu"))]
         let _ = (renderer, pacing);
-        SoftbufferPresenter::try_new(window, width, height, limits)
-            .map(|p| Self::Softbuffer(Box::new(p)))
+        #[cfg(feature = "cpu-fallback")]
+        {
+            SoftbufferPresenter::try_new(window, width, height, limits)
+                .map(|p| Self::Softbuffer(Box::new(p)))
+        }
+        #[cfg(not(feature = "cpu-fallback"))]
+        {
+            drop((window, width, height, limits));
+            None
+        }
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
+        #[cfg(not(any(feature = "gpu", feature = "cpu-fallback")))]
+        {
+            let _ = (width, height);
+            match *self {}
+        }
+        #[cfg(any(feature = "gpu", feature = "cpu-fallback"))]
         match self {
             #[cfg(feature = "gpu")]
             Self::Wgpu(p) => p.resize(width, height),
+            #[cfg(feature = "cpu-fallback")]
             Self::Softbuffer(p) => p.resize(width, height),
         }
     }
@@ -472,22 +508,52 @@ impl DesktopWindowPresenter {
         dirty: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
     ) -> krui_renderer::ComposeOutcome {
+        #[cfg(not(any(feature = "gpu", feature = "cpu-fallback")))]
+        {
+            let _ = (input, dirty, scroll_shifts);
+            match *self {}
+        }
+        #[cfg(any(feature = "gpu", feature = "cpu-fallback"))]
         match self {
             #[cfg(feature = "gpu")]
             Self::Wgpu(p) => p.present_scene_with_anims_damaged(input, dirty, scroll_shifts),
+            #[cfg(feature = "cpu-fallback")]
             Self::Softbuffer(p) => p.present_scene_with_anims_damaged(input, dirty, scroll_shifts),
         }
     }
 
     #[cfg(feature = "gpu")]
     pub(crate) fn is_softbuffer(&self) -> bool {
-        matches!(self, Self::Softbuffer(_))
+        #[cfg(feature = "cpu-fallback")]
+        {
+            matches!(self, Self::Softbuffer(_))
+        }
+        #[cfg(not(feature = "cpu-fallback"))]
+        {
+            false
+        }
     }
 
     pub(crate) fn trim_idle_resources(&mut self) {
+        #[cfg(not(any(feature = "gpu", feature = "cpu-fallback")))]
+        match *self {}
+        #[cfg(any(feature = "gpu", feature = "cpu-fallback"))]
         match self {
             #[cfg(feature = "gpu")]
             Self::Wgpu(p) => p.trim_idle_resources(),
+            #[cfg(feature = "cpu-fallback")]
+            Self::Softbuffer(p) => p.trim_idle_resources(),
+        }
+    }
+
+    pub(crate) fn prune_dead_caches(&mut self) {
+        #[cfg(not(any(feature = "gpu", feature = "cpu-fallback")))]
+        match *self {}
+        #[cfg(any(feature = "gpu", feature = "cpu-fallback"))]
+        match self {
+            #[cfg(feature = "gpu")]
+            Self::Wgpu(p) => p.prune_dead_caches(),
+            #[cfg(feature = "cpu-fallback")]
             Self::Softbuffer(p) => p.trim_idle_resources(),
         }
     }
@@ -505,8 +571,10 @@ impl DesktopWindowPresenter {
 
     pub(crate) fn prewarm(&mut self) {
         #[cfg(feature = "gpu")]
-        if let Self::Wgpu(p) = self {
-            p.prewarm();
+        match self {
+            Self::Wgpu(p) => p.prewarm(),
+            #[cfg(feature = "cpu-fallback")]
+            Self::Softbuffer(_) => {}
         }
     }
 
@@ -522,7 +590,7 @@ impl DesktopWindowPresenter {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cpu-fallback"))]
 mod tests {
     use super::*;
 

@@ -45,14 +45,14 @@ pub(super) fn write_styled_fields(
     } else {
         None
     };
+    let text_changed = inner.node(vid)?.style.text != next_compiled.text;
+    if text_changed {
+        inner.dom.clear_cached_text_layout(vid, Some(0), false);
+    }
     let node = inner.node_mut(vid)?;
     let prev_dp = (node.style.layout.display, node.style.layout.position);
     let prev_l = node.style.layout;
-    let t_changed = node.style.text != next_compiled.text;
-    if t_changed {
-        node.cached_text_layout = None;
-        node.last_shaped_key = 0;
-    }
+    let t_changed = text_changed;
     if let Some(m) = meta {
         node.set_visibility_hidden(m.visibility_hidden);
         node.set_pointer_events_none(m.pointer_events_none);

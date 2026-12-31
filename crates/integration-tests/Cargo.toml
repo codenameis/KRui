@@ -14,7 +14,7 @@ desktop = ["krui/desktop", "krui/gpu-vulkan", "krui/tray", "krui/http-assets", "
 krui = { workspace = true, default-features = false }
 krui-core = { workspace = true, features = ["accesskit", "system-fonts", "test-harness", "image-decode"] }
 krui-native = { workspace = true, features = ["test-harness", "tokio"] }
-krui-renderer = { workspace = true, features = ["test-harness", "gpu-vulkan", "image-decode"] }
+krui-renderer = { workspace = true, features = ["test-harness", "gpu-vulkan", "cpu-fallback", "image-decode"] }
 krui-text = { workspace = true, features = ["system-fonts", "test-harness"] }
 krui-scene = { workspace = true }
 krui-style = { workspace = true }

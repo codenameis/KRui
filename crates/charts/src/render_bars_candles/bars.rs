@@ -2,14 +2,34 @@
 
 use crate::data::{ChartDataset, OhlcColumns, SeriesData, XyColumns};
 use crate::decimate::visible_index_range_ordered;
-use crate::ids::{AxisId, BarMode, PaneId, StrokeColor};
+use crate::ids::{AxisId, BarMode, PaneId, SeriesId, StrokeColor};
 use crate::pane::{ChartSpec, ComputedChartLayout, PlotRenderTarget};
 use crate::scale::PixelRange;
 use crate::style::{BarStyle, SeriesSpec, SeriesStyle};
 use crate::theme::ChartTheme;
-use krui_style::Color;
+use krui_style::{Color, LayoutRect};
 use krui_ui_types::{BatchRect, CanvasContext2D};
 use std::collections::HashMap;
+
+pub(crate) struct BarHitCandidate {
+    pub(crate) pane: PaneId,
+    pub(crate) series: SeriesId,
+    pub(crate) index: usize,
+    pub(crate) x_value: f64,
+    pub(crate) y_value: f64,
+    pub(crate) rect: LayoutRect,
+    pub(crate) anchor_px: [f32; 2],
+}
+
+struct EmittedBar {
+    pane: PaneId,
+    series: SeriesId,
+    index: usize,
+    x_value: f64,
+    y_value: f64,
+    rect: BatchRect,
+    anchor_px: [f32; 2],
+}
 
 pub(super) fn render_stacked_or_grouped_bars(
     ctx: &mut CanvasContext2D,
@@ -17,6 +37,50 @@ pub(super) fn render_stacked_or_grouped_bars(
     dataset: &ChartDataset,
     layout: &ComputedChartLayout,
     theme: &ChartTheme,
+) {
+    let mut rects = Vec::new();
+    for_each_bar_rect(spec, dataset, layout, Some(theme), |bar| {
+        rects.push(bar.rect);
+    });
+    if !rects.is_empty() {
+        ctx.fill_rects_batch(rects);
+    }
+}
+
+pub(crate) fn collect_bar_hit_rects(
+    spec: &ChartSpec,
+    dataset: &ChartDataset,
+    layout: &ComputedChartLayout,
+    pane_filter: PaneId,
+) -> Vec<BarHitCandidate> {
+    let mut out = Vec::new();
+    for_each_bar_rect(spec, dataset, layout, None, |bar| {
+        if bar.pane == pane_filter {
+            out.push(BarHitCandidate {
+                pane: bar.pane,
+                series: bar.series,
+                index: bar.index,
+                x_value: bar.x_value,
+                y_value: bar.y_value,
+                rect: LayoutRect {
+                    x: bar.rect.x,
+                    y: bar.rect.y,
+                    width: bar.rect.w,
+                    height: bar.rect.h,
+                },
+                anchor_px: bar.anchor_px,
+            });
+        }
+    });
+    out
+}
+
+fn for_each_bar_rect(
+    spec: &ChartSpec,
+    dataset: &ChartDataset,
+    layout: &ComputedChartLayout,
+    theme: Option<&ChartTheme>,
+    mut on_bar: impl FnMut(EmittedBar),
 ) {
     let xy_bars: Vec<(&SeriesSpec, &BarStyle, &XyColumns)> = spec
         .series
@@ -30,7 +94,6 @@ pub(super) fn render_stacked_or_grouped_bars(
     if xy_bars.is_empty() {
         return;
     }
-    let mut rects = Vec::new();
     let mut grouped_counts: HashMap<PaneId, usize> = HashMap::new();
     for (s, bs, _) in &xy_bars {
         if bs.mode == BarMode::Grouped {
@@ -49,14 +112,14 @@ pub(super) fn render_stacked_or_grouped_bars(
         let Some((pane, ax)) = layout.pane_axis(s.pane, s.y_axis) else {
             continue;
         };
-        let color = resolve_bar_base_color(s, bs, theme);
-        let linked_ohlc = bs.volume_linked_ohlc.and_then(|id| match dataset.get(id) {
-            Some(SeriesData::Ohlc(o)) => Some((
-                o,
-                theme.financial.volume_bullish,
-                theme.financial.volume_bearish,
-            )),
-            _ => None,
+        let color = theme.map_or(Color::TRANSPARENT, |th| resolve_bar_base_color(s, bs, th));
+        let linked_ohlc = theme.and_then(|th| {
+            bs.volume_linked_ohlc.and_then(|id| match dataset.get(id) {
+                Some(SeriesData::Ohlc(o)) => {
+                    Some((o, th.financial.volume_bullish, th.financial.volume_bearish))
+                }
+                _ => None,
+            })
         });
         let x_range = layout.domain_range_for_pane(pane);
         let grouped_count = grouped_counts.get(&s.pane).copied().unwrap_or(1).max(1);
@@ -65,7 +128,7 @@ pub(super) fn render_stacked_or_grouped_bars(
             bar_series_width_and_offset(cols, bs, grouped_count, ordinal, (layout, x_range));
         emit_xy_bar_series(
             cols,
-            (s.pane, s.y_axis),
+            (s.pane, s.y_axis, s.id),
             XyBarDraw {
                 style: bs,
                 color,
@@ -79,10 +142,9 @@ pub(super) fn render_stacked_or_grouped_bars(
                 axis: ax,
             },
             &mut stack,
-            &mut rects,
+            &mut on_bar,
         );
     }
-    ctx.fill_rects_batch(rects);
 }
 
 struct BarStackAcc<'a> {
@@ -127,11 +189,11 @@ struct XyBarDraw<'a> {
 
 fn emit_xy_bar_series(
     cols: &XyColumns,
-    pane_axis: (PaneId, AxisId),
+    (pane_id, axis_id, series_id): (PaneId, AxisId, SeriesId),
     bar: XyBarDraw<'_>,
     target: PlotRenderTarget<'_>,
     stack: &mut BarStackAcc<'_>,
-    rects: &mut Vec<BatchRect>,
+    on_bar: &mut impl FnMut(EmittedBar),
 ) {
     let XyBarDraw {
         style: bs,
@@ -171,28 +233,49 @@ fn emit_xy_bar_series(
             }
         });
         let center = layout.x_scale.to_px(x, x_range) + x_offset;
-        let (v0, v1) = resolve_bar_interval(pane_axis, x, raw_y, bs, stack);
-        if horiz {
+        let (v0, v1) = resolve_bar_interval((pane_id, axis_id), x, raw_y, bs, stack);
+        let (rect, anchor_px) = if horiz {
             let x0 = ax.scale.to_px(v0, ax.y_range).clamp(left, right);
             let x1 = ax.scale.to_px(v1, ax.y_range).clamp(left, right);
-            rects.push(BatchRect {
-                x: x0.min(x1),
-                y: center - bar_w * 0.5,
-                w: (x1 - x0).abs().max(1.0),
-                h: bar_w,
-                color: bar_color,
-            });
+            let rx = x0.min(x1);
+            let rw = (x1 - x0).abs().max(1.0);
+            let tip_x = if raw_y >= 0.0 { rx + rw } else { rx };
+            (
+                BatchRect {
+                    x: rx,
+                    y: center - bar_w * 0.5,
+                    w: rw,
+                    h: bar_w,
+                    color: bar_color,
+                },
+                [tip_x, center],
+            )
         } else {
             let y0 = ax.scale.to_px(v0, ax.y_range).clamp(top, bot);
             let y1 = ax.scale.to_px(v1, ax.y_range).clamp(top, bot);
-            rects.push(BatchRect {
-                x: center - bar_w * 0.5,
-                y: y0.min(y1),
-                w: bar_w,
-                h: (y1 - y0).abs().max(1.0),
-                color: bar_color,
-            });
-        }
+            let ry = y0.min(y1);
+            let rh = (y1 - y0).abs().max(1.0);
+            let tip_y = if raw_y >= 0.0 { ry } else { ry + rh };
+            (
+                BatchRect {
+                    x: center - bar_w * 0.5,
+                    y: ry,
+                    w: bar_w,
+                    h: rh,
+                    color: bar_color,
+                },
+                [center, tip_y],
+            )
+        };
+        on_bar(EmittedBar {
+            pane: pane_id,
+            series: series_id,
+            index: i,
+            x_value: x,
+            y_value: raw_y,
+            rect,
+            anchor_px,
+        });
     }
 }
 

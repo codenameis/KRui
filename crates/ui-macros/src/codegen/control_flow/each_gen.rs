@@ -139,8 +139,8 @@ fn emit_each_reconcile(target: &EachReconcileTarget<'_>, body: &GeneratedBlock) 
             ::ui::__private::KeyedListOps {
                 mount: &mut |__tree, __ui_p, __ui_item_ref| {
                     let #loop_ident = *__ui_item_ref;
-                    let mut __ui_entry_state = { #(#bm)* #item_struct { #(#bfi,)* _ctx: ::std::marker::PhantomData } };
-                    #(#br)*
+                    let _ = &#loop_ident;
+                    let __ui_entry_state = { #(#bm)* #item_struct { #(#bfi,)* _ctx: ::std::marker::PhantomData } };
                     __ui_entry_state
                 },
                 update: &mut |__tree, __ui_entry_state, __ui_item_ref| { let #loop_ident = *__ui_item_ref; #(#br)* },

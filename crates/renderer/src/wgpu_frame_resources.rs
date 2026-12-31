@@ -408,6 +408,13 @@ pub(crate) struct RecordEnv<'a> {
     pub limits: GpuResourceLimits,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BlurUsageState {
+    #[default]
+    Unused,
+    UsedSinceTrim,
+}
+
 /// Reusable per-surface GPU buffers, `<canvas>` LRU cache, blur chain, and `PushLayer` pool.
 pub(crate) struct WgpuFrameResources {
     pub lean_buf: wgpu::Buffer,
@@ -438,6 +445,7 @@ pub(crate) struct WgpuFrameResources {
     pub(crate) pending_glyphs: bool,
     pub(crate) pending_glyph_damage: Vec<krui_ui_types::DamageRect>,
     pub(crate) damage_filter_scratch: Vec<Option<usize>>,
+    blur_usage: BlurUsageState,
 }
 
 impl WgpuFrameResources {
@@ -474,7 +482,36 @@ impl WgpuFrameResources {
             pending_glyphs: false,
             pending_glyph_damage: Vec::new(),
             damage_filter_scratch: Vec::new(),
+            blur_usage: BlurUsageState::Unused,
         }
+    }
+
+    pub(crate) fn mark_blur_used(&mut self) {
+        self.blur_usage = BlurUsageState::UsedSinceTrim;
+    }
+
+    pub(crate) fn take_used_blur_since_last_trim(&mut self) -> bool {
+        matches!(
+            std::mem::replace(&mut self.blur_usage, BlurUsageState::Unused),
+            BlurUsageState::UsedSinceTrim
+        )
+    }
+
+    pub(crate) fn prune_dead_caches(
+        &mut self,
+        device: &wgpu::Device,
+        keep_blur_targets: bool,
+    ) -> bool {
+        let mut freed = self.canvas_cache.prune_dead_weak() > 0;
+        if !keep_blur_targets && self.blur_targets.chain.is_some() {
+            self.blur_targets.destroy_idle();
+            self.invalidate_root_blur_bg();
+            freed = true;
+        }
+        if freed {
+            crate::gpu_context::poll_device_maintenance(device);
+        }
+        freed
     }
 
     pub(crate) fn begin_frame_resources(&mut self) {

@@ -46,6 +46,20 @@ impl DamageTracker {
         }
     }
 
+    /// Shrinks scratch snapshot buffers when idle without invalidating the active damage baseline.
+    pub(crate) fn trim_idle(&mut self) {
+        self.curr_snaps.clear();
+        self.curr_snaps.shrink_to_fit();
+        self.layer_stack.clear();
+        self.layer_stack.shrink_to_fit();
+        if self.prev_snaps.capacity() > 512
+            && self.prev_snaps.len().saturating_mul(4) < self.prev_snaps.capacity()
+        {
+            self.prev_snaps
+                .shrink_to(self.prev_snaps.len().saturating_mul(2).max(256));
+        }
+    }
+
     /// Marks the next frame as requiring full framebuffer refresh.
     pub fn invalidate_full(&mut self) {
         self.force_full = true;

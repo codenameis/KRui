@@ -14,7 +14,7 @@ use crate::frame_pacing::{
     IdleRedrawQuery, RetryBackoff, decide_idle_redraw, merge_deadline_control_flow,
     merge_resize_control_flow,
 };
-pub(crate) use host::{StandardWindowHost, apply_window_command_to_host};
+pub(crate) use host::StandardWindowHost;
 use krui_host_api::{
     ClipboardRequest, ColdBudget, HostInputEvent, HostedApp, InputOutcome, NextFrame,
     PlatformOutput, PollOutcome,
@@ -329,6 +329,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             flow,
             (!occluded && cold_pending).then_some(now + interval),
         );
+        let flow = merge_deadline_control_flow(flow, self.pacing.idle_trim_deadline());
         event_loop.set_control_flow(flow);
     }
 }

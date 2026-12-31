@@ -558,6 +558,17 @@ impl FontContext {
         self.missing_chars.insert(ch);
         None
     }
+
+    pub(crate) fn trim_idle_caches(&mut self) {
+        self.glyph_bitmap_cache.trim_to_warm_floor();
+        self.glyph_metrics_cache.trim_to_warm_floor();
+        if self.cmap_cache.len() > 2_048 {
+            while self.cmap_cache.len() > 1_024 {
+                evict_half(&mut self.cmap_cache);
+            }
+            self.cmap_cache.shrink_to_fit();
+        }
+    }
 }
 
 struct MissingCharQuery<'a> {

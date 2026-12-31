@@ -32,12 +32,13 @@ mod gpu_context;
 #[cfg(feature = "gpu")]
 mod gradient_lut_cache;
 mod hot_path_counters;
-#[cfg(feature = "gpu")]
+#[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
 mod hybrid;
 #[cfg(feature = "gpu")]
 mod image_cache;
 #[cfg(feature = "gpu")]
 mod lean_instance;
+mod png_export;
 #[cfg(feature = "gpu")]
 mod presenter;
 mod radii;
@@ -61,6 +62,7 @@ mod tessellate_canvas_grad;
 mod tessellate_primitives;
 #[cfg(feature = "gpu")]
 mod tessellate_vertex;
+#[cfg(feature = "cpu-fallback")]
 mod tiny_skia_backend;
 #[cfg(feature = "gpu")]
 mod wgpu_backend;
@@ -113,6 +115,7 @@ pub use presenter::{SurfacePresenterConfig, WindowSurfacePresenter, select_prese
 pub use sdf_instance::SdfQuadInstance;
 #[cfg(feature = "gpu")]
 pub use tessellate::GpuVertex;
+#[cfg(feature = "cpu-fallback")]
 pub use tiny_skia_backend::{
     DamagedRenderReport, TinySkiaRenderer, convert_packed_rgba8_to_rgb565_le_dithered,
     convert_rgba8_to_rgb565_le_dithered,

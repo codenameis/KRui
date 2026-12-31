@@ -25,8 +25,9 @@ http-assets = ["dep:krui-assets", "krui-assets/http"]
 web-dom = ["dep:krui-web"]
 web = ["web-dom"]
 native = ["dep:krui-native", "dep:krui-host-api", "dep:krui-scene", "dep:krui-ui-reactive", "dep:krui-signals", "krui-native/system-fonts"]
-desktop = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "krui-winit/gpu", "dep:krui-winit"]
-desktop-lite = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "dep:krui-winit"]
+desktop = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "krui-winit/gpu", "krui-winit/cpu-fallback", "dep:krui-winit"]
+desktop-gpu = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "krui-winit/gpu", "dep:krui-winit"]
+desktop-lite = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "krui-winit/cpu-fallback", "dep:krui-winit"]
 tray = ["desktop", "krui-winit/tray"]
 
 [dependencies]
@@ -174,6 +175,23 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[profile.slim]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.slim.package.tiny-skia]
+opt-level = "z"
+
+[profile.slim.package.tiny-skia-path]
+opt-level = "z"
+
+[profile.slim.package.swash]
+opt-level = "z"
 
 [profile.wasm-release]
 inherits = "release"

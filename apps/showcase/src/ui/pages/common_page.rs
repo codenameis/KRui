@@ -1,11 +1,12 @@
+use crate::{ActiveShowcaseTheme, ShowcaseRuntimeFlags};
 use krui::controls::standard::{
     UiAppBar, UiButton, UiCheckboxField, UiDescriptionList, UiDrawerSheet, UiDropdownMenu,
     UiItemList, UiModalDialog, UiNavSidebar, UiProgressBar, UiRadioGroup, UiRichCallout,
     UiSegmentedGroup, UiSelectPicker, UiStatusBadge, UiSurfaceCard, UiSwitchToggle, UiTabBar,
     UiTextArea, UiTextBlock, UiTextField,
 };
-use krui::controls::themes::{BuiltInTheme, CommonDefaultTheme, SLOT_COMMON_THEME};
-use ui::{StylesheetSlot, View};
+use krui::controls::themes::{BuiltInTheme, SLOT_COMMON_THEME};
+use ui::{StylesheetSlot, Use, View};
 
 #[derive(Clone, Debug)]
 struct SwitchPair {
@@ -78,7 +79,7 @@ struct CommonState {
 impl Default for CommonState {
     fn default() -> Self {
         Self {
-            active_theme: 0,
+            active_theme: crate::active_showcase_theme_index(),
             click_count: 0,
             segmented_idx: 1,
             tab_idx: 0,
@@ -119,7 +120,8 @@ impl CommonState {
 
 #[derive(View)]
 pub struct CommonPage {
-    theme_sheet: StylesheetSlot<CommonDefaultTheme>,
+    runtime: Use<ShowcaseRuntimeFlags>,
+    theme_sheet: StylesheetSlot<ActiveShowcaseTheme>,
     state: CommonState,
     switches: SwitchPair,
     chrome: ChromeFlags,
@@ -128,22 +130,31 @@ pub struct CommonPage {
 }
 
 impl CommonPage {
+    fn apply_theme(&mut self, theme: BuiltInTheme, idx: u8) {
+        self.state.active_theme = idx;
+        self.runtime.set_active_theme(theme);
+        self.theme_sheet.set(SLOT_COMMON_THEME, theme.css());
+        #[cfg(feature = "charts")]
+        {
+            let scheme = if self.runtime.is_dark_mode() {
+                krui::ColorScheme::Dark
+            } else {
+                krui::ColorScheme::Light
+            };
+            crate::chart_bridge::sync_showcase_theme(theme, scheme);
+        }
+    }
+
     fn select_m3(&mut self) {
-        self.state.active_theme = 0;
-        self.theme_sheet
-            .set(SLOT_COMMON_THEME, BuiltInTheme::Material3Expressive.css());
+        self.apply_theme(BuiltInTheme::Material3Expressive, 0);
     }
 
     fn select_tailwind(&mut self) {
-        self.state.active_theme = 1;
-        self.theme_sheet
-            .set(SLOT_COMMON_THEME, BuiltInTheme::TailwindCss.css());
+        self.apply_theme(BuiltInTheme::TailwindCss, 1);
     }
 
     fn select_glass(&mut self) {
-        self.state.active_theme = 2;
-        self.theme_sheet
-            .set(SLOT_COMMON_THEME, BuiltInTheme::LiquidGlass.css());
+        self.apply_theme(BuiltInTheme::LiquidGlass, 2);
     }
 
     fn on_button_press(&mut self) {

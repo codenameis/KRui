@@ -1,7 +1,7 @@
 //! Chrome Layer tooltip formatting, docked summary builder, legend items, and edge-flip layout.
 
 use crate::data::{ChartDataset, SeriesData};
-use crate::hit_test::nearest_index_ordered;
+use crate::decimate::nearest_index_ordered;
 use crate::ids::{ScaleKind, StrokeColor, VisibilityMode};
 use crate::pane::ChartSpec;
 use crate::scale::format_tick_value;

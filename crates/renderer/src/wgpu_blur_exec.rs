@@ -28,6 +28,7 @@ pub(crate) fn prepare_blur_resources(
     if res.segment.blur_count == 0 {
         return;
     }
+    res.mark_blur_used();
     if res
         .blur_targets
         .needs_rebuild((vw, vh), res.segment.blur_count)

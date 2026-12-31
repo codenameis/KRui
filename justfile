@@ -75,3 +75,35 @@ targets:
 # Run before PR merge
 merge-gate: verify deny targets mutants
     cargo bench --workspace --no-run
+
+# Cross-platform slim GPU-only build using stable Rust (`opt-level = "z"`, no CPU fallback)
+[unix]
+build-slim-stable:
+    cargo build --profile slim --no-default-features --features desktop-slim -p krui-showcase --bin krui-showcase
+    cargo build --profile slim --no-default-features --features desktop-gpu --example hello_world
+    @ls -lh target/slim/krui-showcase target/slim/examples/hello_world
+
+[windows]
+build-slim-stable:
+    cargo build --profile slim --no-default-features --features desktop-slim -p krui-showcase --bin krui-showcase
+    cargo build --profile slim --no-default-features --features desktop-gpu,gpu-dx12 --example hello_world
+    @Get-Item "target/slim/krui-showcase.exe", "target/slim/examples/hello_world.exe" | Select-Object Name, Length | Format-Table -AutoSize
+
+# Distribution-only slim GPU-only build via Nightly `-Z build-std` (`panic=immediate-abort`)
+[unix]
+build-slim:
+    @if ! rustup component list --installed --toolchain nightly 2>/dev/null | grep -q '^rust-src'; then echo "ERROR: run 'rustup component add rust-src --toolchain nightly'"; exit 1; fi
+    @host=$(rustc -vV | sed -n 's/^host: //p'); \
+    RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort -Z location-detail=none" cargo +nightly build --profile slim --target "$host" -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --no-default-features --features desktop-slim -p krui-showcase --bin krui-showcase && \
+    RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort -Z location-detail=none" cargo +nightly build --profile slim --target "$host" -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --no-default-features --features desktop-gpu --example hello_world && \
+    ls -lh "target/$host/slim/krui-showcase" "target/$host/slim/examples/hello_world"
+
+[windows]
+build-slim:
+    @if (-not ((rustup component list --installed --toolchain nightly) -match '^rust-src')) { Write-Error "Run: rustup component add rust-src --toolchain nightly"; exit 1 }
+    @$env:RUSTFLAGS = "-C target-feature=+crt-static -Zunstable-options -Cpanic=immediate-abort -Z location-detail=none"; \
+    cargo +nightly build --profile slim --target x86_64-pc-windows-msvc -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --no-default-features --features desktop-slim -p krui-showcase --bin krui-showcase; \
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; \
+    cargo +nightly build --profile slim --target x86_64-pc-windows-msvc -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --no-default-features --features desktop-gpu,gpu-dx12 --example hello_world; \
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; \
+    Get-Item "target/x86_64-pc-windows-msvc/slim/krui-showcase.exe", "target/x86_64-pc-windows-msvc/slim/examples/hello_world.exe" | Select-Object Name, Length | Format-Table -AutoSize

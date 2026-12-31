@@ -36,16 +36,17 @@ pub use krui_native::{self as native, NativeApp, NativeAppBuilder, ViewTreeBridg
 #[cfg(feature = "web-dom")]
 pub use krui_web as web;
 #[cfg(all(
-    any(feature = "desktop", feature = "desktop-lite"),
+    any(feature = "desktop", feature = "desktop-gpu", feature = "desktop-lite"),
     not(target_arch = "wasm32")
 ))]
 mod desktop;
 #[cfg(all(
-    any(feature = "desktop", feature = "desktop-lite"),
+    any(feature = "desktop", feature = "desktop-gpu", feature = "desktop-lite"),
     not(target_arch = "wasm32")
 ))]
 pub use desktop::{
-    launch, launch_with_title, renderer_config_from_env, run_headless, try_launch_with_title,
+    launch, launch_with_title, launch_with_title_and_hooks, renderer_config_from_env, run_headless,
+    try_launch_with_title, try_launch_with_title_and_hooks,
 };
 #[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
 mod web_launch;
@@ -55,7 +56,12 @@ pub use web_launch::{launch, launch_with_title};
 #[cfg(all(feature = "http-assets", not(target_arch = "wasm32")))]
 pub use krui_assets::HttpAssetLoader;
 #[cfg(all(
-    any(feature = "desktop", feature = "desktop-lite", feature = "http-assets"),
+    any(
+        feature = "desktop",
+        feature = "desktop-gpu",
+        feature = "desktop-lite",
+        feature = "http-assets"
+    ),
     not(target_arch = "wasm32")
 ))]
 pub use krui_assets::{CompositeAssetLoader, FsAssetLoader, validate_external_file_path};
@@ -126,18 +132,21 @@ pub use krui_style::{
 pub use krui_web::MockDomBackend;
 #[cfg(feature = "web-dom")]
 pub use krui_web::{DomBackend, DomMutation, DomNodeId, WebDomTree, WebDomTreeBridge};
-#[cfg(any(feature = "desktop", feature = "desktop-lite"))]
+#[cfg(any(feature = "desktop", feature = "desktop-gpu", feature = "desktop-lite"))]
 pub use krui_winit::{
     AnimationActivity, AppIcon, AppIconError, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState,
     CloseBehavior, EngineSession, FrameTelemetry, HeadlessStepConfig, IdlePacingInput,
-    KruiMultiWindowEvent, KruiWinitEvent, MultiWindowApp, SoftbufferPresenter, TrayClickButton,
-    TrayConfig, TrayEvent, TrayIdleState, TrayMenuItem, WindowCommand, WindowEventHooks,
-    WindowOptions, WindowSpec, WinitTextInputHost, WinitWakeHandle,
-    compute_paced_idle_control_flow, get_clipboard_text, ime_event_from_winit,
-    key_info_from_logical_key, key_info_from_winit, monitor_refresh_interval,
-    pack_premultiplied_rgba_to_softbuffer_u32, resolve_close_request_command, run_app_window,
-    run_app_window_with_hooks, run_app_window_with_options, set_clipboard_text,
-    sync_ime_output_to_host, sync_window_ime_cursor_area, touch_phase_from_winit,
+    KruiMultiWindowEvent, KruiWinitEvent, MultiWindowApp, TrayClickButton, TrayConfig, TrayEvent,
+    TrayIdleState, TrayMenuItem, WindowCommand, WindowEventHooks, WindowOptions, WindowSpec,
+    WinitTextInputHost, WinitWakeHandle, compute_paced_idle_control_flow, get_clipboard_text,
+    ime_event_from_winit, key_info_from_logical_key, key_info_from_winit, monitor_refresh_interval,
+    resolve_close_request_command, run_app_window, run_app_window_with_hooks,
+    run_app_window_with_options, set_clipboard_text, sync_ime_output_to_host,
+    sync_window_ime_cursor_area, touch_phase_from_winit,
 };
+#[cfg(any(feature = "desktop", feature = "desktop-gpu"))]
+pub use krui_winit::{GpuMesh3dConfig, GpuMesh3dFrame, GpuMesh3dViewport, GpuMeshBufferSlice};
+#[cfg(any(feature = "desktop", feature = "desktop-lite"))]
+pub use krui_winit::{SoftbufferPresenter, pack_premultiplied_rgba_to_softbuffer_u32};
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio;

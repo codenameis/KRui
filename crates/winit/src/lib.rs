@@ -30,6 +30,8 @@ pub mod session;
 pub mod softbuffer_presenter;
 pub mod tray;
 pub mod tray_host;
+#[cfg(feature = "gpu")]
+pub mod viewport3d;
 pub mod window_loop;
 
 pub use app_icon::{AppIcon, AppIconError, CloseBehavior, MAX_ICON_DIMENSION};
@@ -51,6 +53,7 @@ pub use launch::{
 };
 pub use multi_window::{KruiMultiWindowEvent, MultiWindowApp, WindowSpec};
 pub use session::{EngineSession, FrameTelemetry};
+#[cfg(feature = "cpu-fallback")]
 pub use softbuffer_presenter::{SoftbufferPresenter, pack_premultiplied_rgba_to_softbuffer_u32};
 pub use tray::{
     TrayClickButton, TrayConfig, TrayEvent, TrayMenuItem, WindowCommand, WindowOptions,
@@ -58,3 +61,5 @@ pub use tray::{
 };
 #[cfg(feature = "tray")]
 pub use tray_host::build_native_menu;
+#[cfg(feature = "gpu")]
+pub use viewport3d::{GpuMesh3dConfig, GpuMesh3dFrame, GpuMesh3dViewport, GpuMeshBufferSlice};

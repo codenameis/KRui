@@ -109,6 +109,58 @@ impl<K: Eq + Hash, V: Clone> BoundedLruCache<K, V> {
         let warm_floor = (cap / 4).max(128).min(cap);
         self.set_capacity(warm_floor);
         self.set_capacity(cap);
+        self.compact_storage();
+    }
+
+    fn compact_storage(&mut self) {
+        if self.nodes.capacity() <= 256 || self.len.saturating_mul(4) >= self.nodes.capacity() {
+            return;
+        }
+        let target_cap = self.len.saturating_mul(2).max(64);
+        let mut new_nodes: Vec<Option<LruNode<K, V>>> = Vec::with_capacity(target_cap);
+        let mut new_buckets: HashMap<u64, BucketSlot, BuildHasherDefault<U64PassThroughHasher>> =
+            HashMap::with_capacity_and_hasher(target_cap, BuildHasherDefault::default());
+        let mut cur = self.head;
+        let mut prev_new: Option<usize> = None;
+        while let Some(old_idx) = cur {
+            let Some(mut node) = self.nodes[old_idx].take() else {
+                break;
+            };
+            cur = node.next;
+            let new_idx = new_nodes.len();
+            node.prev = prev_new;
+            node.next = None;
+            if let Some(p) = prev_new
+                && let Some(pn) = new_nodes[p].as_mut()
+            {
+                pn.next = Some(new_idx);
+            }
+            let hash = node.hash;
+            new_nodes.push(Some(node));
+            match new_buckets.get_mut(&hash) {
+                None => {
+                    new_buckets.insert(hash, BucketSlot::One(new_idx));
+                }
+                Some(slot) => {
+                    let prev_slot = std::mem::replace(slot, BucketSlot::Many(Vec::new()));
+                    match prev_slot {
+                        BucketSlot::One(old) => *slot = BucketSlot::Many(vec![old, new_idx]),
+                        BucketSlot::Many(mut list) => {
+                            list.push(new_idx);
+                            *slot = BucketSlot::Many(list);
+                        }
+                    }
+                }
+            }
+            prev_new = Some(new_idx);
+        }
+        self.nodes = new_nodes;
+        self.buckets = new_buckets;
+        self.free.clear();
+        self.free.shrink_to_fit();
+        self.head = (!self.nodes.is_empty()).then_some(0);
+        self.tail = prev_new;
+        self.len = self.nodes.len();
     }
 
     pub(crate) fn set_capacity(&mut self, cap: usize) {
@@ -416,5 +468,31 @@ mod tests {
         assert_eq!(cache.capacity, 8);
         assert_eq!(cache.peek(&99), Some(&990));
         assert_eq!(cache.peek(&0), None);
+    }
+
+    #[test]
+    fn trim_to_warm_floor_compacts_storage_and_preserves_lru_order() {
+        let mut cache: BoundedLruCache<u32, u32> = BoundedLruCache::with_capacity(1_024);
+        for i in 0..800 {
+            cache.insert(i, i * 3);
+        }
+        let before_cap = cache.nodes.capacity();
+        assert!(before_cap >= 800);
+        cache.set_capacity(32);
+        cache.trim_to_warm_floor();
+        assert_eq!(cache.len(), 32);
+        assert!(
+            cache.nodes.capacity() < before_cap / 2,
+            "expected compacted capacity: {before_cap} -> {}",
+            cache.nodes.capacity()
+        );
+        assert_eq!(cache.get_and_touch(&799), Some(799 * 3));
+        assert_eq!(cache.peek(&768), Some(&(768 * 3)));
+        assert_eq!(cache.peek(&767), None);
+        // Evicting next item must remove 768 (oldest) while keeping 799 (most recently touched).
+        cache.insert(999, 999);
+        assert_eq!(cache.peek(&768), None);
+        assert_eq!(cache.peek(&799), Some(&(799 * 3)));
+        assert_eq!(cache.peek(&999), Some(&999));
     }
 }

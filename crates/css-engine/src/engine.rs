@@ -18,6 +18,7 @@ use std::cell::RefCell;
 
 const UA_SHARED_CSS: &str = include_str!("../ua/ua_shared.css");
 const UA_UNSTYLED_CSS: &str = include_str!("../ua/unstyled.css");
+const MAX_ENGINE_DIAGNOSTICS: usize = 256;
 
 /// Pure-Rust CSS engine owning mirrored DOM state, cascading stylesheets, and computed styles.
 pub struct CssEngine {
@@ -133,13 +134,22 @@ impl CssEngine {
         }
     }
 
+    fn push_diagnostics(&self, incoming: &[CssDiagnostic]) {
+        if incoming.is_empty() {
+            return;
+        }
+        let mut guard = self.diagnostics.borrow_mut();
+        let remaining = MAX_ENGINE_DIAGNOSTICS.saturating_sub(guard.len());
+        if remaining == 0 {
+            return;
+        }
+        let take = incoming.len().min(remaining);
+        guard.extend(incoming.iter().take(take).cloned());
+    }
+
     pub fn add_stylesheet(&mut self, origin: StyleSheetOrigin, css: &str) -> StyleSheetHandle {
         let parsed = parse_stylesheet(css, origin, &mut self.atoms);
-        if !parsed.diagnostics.is_empty() {
-            self.diagnostics
-                .borrow_mut()
-                .extend(parsed.diagnostics.iter().cloned());
-        }
+        self.push_diagnostics(&parsed.diagnostics);
         let handle = StyleSheetHandle(self.next_sheet_id);
         self.next_sheet_id = self.next_sheet_id.saturating_add(1);
         self.rules.sheets.push(SheetEntry {
@@ -161,11 +171,7 @@ impl CssEngine {
         };
         let origin = self.rules.sheets[pos].origin;
         let parsed = parse_stylesheet(css, origin, &mut self.atoms);
-        if !parsed.diagnostics.is_empty() {
-            self.diagnostics
-                .borrow_mut()
-                .extend(parsed.diagnostics.iter().cloned());
-        }
+        self.push_diagnostics(&parsed.diagnostics);
         let root_vars_only = origin == StyleSheetOrigin::Author
             && !self.restyle.all_dirty
             && crate::restyle::fast_paths::is_root_custom_props_only_diff(
@@ -215,11 +221,7 @@ impl CssEngine {
         let mut handles = Vec::with_capacity(sheets.len());
         for css in sheets {
             let parsed = parse_stylesheet(css, StyleSheetOrigin::Author, &mut self.atoms);
-            if !parsed.diagnostics.is_empty() {
-                self.diagnostics
-                    .borrow_mut()
-                    .extend(parsed.diagnostics.iter().cloned());
-            }
+            self.push_diagnostics(&parsed.diagnostics);
             let handle = StyleSheetHandle(self.next_sheet_id);
             self.next_sheet_id = self.next_sheet_id.saturating_add(1);
             parsed_list.push(parsed);
@@ -271,5 +273,27 @@ impl CssEngine {
 impl CssEngine {
     pub(crate) fn atom_str(&self, id: crate::atoms::AtomId) -> &str {
         self.atoms.as_str(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_diagnostics_are_capped_across_repeated_stylesheet_swaps() {
+        let mut engine = CssEngine::new(DeviceConfig::default());
+        let bad_css = ".a { unknown-prop-1: foo; unknown-prop-2: bar; }";
+        let handle = engine.add_stylesheet(StyleSheetOrigin::Author, bad_css);
+        for _ in 0..300 {
+            assert!(engine.replace_stylesheet(handle, bad_css));
+        }
+        let diags = engine.take_diagnostics();
+        assert!(
+            diags.len() <= MAX_ENGINE_DIAGNOSTICS,
+            "diagnostics must stay bounded, got {}",
+            diags.len()
+        );
+        assert!(engine.take_diagnostics().is_empty());
     }
 }

@@ -4,6 +4,7 @@ mod non_cartesian;
 use self::non_cartesian::hit_test_non_cartesian;
 
 use crate::data::{ChartDataset, SeriesData};
+use crate::decimate::nearest_index_ordered;
 use crate::ids::{SeriesId, TooltipTrigger};
 use crate::pane::ComputedChartLayout;
 use crate::style::SeriesStyle;
@@ -50,36 +51,6 @@ fn screen_anchor_for(layout: &ComputedChartLayout, dom_px: f32, val_px: f32) -> 
 /// linear finite scan when `xs` is unsorted or contains non-finite values.
 pub fn nearest_sorted_index(xs: &[f64], target_x: f64) -> Option<usize> {
     nearest_index_ordered(xs, crate::data::is_monotonic_finite(xs), target_x)
-}
-
-pub(crate) fn nearest_index_ordered(
-    xs: &[f64],
-    is_sorted_finite: bool,
-    target_x: f64,
-) -> Option<usize> {
-    if xs.is_empty() || !target_x.is_finite() {
-        return None;
-    }
-    if !is_sorted_finite {
-        return xs
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| v.is_finite())
-            .min_by(|(_, a), (_, b)| (*a - target_x).abs().total_cmp(&(*b - target_x).abs()))
-            .map(|(i, _)| i);
-    }
-    let pos = xs.partition_point(|&v| v < target_x);
-    if pos == 0 {
-        return Some(0);
-    }
-    if pos >= xs.len() {
-        return Some(xs.len() - 1);
-    }
-    if (xs[pos] - target_x).abs() < (target_x - xs[pos - 1]).abs() {
-        Some(pos)
-    } else {
-        Some(pos - 1)
-    }
 }
 
 fn hit_test_axis_x(
@@ -294,7 +265,79 @@ fn hit_test_item_or_axis(
     if let Some(hm) = hit_test_heatmap_2d(spec, dataset, layout, pane, cursor_px, target_x) {
         return Some(hm);
     }
+    let has_xy_bars = spec.series.iter().any(|s| {
+        s.pane == pane.id
+            && s.visibility.is_visible()
+            && matches!(
+                (&s.style, dataset.get(s.id)),
+                (SeriesStyle::Bar(_), Some(SeriesData::Xy(_)))
+            )
+    });
+    if has_xy_bars {
+        return hit_test_bar_rects(spec, dataset, layout, pane, cursor_px);
+    }
     hit_test_nearest_point(spec, dataset, layout, pane, cursor_px)
+}
+
+fn hit_test_bar_rects(
+    spec: &crate::pane::ChartSpec,
+    dataset: &ChartDataset,
+    layout: &ComputedChartLayout,
+    pane: &crate::pane::PaneRects,
+    cursor_px: [f32; 2],
+) -> Option<HoverHit> {
+    let bars = crate::render_bars_candles::collect_bar_hit_rects(spec, dataset, layout, pane.id);
+    if bars.is_empty() {
+        return None;
+    }
+    // Pass 1: exact rect containment (topmost bar wins).
+    for b in bars.iter().rev() {
+        let r = b.rect;
+        if cursor_px[0] >= r.x - 1.0
+            && cursor_px[0] <= r.x + r.width + 1.0
+            && cursor_px[1] >= r.y - 1.0
+            && cursor_px[1] <= r.y + r.height + 1.0
+        {
+            return Some(HoverHit {
+                pane: b.pane,
+                series: b.series,
+                index: b.index,
+                x_value: b.x_value,
+                y_value: b.y_value,
+                anchor_px: b.anchor_px,
+            });
+        }
+    }
+    // Pass 2: nearest bar rect edge, preferring bars spanning the cursor along the domain axis.
+    let horiz = layout.orientation.is_horizontal();
+    let max_edge_d2 = 28.0_f32 * 28.0_f32;
+    let mut best_span: Option<(f32, &crate::render_bars_candles::BarHitCandidate)> = None;
+    let mut best_any: Option<(f32, &crate::render_bars_candles::BarHitCandidate)> = None;
+    for b in &bars {
+        let r = b.rect;
+        let cx = cursor_px[0].clamp(r.x, r.x + r.width);
+        let cy = cursor_px[1].clamp(r.y, r.y + r.height);
+        let d2 = (cursor_px[0] - cx).powi(2) + (cursor_px[1] - cy).powi(2);
+        let in_span = if horiz {
+            cursor_px[1] >= r.y - 1.0 && cursor_px[1] <= r.y + r.height + 1.0
+        } else {
+            cursor_px[0] >= r.x - 1.0 && cursor_px[0] <= r.x + r.width + 1.0
+        };
+        if in_span && best_span.is_none_or(|(bd, _)| d2 < bd) {
+            best_span = Some((d2, b));
+        }
+        if d2 <= max_edge_d2 && best_any.is_none_or(|(bd, _)| d2 < bd) {
+            best_any = Some((d2, b));
+        }
+    }
+    best_span.or(best_any).map(|(_, b)| HoverHit {
+        pane: b.pane,
+        series: b.series,
+        index: b.index,
+        x_value: b.x_value,
+        y_value: b.y_value,
+        anchor_px: b.anchor_px,
+    })
 }
 
 fn hit_test_heatmap_2d(
@@ -368,4 +411,128 @@ fn sample_heatmap_2d_hit(
             ax.scale.to_px(row as f64, ax.y_range),
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::XyColumns;
+    use crate::ids::{AxisId, BarMode, ChartOrientation, PaneId, VisibilityMode};
+    use crate::pane::{ChartPaneSpec, ChartSpec, YAxisSpec, compute_chart_layout_for_viewport};
+    use crate::style::{BarStyle, SeriesSpec};
+    use crate::viewport::ViewportState;
+    use krui_ui_types::Size;
+
+    #[test]
+    fn grouped_bar_hit_test_picks_exact_bar_body_not_shortest_neighbor() {
+        let xs = vec![0.0, 1.0];
+        let mut ds = ChartDataset::new();
+        let s0 = ds.push_series(SeriesData::Xy(XyColumns::new(xs.clone(), vec![90.0, 40.0])));
+        let s1 = ds.push_series(SeriesData::Xy(XyColumns::new(xs.clone(), vec![55.0, 70.0])));
+        let s2 = ds.push_series(SeriesData::Xy(XyColumns::new(xs, vec![20.0, 85.0])));
+        let bar_spec = |id, pal| SeriesSpec {
+            id,
+            name: format!("S{}", id.0),
+            pane: PaneId::new(0),
+            y_axis: AxisId::new(0),
+            visibility: VisibilityMode::Visible,
+            palette_index: pal,
+            style: SeriesStyle::Bar(BarStyle {
+                mode: BarMode::Grouped,
+                width_ratio: 0.8,
+                ..BarStyle::default()
+            }),
+        };
+        let spec = ChartSpec {
+            panes: vec![ChartPaneSpec {
+                id: PaneId::new(0),
+                title: "bars".into(),
+                weight: 1.0,
+                y_axes: vec![YAxisSpec::default()],
+            }],
+            series: vec![bar_spec(s0, 0), bar_spec(s1, 1), bar_spec(s2, 2)],
+            x_categories: vec!["A".into(), "B".into()],
+            tooltip_trigger: TooltipTrigger::Item,
+            ..ChartSpec::default()
+        };
+        let mut vp = ViewportState::default();
+        vp.sync_full_domain(crate::viewport::compute_full_x_domain(
+            &spec.series,
+            &ds,
+            &spec.x_categories,
+        ));
+        let layout = compute_chart_layout_for_viewport(&spec, &ds, &vp, Size::new(480.0, 320.0));
+        let rects =
+            crate::render_bars_candles::collect_bar_hit_rects(&spec, &ds, &layout, PaneId::new(0));
+        let theme = ChartTheme::light();
+        for expected in &rects {
+            // Click near the bottom of each bar body (where top-center distance fails).
+            let pt = [
+                expected.rect.x + expected.rect.width * 0.5,
+                expected.rect.y + expected.rect.height * 0.85,
+            ];
+            let hit = hit_test_chart(&spec, &ds, &layout, pt, &theme).expect("bar hit");
+            assert_eq!(hit.series, expected.series);
+            assert_eq!(hit.index, expected.index);
+        }
+    }
+
+    #[test]
+    fn stacked_bar_hit_test_distinguishes_segments_vertical_and_horizontal() {
+        for orient in [ChartOrientation::Vertical, ChartOrientation::Horizontal] {
+            let mut ds = ChartDataset::new();
+            let s0 = ds.push_series(SeriesData::Xy(XyColumns::new(vec![0.0], vec![40.0])));
+            let s1 = ds.push_series(SeriesData::Xy(XyColumns::new(vec![0.0], vec![60.0])));
+            let bar_spec = |id| SeriesSpec {
+                id,
+                name: format!("S{}", id.0),
+                pane: PaneId::new(0),
+                y_axis: AxisId::new(0),
+                visibility: VisibilityMode::Visible,
+                palette_index: id.0 as usize,
+                style: SeriesStyle::Bar(BarStyle {
+                    mode: BarMode::Stacked,
+                    width_ratio: 0.7,
+                    ..BarStyle::default()
+                }),
+            };
+            let spec = ChartSpec {
+                panes: vec![ChartPaneSpec {
+                    id: PaneId::new(0),
+                    title: "stack".into(),
+                    weight: 1.0,
+                    y_axes: vec![YAxisSpec::default()],
+                }],
+                series: vec![bar_spec(s0), bar_spec(s1)],
+                x_categories: vec!["Q1".into()],
+                orientation: orient,
+                tooltip_trigger: TooltipTrigger::Item,
+                ..ChartSpec::default()
+            };
+            let mut vp = ViewportState::default();
+            vp.sync_full_domain(crate::viewport::compute_full_x_domain(
+                &spec.series,
+                &ds,
+                &spec.x_categories,
+            ));
+            let layout =
+                compute_chart_layout_for_viewport(&spec, &ds, &vp, Size::new(400.0, 300.0));
+            let rects = crate::render_bars_candles::collect_bar_hit_rects(
+                &spec,
+                &ds,
+                &layout,
+                PaneId::new(0),
+            );
+            assert_eq!(rects.len(), 2);
+            let theme = ChartTheme::light();
+            for expected in &rects {
+                let pt = [
+                    expected.rect.x + expected.rect.width * 0.5,
+                    expected.rect.y + expected.rect.height * 0.5,
+                ];
+                let hit = hit_test_chart(&spec, &ds, &layout, pt, &theme).expect("segment hit");
+                assert_eq!(hit.series, expected.series);
+            }
+        }
+    }
 }

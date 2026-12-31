@@ -49,6 +49,38 @@ pub fn visible_index_range(xs: &[f64], min_x: f64, max_x: f64) -> Range<usize> {
     visible_index_range_ordered(xs, crate::data::is_monotonic_finite(xs), min_x, max_x)
 }
 
+/// Binary searches sorted finite `xs` for the closest index to `target_x`, falling back to a
+/// linear finite scan when `xs` is unsorted or contains non-finite values.
+pub(crate) fn nearest_index_ordered(
+    xs: &[f64],
+    is_sorted_finite: bool,
+    target_x: f64,
+) -> Option<usize> {
+    if xs.is_empty() || !target_x.is_finite() {
+        return None;
+    }
+    if !is_sorted_finite {
+        return xs
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.is_finite())
+            .min_by(|(_, a), (_, b)| (*a - target_x).abs().total_cmp(&(*b - target_x).abs()))
+            .map(|(i, _)| i);
+    }
+    let pos = xs.partition_point(|&v| v < target_x);
+    if pos == 0 {
+        return Some(0);
+    }
+    if pos >= xs.len() {
+        return Some(xs.len() - 1);
+    }
+    if (xs[pos] - target_x).abs() < (target_x - xs[pos - 1]).abs() {
+        Some(pos)
+    } else {
+        Some(pos - 1)
+    }
+}
+
 /// Projects `(xs, ys)` within `vis` directly into `scratch.points` split into finite `poly_runs`,
 /// using pixel-column Min-Max decimation when density exceeds horizontal pixel resolution.
 pub fn decimate_xy_to_scratch(

@@ -103,7 +103,8 @@ pub use scale::{Domain, PixelRange, Scale, format_tick_value, generate_ticks};
 pub use scratch::{MergedOhlc, RenderScratch};
 pub use shader3d_wgsl::{
     CHART_3D_UNIFORM_BYTES, CHART_3D_VERTEX_STRIDE, CHART_3D_WGSL, Chart3dGpuMesh,
-    Chart3dGpuVertex, Chart3dPassKind, Chart3dThemeTone, pack_chart3d_uniforms,
+    Chart3dGpuVertex, Chart3dPassKind, Chart3dThemeTone, chart3d_vertices_as_bytes,
+    pack_chart3d_uniforms,
 };
 pub use style::{
     AreaStyle, BandStyle, BarStyle, CandleStyleConfig, EventMarker, HeatmapStyle, LineStyle,

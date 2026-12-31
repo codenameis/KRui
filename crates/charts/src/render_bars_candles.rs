@@ -1,6 +1,7 @@
 //! Financial `Candle` (`Solid`/`Hollow`/`HeikinAshi`), grouped/stacked `Bar`, and `Heatmap`.
 
 mod bars;
+pub(crate) use self::bars::{BarHitCandidate, collect_bar_hit_rects};
 
 use crate::data::{ChartDataset, OhlcColumns, SeriesData};
 use crate::decimate::{decimate_ohlc_buckets, visible_index_range_ordered};

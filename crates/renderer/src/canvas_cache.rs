@@ -2,6 +2,7 @@
 //! vector paths avoid CPU `lyon` re-tessellation on subsequent frames and stay ABA-safe via `Weak`.
 
 use crate::tessellate::{GpuVertex, StandaloneCanvasSpec, tessellate_canvas_commands_standalone};
+#[cfg(feature = "cpu-fallback")]
 use crate::tiny_skia_backend::tiny_skia_canvas::rasterize_canvas_batch_to_decoded;
 use krui_scene::GpuResourceLimits;
 use krui_style::Affine2;
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 const MAX_CANVAS_CACHE_ENTRIES: usize = 64;
+#[cfg(feature = "cpu-fallback")]
 const MAX_CLIPPED_RASTER_ENTRIES: usize = 32;
 const MAX_CANVAS_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -44,6 +46,7 @@ struct CachedCanvasEntry {
     last_used_tick: u64,
 }
 
+#[cfg(feature = "cpu-fallback")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct ClippedRasterKey {
     commands_len: usize,
@@ -51,6 +54,7 @@ struct ClippedRasterKey {
     q_surface_scale: i32,
 }
 
+#[cfg(feature = "cpu-fallback")]
 struct CachedClippedRaster {
     key: ClippedRasterKey,
     commands_weak: Weak<[CanvasCommand]>,
@@ -62,6 +66,7 @@ struct CachedClippedRaster {
 pub struct CanvasMeshCache {
     entries: Vec<CachedCanvasEntry>,
     entry_buckets: HashMap<CanvasMeshKey, Vec<usize>>,
+    #[cfg(feature = "cpu-fallback")]
     clipped_rasters: Vec<CachedClippedRaster>,
     tick: u64,
     hits: u64,
@@ -80,6 +85,7 @@ impl CanvasMeshCache {
         Self {
             entries: Vec::with_capacity(MAX_CANVAS_CACHE_ENTRIES),
             entry_buckets: HashMap::with_capacity(MAX_CANVAS_CACHE_ENTRIES),
+            #[cfg(feature = "cpu-fallback")]
             clipped_rasters: Vec::with_capacity(MAX_CLIPPED_RASTER_ENTRIES),
             tick: 0,
             hits: 0,
@@ -91,10 +97,52 @@ impl CanvasMeshCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.entry_buckets.clear();
+        #[cfg(feature = "cpu-fallback")]
         self.clipped_rasters.clear();
     }
 
+    /// Evicts cached entries whose owning `Arc<[CanvasCommand]>` has already been dropped.
+    pub fn prune_dead_weak(&mut self) -> usize {
+        let mut pruned = 0_usize;
+        let mut idx = 0_usize;
+        while idx < self.entries.len() {
+            if self.entries[idx].commands_weak.strong_count() == 0 {
+                self.remove_entry_at(idx);
+                pruned += 1;
+            } else {
+                idx += 1;
+            }
+        }
+        if self.entries.capacity() > MAX_CANVAS_CACHE_ENTRIES
+            && self.entries.len().saturating_mul(4) < self.entries.capacity()
+        {
+            self.entries
+                .shrink_to(self.entries.len().saturating_mul(2).max(16));
+        }
+        if self.entry_buckets.capacity() > MAX_CANVAS_CACHE_ENTRIES
+            && self.entry_buckets.len().saturating_mul(4) < self.entry_buckets.capacity()
+        {
+            self.entry_buckets
+                .shrink_to(self.entry_buckets.len().saturating_mul(2).max(16));
+        }
+        #[cfg(feature = "cpu-fallback")]
+        {
+            let before = self.clipped_rasters.len();
+            self.clipped_rasters
+                .retain(|e| e.commands_weak.strong_count() > 0);
+            pruned += before.saturating_sub(self.clipped_rasters.len());
+            if self.clipped_rasters.capacity() > MAX_CLIPPED_RASTER_ENTRIES
+                && self.clipped_rasters.len().saturating_mul(4) < self.clipped_rasters.capacity()
+            {
+                self.clipped_rasters
+                    .shrink_to(self.clipped_rasters.len().saturating_mul(2).max(8));
+            }
+        }
+        pruned
+    }
+
     /// Rasterizes and caches a `<canvas>` batch using `PushClip` into a `DecodedImage` for `wgpu` compositing.
+    #[cfg(feature = "cpu-fallback")]
     pub fn get_or_rasterize_clipped(
         &mut self,
         commands: &Arc<[CanvasCommand]>,
@@ -158,6 +206,18 @@ impl CanvasMeshCache {
             });
         }
         Some(image)
+    }
+
+    /// Returns `None` when built without `cpu-fallback` (`tiny-skia`).
+    #[cfg(not(feature = "cpu-fallback"))]
+    pub fn get_or_rasterize_clipped(
+        &mut self,
+        commands: &Arc<[CanvasCommand]>,
+        viewport: LayoutRect,
+        surface_scale: f32,
+    ) -> Option<DecodedImage> {
+        let _ = (commands, viewport, surface_scale);
+        None
     }
 
     /// Returns `(cache_hits, cache_misses)` for telemetry and deterministic cache-hit tests.
@@ -235,20 +295,7 @@ impl CanvasMeshCache {
             let Some(victim_idx) = victim else {
                 break;
             };
-            let removed = self.entries.swap_remove(victim_idx);
-            self.remove_bucket_idx(removed.key, victim_idx);
-            if victim_idx < self.entries.len() {
-                let moved_key = self.entries[victim_idx].key;
-                let last_idx = self.entries.len();
-                if let Some(bucket) = self.entry_buckets.get_mut(&moved_key) {
-                    for slot in bucket.iter_mut() {
-                        if *slot == last_idx {
-                            *slot = victim_idx;
-                            break;
-                        }
-                    }
-                }
-            }
+            let removed = self.remove_entry_at(victim_idx);
             total_bytes = total_bytes.saturating_sub(mesh_bytes(&removed.mesh));
         }
         if entry_bytes <= MAX_CANVAS_CACHE_BYTES {
@@ -261,6 +308,24 @@ impl CanvasMeshCache {
             });
             self.entry_buckets.entry(key).or_default().push(new_idx);
         }
+    }
+
+    fn remove_entry_at(&mut self, victim_idx: usize) -> CachedCanvasEntry {
+        let removed = self.entries.swap_remove(victim_idx);
+        self.remove_bucket_idx(removed.key, victim_idx);
+        if victim_idx < self.entries.len() {
+            let moved_key = self.entries[victim_idx].key;
+            let last_idx = self.entries.len();
+            if let Some(bucket) = self.entry_buckets.get_mut(&moved_key) {
+                for slot in bucket.iter_mut() {
+                    if *slot == last_idx {
+                        *slot = victim_idx;
+                        break;
+                    }
+                }
+            }
+        }
+        removed
     }
 
     fn remove_bucket_idx(&mut self, key: CanvasMeshKey, idx: usize) {
@@ -313,5 +378,49 @@ fn build_canvas_key(commands_len: usize, spec: CanvasTessellateSpec) -> CanvasMe
         },
         max_verts: lim.max_vertices_per_frame,
         max_indices: lim.max_indices_per_frame,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krui_style::Color;
+
+    #[test]
+    fn prune_dead_weak_removes_dropped_commands_and_keeps_live_buckets_valid() {
+        let mut cache = CanvasMeshCache::new();
+        let spec = CanvasTessellateSpec {
+            viewport: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 64.0,
+                height: 64.0,
+            },
+            surface_scale: 1.0,
+            transform: Affine2::IDENTITY,
+            opacity: 1.0,
+            logical_vp: (64.0, 64.0),
+            limits: GpuResourceLimits::default(),
+        };
+        let rect_cmd = CanvasCommand::FillRect {
+            x: 0.0,
+            y: 0.0,
+            w: 16.0,
+            h: 16.0,
+            color: Color::WHITE,
+            radius: 0.0,
+        };
+        let dead = Arc::<[CanvasCommand]>::from([rect_cmd.clone()]);
+        let live = Arc::<[CanvasCommand]>::from([rect_cmd]);
+        drop(cache.get_or_tessellate(&dead, spec));
+        drop(cache.get_or_tessellate(&live, spec));
+        assert_eq!(cache.entries.len(), 2);
+        drop(dead);
+        let pruned = cache.prune_dead_weak();
+        assert_eq!(pruned, 1);
+        assert_eq!(cache.entries.len(), 1);
+        let (hits_before, misses_before) = cache.stats();
+        drop(cache.get_or_tessellate(&live, spec));
+        assert_eq!(cache.stats(), (hits_before + 1, misses_before));
     }
 }

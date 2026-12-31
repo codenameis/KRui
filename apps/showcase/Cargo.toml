@@ -14,7 +14,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "krui-showcase"
 path = "src/main.rs"
-required-features = ["desktop"]
+required-features = ["desktop-runtime"]
 
 [[bin]]
 name = "krui-showcase-wasm"
@@ -23,7 +23,10 @@ required-features = ["web-dom"]
 
 [features]
 default = ["desktop"]
-desktop = ["krui/desktop", "krui/gpu-vulkan", "krui/controls-all-themes"]
+charts = ["krui/charts"]
+desktop-runtime = ["krui/desktop-gpu", "krui/controls-all-themes", "charts"]
+desktop = ["desktop-runtime", "krui/desktop", "krui/gpu-vulkan"]
+desktop-slim = ["desktop-runtime", "krui/gpu-dx12"]
 web-dom = ["krui/web-dom", "krui/controls-all-themes"]
 
 [dependencies]

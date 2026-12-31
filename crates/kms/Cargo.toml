@@ -10,7 +10,7 @@ description = "Linux DRM DumbBuffer + DIRTYFB union-bbox commit planner and evde
 krui-host-api = { workspace = true }
 krui-scene = { workspace = true }
 krui-a11y = { workspace = true, default-features = false }
-krui-renderer = { workspace = true }
+krui-renderer = { workspace = true, features = ["cpu-fallback"] }
 krui-ui-types = { workspace = true }
 krui-style = { workspace = true }
 

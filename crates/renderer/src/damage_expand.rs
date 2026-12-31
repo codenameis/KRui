@@ -271,6 +271,7 @@ pub(crate) fn merge_overlapping_damage_rects(rects: &mut Vec<DamageRect>) {
 }
 
 /// Clamps, expands for shadows/blur, and merges overlapping damage rectangles.
+#[cfg(feature = "cpu-fallback")]
 pub(crate) fn prepare_expanded_damage_rects(
     prims: &[DrawPrimitive],
     dirty_rects: &[DamageRect],
@@ -288,6 +289,7 @@ pub(crate) fn prepare_expanded_damage_rects(
 }
 
 /// Returns `true` when summed clamped damage area reaches at least `max_pct` percent of `(vw, vh)`.
+#[cfg(feature = "cpu-fallback")]
 pub(crate) fn damage_coverage_exceeds_pct(
     rects: &[DamageRect],
     (vw, vh): (u32, u32),

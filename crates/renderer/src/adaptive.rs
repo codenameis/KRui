@@ -1,12 +1,14 @@
 //! Adaptive CPU-first / hybrid / GPU renderer facade (`AdaptiveRenderer`).
 
+use crate::RendererBackend;
+#[cfg(feature = "cpu-fallback")]
+use crate::TinySkiaRenderer;
 #[cfg(feature = "gpu")]
 use crate::gpu_context::GpuContext;
-#[cfg(feature = "gpu")]
+#[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
 use crate::hybrid;
 #[cfg(feature = "gpu")]
 use crate::wgpu_backend::WgpuRenderer;
-use crate::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{
     ActiveBackendKind, FrameRenderStats, GpuResourceLimits, PaintScene, RenderBackendPreference,
     RendererRuntimeConfig,
@@ -14,12 +16,30 @@ use krui_scene::{
 #[cfg(feature = "gpu")]
 use std::sync::Arc;
 
+#[cfg(not(feature = "cpu-fallback"))]
+struct NoopFallbackRenderer;
+
+#[cfg(not(feature = "cpu-fallback"))]
+impl RendererBackend for NoopFallbackRenderer {
+    fn backend_kind(&self) -> ActiveBackendKind {
+        ActiveBackendKind::TinySkiaCpuFallback
+    }
+
+    fn render_scene(&mut self, _scene: &PaintScene) -> FrameRenderStats {
+        FrameRenderStats::default()
+    }
+
+    fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
+        None
+    }
+}
+
 /// High-level renderer wrapper starting in CPU-first hybrid mode or probing `wgpu` first (`Auto`),
 /// or forcing `wgpu` / `tiny-skia` when explicitly configured via [`RendererRuntimeConfig`].
 pub struct AdaptiveRenderer {
     backend: Box<dyn RendererBackend>,
     runtime_config: RendererRuntimeConfig,
-    #[cfg(feature = "gpu")]
+    #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
     hybrid: Option<hybrid::HybridController>,
 }
 
@@ -45,11 +65,18 @@ impl AdaptiveRenderer {
         config: RendererRuntimeConfig,
         limits: GpuResourceLimits,
     ) -> Result<Self, String> {
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         let mut hybrid_ctrl: Option<hybrid::HybridController> = None;
         let backend: Box<dyn RendererBackend> = match config.backend_preference {
+            #[cfg(feature = "cpu-fallback")]
             RenderBackendPreference::ForceTinySkia | RenderBackendPreference::CpuFallback => {
                 Box::new(TinySkiaRenderer::new(width, height, limits))
+            }
+            #[cfg(not(feature = "cpu-fallback"))]
+            RenderBackendPreference::ForceTinySkia | RenderBackendPreference::CpuFallback => {
+                return Err(
+                    "CPU fallback (`tiny-skia`) requires the `cpu-fallback` feature".to_string(),
+                );
             }
             #[cfg(feature = "gpu")]
             RenderBackendPreference::ForceWgpu => {
@@ -66,32 +93,56 @@ impl AdaptiveRenderer {
                         .to_string(),
                 );
             }
-            #[cfg(feature = "gpu")]
+            #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
             RenderBackendPreference::Hybrid => {
                 hybrid_ctrl = Some(hybrid::HybridController::new_with_config(
                     width, height, limits, config,
                 ));
                 Box::new(TinySkiaRenderer::new(width, height, limits))
             }
-            #[cfg(not(feature = "gpu"))]
+            #[cfg(all(feature = "gpu", not(feature = "cpu-fallback")))]
+            RenderBackendPreference::Hybrid => {
+                let wgpu_renderer =
+                    WgpuRenderer::try_new_with_config(width, height, limits, config).ok_or_else(
+                        || "No wgpu adapter available and `cpu-fallback` is disabled".to_string(),
+                    )?;
+                Box::new(wgpu_renderer)
+            }
+            #[cfg(all(not(feature = "gpu"), feature = "cpu-fallback"))]
             RenderBackendPreference::Hybrid => {
                 Box::new(TinySkiaRenderer::new(width, height, limits))
             }
-            #[cfg(feature = "gpu")]
+            #[cfg(all(not(feature = "gpu"), not(feature = "cpu-fallback")))]
+            RenderBackendPreference::Hybrid => {
+                return Err("No rendering backend enabled (`gpu` or `cpu-fallback`)".to_string());
+            }
+            #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
             RenderBackendPreference::Auto => {
                 match WgpuRenderer::try_new_with_config(width, height, limits, config) {
                     Some(wgpu_renderer) => Box::new(wgpu_renderer),
                     _ => Box::new(TinySkiaRenderer::new(width, height, limits)),
                 }
             }
-            #[cfg(not(feature = "gpu"))]
+            #[cfg(all(feature = "gpu", not(feature = "cpu-fallback")))]
+            RenderBackendPreference::Auto => {
+                let wgpu_renderer =
+                    WgpuRenderer::try_new_with_config(width, height, limits, config).ok_or_else(
+                        || "No wgpu adapter available and `cpu-fallback` is disabled".to_string(),
+                    )?;
+                Box::new(wgpu_renderer)
+            }
+            #[cfg(all(not(feature = "gpu"), feature = "cpu-fallback"))]
             RenderBackendPreference::Auto => Box::new(TinySkiaRenderer::new(width, height, limits)),
+            #[cfg(all(not(feature = "gpu"), not(feature = "cpu-fallback")))]
+            RenderBackendPreference::Auto => {
+                return Err("No rendering backend enabled (`gpu` or `cpu-fallback`)".to_string());
+            }
         };
 
         Ok(Self {
             backend,
             runtime_config: config,
-            #[cfg(feature = "gpu")]
+            #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
             hybrid: hybrid_ctrl,
         })
     }
@@ -133,20 +184,29 @@ impl AdaptiveRenderer {
         Self {
             backend,
             runtime_config,
+            #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
             hybrid: None,
         }
     }
 
-    fn new_tiny_skia(
+    fn new_fallback(
         width: u32,
         height: u32,
         limits: GpuResourceLimits,
         config: RendererRuntimeConfig,
     ) -> Self {
+        #[cfg(feature = "cpu-fallback")]
+        let backend: Box<dyn RendererBackend> =
+            Box::new(TinySkiaRenderer::new(width, height, limits));
+        #[cfg(not(feature = "cpu-fallback"))]
+        let backend: Box<dyn RendererBackend> = {
+            let _ = (width, height, limits);
+            Box::new(NoopFallbackRenderer)
+        };
         Self {
-            backend: Box::new(TinySkiaRenderer::new(width, height, limits)),
+            backend,
             runtime_config: config,
-            #[cfg(feature = "gpu")]
+            #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
             hybrid: None,
         }
     }
@@ -172,7 +232,7 @@ impl AdaptiveRenderer {
         limits: GpuResourceLimits,
     ) -> Self {
         Self::try_new_with_config(width, height, config, limits)
-            .unwrap_or_else(|_| Self::new_tiny_skia(width, height, limits, config))
+            .unwrap_or_else(|_| Self::new_fallback(width, height, limits, config))
     }
 
     /// Returns the injected [`RendererRuntimeConfig`] associated with this renderer.
@@ -188,11 +248,19 @@ impl AdaptiveRenderer {
     /// Returns the shared `Arc<GpuContext>` if already initialized (pure non-blocking lookup).
     #[cfg(feature = "gpu")]
     pub fn gpu_context(&self) -> Option<Arc<GpuContext>> {
-        self.backend.gpu_context().or_else(|| {
-            self.hybrid
-                .as_ref()
-                .and_then(hybrid::HybridController::ready_gpu)
-        })
+        let ctx = self.backend.gpu_context();
+        #[cfg(feature = "cpu-fallback")]
+        {
+            ctx.or_else(|| {
+                self.hybrid
+                    .as_ref()
+                    .and_then(hybrid::HybridController::ready_gpu)
+            })
+        }
+        #[cfg(not(feature = "cpu-fallback"))]
+        {
+            ctx
+        }
     }
 
     /// Ensures `wgpu` is initialized and immediately promotes this renderer if currently in Hybrid CPU mode.
@@ -201,32 +269,46 @@ impl AdaptiveRenderer {
         if let Some(ctx) = self.backend.gpu_context() {
             return Some(ctx);
         }
-        let h = self.hybrid.as_mut()?;
-        let ctx = h.ensure_gpu_sync()?;
-        h.mark_upgraded();
-        let (w, ht, limits) = (h.width, h.height, h.limits);
-        self.promote_backend(ctx.clone(), w, ht, limits);
-        Some(ctx)
+        #[cfg(feature = "cpu-fallback")]
+        {
+            let h = self.hybrid.as_mut()?;
+            let ctx = h.ensure_gpu_sync()?;
+            h.mark_upgraded();
+            let (w, ht, limits) = (h.width, h.height, h.limits);
+            self.promote_backend(ctx.clone(), w, ht, limits);
+            Some(ctx)
+        }
+        #[cfg(not(feature = "cpu-fallback"))]
+        {
+            None
+        }
     }
 
     /// Promotes Hybrid CPU mode to `WgpuRenderer` once a background or on-demand GPU context is ready.
     #[cfg(feature = "gpu")]
     pub fn poll_gpu_upgrade(&mut self) -> bool {
-        if self.backend.backend_kind() == ActiveBackendKind::Wgpu {
-            return false;
+        #[cfg(feature = "cpu-fallback")]
+        {
+            if self.backend.backend_kind() == ActiveBackendKind::Wgpu {
+                return false;
+            }
+            let Some(h) = self.hybrid.as_mut() else {
+                return false;
+            };
+            let Some(ctx) = h.poll_ready_gpu_upgrade() else {
+                return false;
+            };
+            let (w, ht, limits) = (h.width, h.height, h.limits);
+            self.promote_backend(ctx, w, ht, limits);
+            true
         }
-        let Some(h) = self.hybrid.as_mut() else {
-            return false;
-        };
-        let Some(ctx) = h.poll_ready_gpu_upgrade() else {
-            return false;
-        };
-        let (w, ht, limits) = (h.width, h.height, h.limits);
-        self.promote_backend(ctx, w, ht, limits);
-        true
+        #[cfg(not(feature = "cpu-fallback"))]
+        {
+            false
+        }
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
     fn promote_backend(
         &mut self,
         ctx: Arc<GpuContext>,
@@ -249,13 +331,13 @@ impl AdaptiveRenderer {
     }
 
     pub fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         let t0 = {
             self.pre_render_hybrid_sync(scene);
             std::time::Instant::now()
         };
         let stats = self.backend.render_scene(scene);
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         self.post_render_hybrid_record(scene, t0.elapsed().as_micros());
         stats
     }
@@ -267,7 +349,7 @@ impl AdaptiveRenderer {
         dirty: &[krui_ui_types::DamageRect],
         scroll_shifts: &[krui_scene::ScrollShiftHint],
     ) -> FrameRenderStats {
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         let t0 = {
             self.pre_render_hybrid_sync(scene);
             std::time::Instant::now()
@@ -275,7 +357,7 @@ impl AdaptiveRenderer {
         let stats = self
             .backend
             .render_scene_damaged(scene, dirty, scroll_shifts);
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         self.post_render_hybrid_record(scene, t0.elapsed().as_micros());
         stats
     }
@@ -288,7 +370,7 @@ impl AdaptiveRenderer {
         anims: &krui_scene::CompositorAnimBatch,
         now: krui_ui_types::Timestamp,
     ) -> crate::ComposeOutcome {
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         let t0 = {
             self.pre_render_hybrid_sync(scene);
             std::time::Instant::now()
@@ -296,7 +378,7 @@ impl AdaptiveRenderer {
         let out = self
             .backend
             .compose_scene_with_anims(scene, layers, anims, now);
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         self.post_render_hybrid_record(scene, t0.elapsed().as_micros());
         out
     }
@@ -309,7 +391,7 @@ impl AdaptiveRenderer {
         dirty: &[krui_ui_types::DamageRect],
         scroll_shifts: &[krui_scene::ScrollShiftHint],
     ) -> crate::ComposeOutcome {
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         let t0 = {
             self.pre_render_hybrid_sync(input.scene);
             std::time::Instant::now()
@@ -317,7 +399,7 @@ impl AdaptiveRenderer {
         let out = self
             .backend
             .compose_scene_with_anims_damaged(input, dirty, scroll_shifts);
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         self.post_render_hybrid_record(input.scene, t0.elapsed().as_micros());
         out
     }
@@ -325,16 +407,16 @@ impl AdaptiveRenderer {
     /// Records an externally timed CPU rasterization/present frame so windowed Hybrid presenters
     /// can trigger GPU escalation and promote `AdaptiveRenderer` cleanly.
     pub fn observe_external_cpu_frame(&mut self, scene: &PaintScene, elapsed_us: u128) {
-        #[cfg(feature = "gpu")]
+        #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
         if self.backend.backend_kind() == ActiveBackendKind::TinySkiaCpuFallback {
             self.pre_render_hybrid_sync(scene);
             self.post_render_hybrid_record(scene, elapsed_us);
         }
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(not(all(feature = "gpu", feature = "cpu-fallback")))]
         let _ = (scene, elapsed_us);
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
     fn pre_render_hybrid_sync(&mut self, scene: &PaintScene) {
         let scale = crate::radii::sanitize_scale(scene.scale_factor);
         if let Some(h) = self.hybrid.as_mut() {
@@ -344,7 +426,7 @@ impl AdaptiveRenderer {
         let _ = self.poll_gpu_upgrade();
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(all(feature = "gpu", feature = "cpu-fallback"))]
     fn post_render_hybrid_record(&mut self, scene: &PaintScene, elapsed_us: u128) {
         if self.backend.backend_kind() == ActiveBackendKind::TinySkiaCpuFallback
             && let Some(h) = self.hybrid.as_mut()

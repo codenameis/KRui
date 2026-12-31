@@ -280,10 +280,9 @@ fn emit_if_dispatch(
     }
 }
 
-fn emit_if_swap_branch(
+fn emit_if_mount_branch(
     ids: &IfBranchIds,
     state_ts: &TokenStream,
-    old_teardown: &TokenStream,
     branch_struct: &syn::Ident,
     variant: &syn::Ident,
     blk: &GeneratedBlock,
@@ -295,23 +294,15 @@ fn emit_if_swap_branch(
         &ids.anchor_f,
         &ids.branch_var,
     );
-    let (bm, bfi, br, brc) = (
-        &blk.mount,
-        &blk.field_inits,
-        &blk.reconcile,
-        &blk.root_collect,
-    );
+    let (bm, bfi, brc) = (&blk.mount, &blk.field_inits, &blk.root_collect);
     quote! {
-        let __ui_old = ::std::mem::replace(&mut #state_ts.#branch_f, #enum_id::Empty);
-        #old_teardown
-        let mut #branch_var = { let __ui_p = #state_ts.#parent_f; #(#bm)* #branch_struct { #(#bfi,)* _ctx: ::std::marker::PhantomData } };
+        let #branch_var = { let __ui_p = #state_ts.#parent_f; #(#bm)* #branch_struct { #(#bfi,)* _ctx: ::std::marker::PhantomData } };
         let mut __ui_roots: ::std::vec::Vec<::ui::__private::BridgeNodeId> = ::std::vec::Vec::new();
         {
             let __ui_out = &mut __ui_roots;
             #(#brc)*
         }
         __tree.place_nodes_before_anchor(#state_ts.#parent_f, #state_ts.#anchor_f, &__ui_roots);
-        #(#br)*
         #state_ts.#branch_f = #enum_id::#variant(::std::boxed::Box::new(#branch_var));
     }
 }
@@ -340,43 +331,41 @@ fn emit_if_reconcile(
     let else_variant = format_ident!("Else");
     let tr = &then_blk.reconcile;
     let er = &else_blk.reconcile;
-    let then_swap = emit_if_swap_branch(
-        ids,
-        state_ts,
-        &old_teardown,
-        &ids.then_id,
-        &then_variant,
-        then_blk,
-    );
-    let false_arm = if ids.has_else {
-        let else_swap = emit_if_swap_branch(
-            ids,
-            state_ts,
-            &old_teardown,
-            &ids.else_id,
-            &else_variant,
-            else_blk,
-        );
-        quote! {
-            (false, #enum_id::Else(#branch_var)) => { #(#er)* }
-            (false, _) => { #else_swap }
-        }
+    let then_mount = emit_if_mount_branch(ids, state_ts, &ids.then_id, &then_variant, then_blk);
+    let (false_keep_arm, else_mount, else_rec_arm) = if ids.has_else {
+        let mount = emit_if_mount_branch(ids, state_ts, &ids.else_id, &else_variant, else_blk);
+        (
+            quote! { (false, #enum_id::Else(_)) => false, },
+            mount,
+            quote! { #enum_id::Else(#branch_var) => { #(#er)* } },
+        )
     } else {
-        quote! {
-            (false, #enum_id::Empty) => {}
-            (false, _) => {
-                let __ui_old = ::std::mem::replace(&mut #state_ts.#branch_f, #enum_id::Empty);
-                #old_teardown
-                __tree.place_nodes_before_anchor(#state_ts.#parent_f, #state_ts.#anchor_f, &[]);
-            }
-        }
+        (
+            quote! { (false, #enum_id::Empty) => false, },
+            quote! { __tree.place_nodes_before_anchor(#state_ts.#parent_f, #state_ts.#anchor_f, &[]); },
+            quote! {},
+        )
     };
     quote! {
         let __ui_cond = #cond_ts;
-        match (__ui_cond, &mut #state_ts.#branch_f) {
-            (true, #enum_id::Then(#branch_var)) => { #(#tr)* }
-            (true, _) => { #then_swap }
-            #false_arm
+        let __ui_need_swap = match (__ui_cond, &#state_ts.#branch_f) {
+            (true, #enum_id::Then(_)) => false,
+            #false_keep_arm
+            _ => true,
+        };
+        if __ui_need_swap {
+            let __ui_old = ::std::mem::replace(&mut #state_ts.#branch_f, #enum_id::Empty);
+            #old_teardown
+            if __ui_cond {
+                #then_mount
+            } else {
+                #else_mount
+            }
+        }
+        match &mut #state_ts.#branch_f {
+            #enum_id::Empty => {}
+            #enum_id::Then(#branch_var) => { #(#tr)* }
+            #else_rec_arm
         }
     }
 }

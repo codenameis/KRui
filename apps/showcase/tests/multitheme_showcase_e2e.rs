@@ -404,3 +404,115 @@ fn liquid_glass_page_and_common_liquid_glass_scroll_inside_main_page() {
         "Common (Liquid Glass)",
     );
 }
+
+#[cfg(feature = "desktop")]
+#[test]
+fn desktop_six_page_50_cycle_navigation_has_zero_leak_growth() {
+    use krui::{FrameCommit, HostedApp, NativeApp, Size, Timestamp};
+    use krui_showcase::ShowcaseApp;
+    use krui_showcase::ui::pages::main_page::MainPage;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct LeakSnapshot {
+        nodes: usize,
+        stylo_nodes: usize,
+        sparse_entries: usize,
+        live_signals: usize,
+        live_effects: usize,
+        live_scopes: usize,
+        cached_text_layouts: usize,
+    }
+
+    fn take_snapshot(native: &NativeApp<MainPage, ShowcaseApp, &ShowcaseApp>) -> LeakSnapshot {
+        let stats = native.core().enter_reactive(krui::debug_stats);
+        let tree = native.core().tree();
+        LeakSnapshot {
+            nodes: tree.node_count(),
+            stylo_nodes: tree.stylo_node_count(),
+            sparse_entries: tree.sparse_component_entry_count(),
+            live_signals: stats.live_signals,
+            live_effects: stats.live_effects,
+            live_scopes: stats.live_scopes,
+            cached_text_layouts: tree.node_cached_text_layout_count(),
+        }
+    }
+
+    let app = ShowcaseApp::new();
+    let mut native = NativeApp::<MainPage, ShowcaseApp, &ShowcaseApp>::builder(&app).build();
+    native.resize(Size::new(1280.0, 800.0), 1.0);
+    let mut commit = FrameCommit::default();
+    let mut ts_ms = 0_u64;
+    native.commit(Timestamp::from_millis(ts_ms), &mut commit);
+
+    let mut snap_10: Option<LeakSnapshot> = None;
+    for cycle in 1..=50_usize {
+        for (tab, action) in [
+            ("1. Common", Some("Tailwind CSS")),
+            ("2. Material 3 Expressive", Some("Trigger Snackbar")),
+            ("3. Tailwind CSS", Some("Refresh Rows")),
+            ("4. Liquid Glass", None),
+            (
+                "5. Charts",
+                Some(if cycle % 2 == 0 {
+                    "Grouped Bar"
+                } else {
+                    "OHLC + BB + Vol"
+                }),
+            ),
+            (
+                "6. 3D Viewer",
+                Some(if cycle % 2 == 0 { "Street" } else { "Aerial" }),
+            ),
+            ("1. Common", None),
+        ] {
+            ts_ms += 16;
+            click_showcase_button(&mut native, tab);
+            native.commit(Timestamp::from_millis(ts_ms), &mut commit);
+            if let Some(btn) = action {
+                ts_ms += 16;
+                click_showcase_button(&mut native, btn);
+                native.commit(Timestamp::from_millis(ts_ms), &mut commit);
+            }
+        }
+        if cycle == 10 {
+            native.trim_idle_memory();
+            snap_10 = Some(take_snapshot(&native));
+        }
+    }
+    native.trim_idle_memory();
+    let snap_10 = snap_10.expect("cycle 10 snapshot must be recorded");
+    let snap_50 = take_snapshot(&native);
+    assert_eq!(
+        snap_50.nodes, snap_10.nodes,
+        "node_count leaked: {snap_10:?} -> {snap_50:?}"
+    );
+    assert_eq!(
+        snap_50.stylo_nodes, snap_10.stylo_nodes,
+        "stylo_node_count leaked: {snap_10:?} -> {snap_50:?}"
+    );
+    assert_eq!(
+        snap_50.sparse_entries, snap_10.sparse_entries,
+        "sparse_component_entry_count leaked: {snap_10:?} -> {snap_50:?}"
+    );
+    assert_eq!(
+        snap_50.live_signals, snap_10.live_signals,
+        "live_signals leaked: {snap_10:?} -> {snap_50:?}"
+    );
+    assert_eq!(
+        snap_50.live_effects, snap_10.live_effects,
+        "live_effects leaked: {snap_10:?} -> {snap_50:?}"
+    );
+    assert_eq!(
+        snap_50.live_scopes, snap_10.live_scopes,
+        "live_scopes leaked: {snap_10:?} -> {snap_50:?}"
+    );
+    assert!(
+        snap_50.cached_text_layouts <= 1_024,
+        "cached_text_layouts exceeded desktop budget: {}",
+        snap_50.cached_text_layouts
+    );
+    assert!(
+        native.core().tree().take_style_diagnostics().is_empty(),
+        "style diagnostics accumulated across 50 cycles"
+    );
+}

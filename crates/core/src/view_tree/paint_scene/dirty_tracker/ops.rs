@@ -270,6 +270,8 @@ impl DirtyTracker {
     pub(crate) fn trim_idle(&mut self) {
         self.scratch.retained_cache.trim_idle();
         self.scratch.scratch_scene = None;
+        self.scratch.slot_patch_scratch = None;
+        self.damage.trim_idle();
         if self.invalidation.dirty_paint_only_nodes.is_empty() {
             self.invalidation.dirty_paint_only_nodes.shrink_to_fit();
         }

@@ -46,7 +46,7 @@ impl PivotChartController {
         let pct_y = spec.normalize != NormalizeMode::None;
         let title = build_pivot_title(&spec);
         let (chart_spec, chart_data) =
-            initial_res.to_chart_model_oriented(spec.view, &title, pct_y, spec.orientation);
+            initial_res.to_chart_model_themed(spec.view, &title, pct_y, spec.orientation, &theme);
         let chart = ChartController::new(chart_spec, chart_data, theme);
 
         let sig_table = Signal::new(table);
@@ -80,8 +80,9 @@ impl PivotChartController {
             .with_untracked(|tbl| DataPivotEngine::evaluate(tbl, &spec));
         let pct_y = spec.normalize != NormalizeMode::None;
         let title = build_pivot_title(&spec);
+        let theme = self.chart.theme.get_untracked();
         let (chart_spec, chart_data) =
-            res.to_chart_model_oriented(spec.view, &title, pct_y, spec.orientation);
+            res.to_chart_model_themed(spec.view, &title, pct_y, spec.orientation, &theme);
         let labels = format_pivot_labels(&spec, &res);
         let flipped = spec.orientation.is_horizontal();
 
@@ -181,14 +182,35 @@ impl PivotChartController {
         self.recompute();
     }
 
-    /// Updates underlying chart theme.
+    /// Updates underlying chart theme and refreshes theme-derived heatmap ramps.
     pub fn apply_chart_theme(&self, theme: ChartTheme) {
         self.chart.apply_chart_theme(theme);
+        self.refresh_heatmap_ramp(&theme);
     }
 
-    /// Syncs light/dark theme to KRui `ColorScheme`.
+    /// Syncs light/dark theme to KRui `ColorScheme` and refreshes theme-derived heatmap ramps.
     pub fn sync_color_scheme(&self, scheme: ColorScheme) {
         self.chart.sync_color_scheme(scheme);
+        let theme = self.chart.theme.get_untracked();
+        self.refresh_heatmap_ramp(&theme);
+    }
+
+    fn refresh_heatmap_ramp(&self, theme: &ChartTheme) {
+        if self
+            .spec
+            .with_untracked(|s| s.view != PivotChartView::Heatmap)
+        {
+            return;
+        }
+        self.chart.spec.update(|sp| {
+            for s in &mut sp.series {
+                if let crate::style::SeriesStyle::Heatmap(hm) = &mut s.style {
+                    hm.low_color = theme.surface.plot_background;
+                    hm.mid_color = theme.series_color(0);
+                    hm.high_color = theme.series_color(1);
+                }
+            }
+        });
     }
 }
 

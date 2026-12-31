@@ -261,8 +261,5 @@ pub(super) fn emit_html_attr_opt(
     loop_vars: &[String],
 ) -> TokenStream {
     let val_ts = emit_expr(expr, spec, loop_vars);
-    quote! {
-        ::ui::__private::IntoHtmlAttr::to_html_attr(&(#val_ts))
-            .map(|__cow| __cow.into_owned())
-    }
+    quote! { ::ui::__private::IntoHtmlAttr::to_html_attr(&(#val_ts)) }
 }

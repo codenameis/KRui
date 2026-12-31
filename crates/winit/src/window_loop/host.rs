@@ -6,7 +6,7 @@ use crate::frame_pacing::{
 use crate::ime_adapter::{WinitImeStateCache, sync_window_ime_cursor_area_cached};
 use crate::session::EngineSession;
 use crate::softbuffer_presenter::DesktopWindowPresenter;
-use crate::tray::{WindowCommand, WindowOptions};
+use crate::tray::WindowOptions;
 use crate::tray_host::ActiveTrayHost;
 use krui_host_api::{HostedApp, NextFrame, PlatformOutput};
 use krui_scene::GpuResourceLimits;
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::dpi::PhysicalPosition;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::event_loop::EventLoopProxy;
 use winit::window::{CursorGrabMode, Window};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,7 @@ impl WindowVisibility {
         }
     }
 
-    fn reveal(&mut self) {
+    pub(super) fn reveal(&mut self) {
         if matches!(self, Self::Hidden) {
             *self = Self::Unfocused;
         }
@@ -108,6 +108,13 @@ pub(crate) struct PointerCursorState {
     coalesced: CoalescedPointerInput,
 }
 
+impl PointerCursorState {
+    pub(super) fn clear_buttons(&mut self) {
+        self.is_left_mouse_down = false;
+        self.hook_pointer_buttons = 0;
+    }
+}
+
 pub(crate) struct ImeFocusState {
     pub(crate) visibility: WindowVisibility,
     pub(crate) a11y_dirty: bool,
@@ -122,10 +129,14 @@ struct WindowResizeState {
     last_event: Option<Instant>,
 }
 
+const IDLE_TRIM_DELAY: Duration = Duration::from_secs(5);
+const PERIODIC_TRIM_INTERVAL: Duration = Duration::from_secs(10);
+
 pub(crate) struct FramePacingState {
     epoch: Instant,
     last_frame: Instant,
     last_present_activity: Option<Instant>,
+    last_periodic_trim: Instant,
     deferred_redraw_at: Option<Instant>,
     repaint_mode: RepaintMode,
     needs_ui_commit: bool,
@@ -164,6 +175,22 @@ impl WindowPlatformHandles {
         self.tray_host = None;
     }
 
+    pub(super) fn window_ref(&self) -> Option<&Arc<Window>> {
+        self.window.as_ref()
+    }
+
+    pub(super) fn set_tray_tooltip(&self, tip: &str) {
+        if let Some(tray) = &self.tray_host {
+            tray.set_tooltip(tip);
+        }
+    }
+
+    pub(super) fn set_tray_menu(&self, items: &[crate::tray::TrayMenuItem]) {
+        if let Some(tray) = &self.tray_host {
+            tray.set_menu(items);
+        }
+    }
+
     pub(crate) fn drop_presenter(&mut self) {
         self.presenter = None;
     }
@@ -171,6 +198,12 @@ impl WindowPlatformHandles {
     pub(crate) fn trim_idle_presenter(&mut self) {
         if let Some(presenter) = &mut self.presenter {
             presenter.trim_idle_resources();
+        }
+    }
+
+    pub(crate) fn prune_dead_presenter_caches(&mut self) {
+        if let Some(presenter) = &mut self.presenter {
+            presenter.prune_dead_caches();
         }
     }
 
@@ -563,14 +596,28 @@ impl FramePacingState {
         }
     }
 
+    pub(crate) fn idle_trim_deadline(&self) -> Option<Instant> {
+        self.last_present_activity.map(|t| t + IDLE_TRIM_DELAY)
+    }
+
     pub(crate) fn take_idle_trim_due(&mut self, now: Instant) -> bool {
         let due = self
             .last_present_activity
-            .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(5));
+            .is_some_and(|t| now.duration_since(t) >= IDLE_TRIM_DELAY);
         if due {
             self.last_present_activity = None;
+            self.last_periodic_trim = now;
         }
         due
+    }
+
+    pub(crate) fn take_periodic_trim_due(&mut self, now: Instant) -> bool {
+        if now.duration_since(self.last_periodic_trim) >= PERIODIC_TRIM_INTERVAL {
+            self.last_periodic_trim = now;
+            true
+        } else {
+            false
+        }
     }
 
     pub(crate) fn monitor_interval(&self) -> Duration {
@@ -632,6 +679,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         &self.options
     }
 
+    pub(super) fn set_close_behavior(&mut self, behavior: crate::app_icon::CloseBehavior) {
+        self.options.close_behavior = behavior;
+    }
+
     pub(crate) fn attach_window(&mut self, arc_win: Arc<Window>, visible: bool) -> Duration {
         let interval = self
             .platform
@@ -689,6 +740,7 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
                 epoch: now,
                 last_frame: now,
                 last_present_activity: Some(now),
+                last_periodic_trim: now,
                 deferred_redraw_at: None,
                 repaint_mode: RepaintMode::Normal,
                 needs_ui_commit: true,
@@ -728,67 +780,5 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     }
 }
 
-fn reveal_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
-    host.ime_focus.visibility.reveal();
-    if let Some(win) = &host.platform.window {
-        win.set_visible(true);
-        win.set_minimized(false);
-        win.focus_window();
-        win.request_redraw();
-    }
-}
-
-fn hide_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
-    host.ime_focus.visibility = WindowVisibility::Hidden;
-    host.pointer.is_left_mouse_down = false;
-    host.pointer.hook_pointer_buttons = 0;
-    if let Some(win) = &host.platform.window {
-        win.set_visible(false);
-    }
-}
-
-/// Applies a [`WindowCommand`] returned by a tray handler or window close policy.
-pub(crate) fn apply_window_command_to_host<A: HostedApp, H: WindowEventHooks<A>>(
-    host: &mut StandardWindowHost<A, H>,
-    event_loop: &ActiveEventLoop,
-    cmd: WindowCommand,
-) {
-    match cmd {
-        WindowCommand::None => {}
-        WindowCommand::ShowWindow => reveal_host_window(host),
-        WindowCommand::HideToTray => hide_host_window(host),
-        WindowCommand::ToggleWindowVisibility => {
-            if host.ime_focus.visibility.is_hidden() {
-                reveal_host_window(host);
-            } else {
-                hide_host_window(host);
-            }
-        }
-        WindowCommand::Quit => {
-            host.platform.tray_host = None;
-            event_loop.exit();
-        }
-        WindowCommand::SetCloseBehavior(behavior) => {
-            host.options.close_behavior = behavior;
-        }
-        WindowCommand::SetTrayTooltip(tip) => {
-            if let Some(tray) = &host.platform.tray_host {
-                tray.set_tooltip(&tip);
-            }
-        }
-        WindowCommand::RebuildTrayMenu(items) => {
-            if let Some(tray) = &host.platform.tray_host {
-                tray.set_menu(&items);
-            }
-        }
-        WindowCommand::UpdateCloseBehaviorAndMenu {
-            close_behavior,
-            menu_items,
-        } => {
-            host.options.close_behavior = close_behavior;
-            if let Some(tray) = &host.platform.tray_host {
-                tray.set_menu(&menu_items);
-            }
-        }
-    }
-}
+#[cfg(test)]
+mod tests;

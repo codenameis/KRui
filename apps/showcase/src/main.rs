@@ -68,18 +68,40 @@ fn install_directory_icon_pack(dir: &str) {
     ));
 }
 
+fn parse_city_file_from_args(args: &[String]) -> Option<String> {
+    let mut i = 1_usize;
+    while let Some(arg) = args.get(i) {
+        if let Some(val) = arg.strip_prefix("--city-file=") {
+            return (!val.trim().is_empty()).then(|| val.to_string());
+        } else if arg == "--city-file"
+            && let Some(val) = args.get(i + 1)
+        {
+            return (!val.trim().is_empty()).then(|| val.to_string());
+        }
+        i += 1;
+    }
+    None
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     configure_icon_pack_from_args(&args);
+    let city_file = parse_city_file_from_args(&args);
     if args.iter().any(|arg| arg == "--headless") {
-        let app = ShowcaseApp::new();
+        let app = ShowcaseApp::with_options(false, city_file);
         if let Err(err) = krui::run_headless::<MainPage, _>(&app, 120) {
             eprintln!("[krui-showcase --headless] {err}");
             return std::process::ExitCode::FAILURE;
         }
         return std::process::ExitCode::SUCCESS;
     }
-    let app = ShowcaseApp::new();
-    krui::launch_with_title::<MainPage, _>("KRui Multi-Theme Showcase", app);
+    let want_gpu_3d = krui::renderer_config_from_env().backend_preference
+        != krui::RenderBackendPreference::ForceTinySkia;
+    let app = ShowcaseApp::with_options(want_gpu_3d, city_file);
+    krui::launch_with_title_and_hooks::<MainPage, _, _>(
+        "KRui Multi-Theme Showcase",
+        app,
+        krui_showcase::gpu3d_hook::ShowcaseGpu3dHooks::new(),
+    );
     std::process::ExitCode::SUCCESS
 }

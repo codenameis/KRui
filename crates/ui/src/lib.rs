@@ -53,7 +53,9 @@ pub mod __private {
         __assign_bind_checked, __assign_bind_value, __bind_checked_bool, __bind_value_str,
         __port_token, ComponentInstance, IntoHtmlAttr, PortAccessToken, RootViewHasNoEmit,
         SlotAnchor, StaticElSpec, ViewRoot, WidgetNode, assert_widget_node, merge_class_lists,
-        mount_static_el,
+        mount_component_classes, mount_static_el, push_dyn_classes, sync_attr, sync_bind_checked,
+        sync_bind_value, sync_classes_with, sync_css_var, sync_disabled, sync_element_classes,
+        sync_root_external_classes, sync_text,
     };
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
     pub use crate::ports::{Emit, Job, Prop, Provide, Use};

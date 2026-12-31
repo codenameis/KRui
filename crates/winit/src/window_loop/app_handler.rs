@@ -1,6 +1,6 @@
 //! `winit::application::ApplicationHandler` implementation for `StandardWindowHost`.
 
-use super::{KruiWinitEvent, StandardWindowHost, WindowEventHooks, apply_window_command_to_host};
+use super::{KruiWinitEvent, StandardWindowHost, WindowEventHooks};
 use crate::frame_pacing::{map_winit_theme, mods_from_winit};
 use crate::tray::resolve_close_request_command;
 use krui_a11y::A11yActionRequest;
@@ -71,6 +71,10 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
         let now = Instant::now();
         if self.pacing.take_idle_trim_due(now) {
             self.platform.trim_idle_presenter();
+            self.session.app_mut().trim_idle_memory();
+            self.session.trim_idle_commit_slot();
+        } else if self.pacing.take_periodic_trim_due(now) {
+            self.platform.prune_dead_presenter_caches();
             self.session.app_mut().trim_idle_memory();
         }
         let interval = self.pacing.monitor_interval();
@@ -211,6 +215,59 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
     ) {
         if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = ev {
             self.handle_device_mouse_motion(dx, dy);
+        }
+    }
+}
+
+fn reveal_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
+    host.ime_focus.visibility.reveal();
+    if let Some(win) = host.platform.window_ref() {
+        win.set_visible(true);
+        win.set_minimized(false);
+        win.focus_window();
+        win.request_redraw();
+    }
+}
+
+fn hide_host_window<A: HostedApp, H: WindowEventHooks<A>>(host: &mut StandardWindowHost<A, H>) {
+    host.ime_focus.visibility = super::host::WindowVisibility::Hidden;
+    host.pointer.clear_buttons();
+    if let Some(win) = host.platform.window_ref() {
+        win.set_visible(false);
+    }
+}
+
+/// Applies a [`crate::tray::WindowCommand`] returned by a tray handler or window close policy.
+pub(crate) fn apply_window_command_to_host<A: HostedApp, H: WindowEventHooks<A>>(
+    host: &mut StandardWindowHost<A, H>,
+    event_loop: &ActiveEventLoop,
+    cmd: crate::tray::WindowCommand,
+) {
+    use crate::tray::WindowCommand;
+    match cmd {
+        WindowCommand::None => {}
+        WindowCommand::ShowWindow => reveal_host_window(host),
+        WindowCommand::HideToTray => hide_host_window(host),
+        WindowCommand::ToggleWindowVisibility => {
+            if host.ime_focus.visibility.is_hidden() {
+                reveal_host_window(host);
+            } else {
+                hide_host_window(host);
+            }
+        }
+        WindowCommand::Quit => {
+            host.platform.shutdown_tray();
+            event_loop.exit();
+        }
+        WindowCommand::SetCloseBehavior(behavior) => host.set_close_behavior(behavior),
+        WindowCommand::SetTrayTooltip(tip) => host.platform.set_tray_tooltip(&tip),
+        WindowCommand::RebuildTrayMenu(items) => host.platform.set_tray_menu(&items),
+        WindowCommand::UpdateCloseBehaviorAndMenu {
+            close_behavior,
+            menu_items,
+        } => {
+            host.set_close_behavior(close_behavior);
+            host.platform.set_tray_menu(&menu_items);
         }
     }
 }

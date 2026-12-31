@@ -1,7 +1,6 @@
 //! Low-power CPU rasterizer backend built on `tiny-skia` with cached clip `Mask`s,
 //! pooled `PushLayer`/`PopLayer` compositing, exact inset borders, gradients, shadows, and blur.
 
-mod png_export;
 mod renderer_state;
 mod rgb565_dither;
 mod scene_dispatch;
@@ -22,8 +21,6 @@ mod tiny_skia_radial;
 mod tiny_skia_shadow_cache;
 mod tiny_skia_shapes;
 
-#[cfg(feature = "gpu")]
-pub(crate) use png_export::save_premultiplied_rgba_png;
 pub use renderer_state::TinySkiaRenderer;
 pub use rgb565_dither::{
     convert_packed_rgba8_to_rgb565_le_dithered, convert_rgba8_to_rgb565_le_dithered,

@@ -90,18 +90,32 @@ fn build_root_sync_classes(
             quote! { (#c, #cond) }
         })
         .collect();
+    let (dyn_collect, ext_slice) = if dyn_cls_exprs.is_empty() {
+        (quote! {}, quote! { &__state.external_classes })
+    } else {
+        (
+            quote! {
+                let mut __ui_ext: ::std::vec::Vec<::std::string::String> = __state.external_classes.clone();
+                #(
+                    ::ui::__private::push_dyn_classes(
+                        &mut __ui_ext,
+                        ::ui::__private::IntoHtmlAttr::to_html_attr(&(#dyn_cls_exprs)),
+                    );
+                )*
+            },
+            quote! { &__ui_ext },
+        )
+    };
     quote! {
-        let mut __ui_ext: ::std::vec::Vec<::std::string::String> = __state.external_classes.clone();
-        #(
-            if let ::std::option::Option::Some(__raw) = ::ui::__private::IntoHtmlAttr::to_html_attr(&(#dyn_cls_exprs)) {
-                for __tok in __raw.split_whitespace() {
-                    __ui_ext.push(::std::string::String::from(__tok));
-                }
-            }
-        )*
-        let __merged = ::ui::__private::merge_class_lists(&[#(#static_classes),*], &[#(#toggles),*], &__ui_ext);
-        __tree.set_classes(__state.#node_field, &__merged);
-        __state.#cls_field = __merged.iter().map(|s| ::std::string::String::from(*s)).collect();
+        #dyn_collect
+        ::ui::__private::sync_root_external_classes(
+            __tree,
+            __state.#node_field,
+            &mut __state.#cls_field,
+            &[#(#static_classes),*],
+            &[#(#toggles),*],
+            #ext_slice,
+        );
     }
 }
 
@@ -234,35 +248,45 @@ fn emit_element_classes(
             quote! { (#c, #cond) }
         })
         .collect();
-    let dyn_collect = quote! {
-        let mut __ui_dyn_cls: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
-        #(
-            if let ::std::option::Option::Some(__raw) = ::ui::__private::IntoHtmlAttr::to_html_attr(&(#dyn_cls_exprs)) {
-                for __tok in __raw.split_whitespace() {
-                    __ui_dyn_cls.push(::std::string::String::from(__tok));
-                }
-            }
-        )*
-    };
-    let ext_merge = if is_root {
-        quote! {
-            let mut __ui_ext: ::std::vec::Vec<::std::string::String> = #state_ts.external_classes.clone();
-            __ui_ext.extend(__ui_dyn_cls);
-        }
-    } else {
-        quote! { let __ui_ext: ::std::vec::Vec<::std::string::String> = __ui_dyn_cls; }
+    let (dyn_collect, ext_slice) = match (is_root, dyn_cls_exprs.is_empty()) {
+        (false, true) => (quote! {}, quote! { &[] }),
+        (true, true) => (quote! {}, quote! { &#state_ts.external_classes }),
+        (false, false) => (
+            quote! {
+                let mut __ui_ext: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
+                #(
+                    ::ui::__private::push_dyn_classes(
+                        &mut __ui_ext,
+                        ::ui::__private::IntoHtmlAttr::to_html_attr(&(#dyn_cls_exprs)),
+                    );
+                )*
+            },
+            quote! { &__ui_ext },
+        ),
+        (true, false) => (
+            quote! {
+                let mut __ui_ext: ::std::vec::Vec<::std::string::String> = #state_ts.external_classes.clone();
+                #(
+                    ::ui::__private::push_dyn_classes(
+                        &mut __ui_ext,
+                        ::ui::__private::IntoHtmlAttr::to_html_attr(&(#dyn_cls_exprs)),
+                    );
+                )*
+            },
+            quote! { &__ui_ext },
+        ),
     };
     out.reconcile.push(quote! {
         {
             #dyn_collect
-            #ext_merge
-            let __next_cls = ::ui::__private::merge_class_lists(&[#(#static_classes),*], &[#(#toggles),*], &__ui_ext);
-            let __changed = __next_cls.len() != #state_ts.#cls_f.len()
-                || __next_cls.iter().zip(#state_ts.#cls_f.iter()).any(|(a, b)| *a != b.as_str());
-            if __changed {
-                __tree.set_classes(#state_ts.#el_f, &__next_cls);
-                #state_ts.#cls_f = __next_cls.iter().map(|s| ::std::string::String::from(*s)).collect();
-            }
+            ::ui::__private::sync_element_classes(
+                __tree,
+                #state_ts.#el_f,
+                &mut #state_ts.#cls_f,
+                &[#(#static_classes),*],
+                &[#(#toggles),*],
+                #ext_slice,
+            );
         }
     });
 }
@@ -286,13 +310,7 @@ fn emit_element_text(
     out.field_inits
         .push(quote! { #txt_f: ::std::option::Option::None });
     out.reconcile.push(quote! {
-        {
-            let __next_txt = #fmt_ts;
-            if #state_ts.#txt_f.as_deref() != ::std::option::Option::Some(__next_txt.as_str()) {
-                __tree.set_text(#state_ts.#el_f, &__next_txt);
-                #state_ts.#txt_f = ::std::option::Option::Some(__next_txt);
-            }
-        }
+        ::ui::__private::sync_text(__tree, #state_ts.#el_f, &mut #state_ts.#txt_f, #fmt_ts);
     });
 }
 
@@ -337,15 +355,7 @@ fn emit_element_attrs_and_vars(
             out.field_inits
                 .push(quote! { #dis_f: ::std::option::Option::None });
             out.reconcile.push(quote! {
-                {
-                    let __next_dis = #cond;
-                    if #state_ts.#dis_f != ::std::option::Option::Some(__next_dis) {
-                        __tree.set_disabled(#state_ts.#el_f, __next_dis);
-                        if __next_dis { __tree.set_attr(#state_ts.#el_f, "disabled", ""); }
-                        else { __tree.remove_attr(#state_ts.#el_f, "disabled"); }
-                        #state_ts.#dis_f = ::std::option::Option::Some(__next_dis);
-                    }
-                }
+                ::ui::__private::sync_disabled(__tree, #state_ts.#el_f, &mut #state_ts.#dis_f, #cond);
             });
         } else {
             let attr_f = format_ident!("attr_{id}_{aidx}");
@@ -359,16 +369,7 @@ fn emit_element_attrs_and_vars(
             out.field_inits
                 .push(quote! { #attr_f: ::std::option::Option::None });
             out.reconcile.push(quote! {
-                {
-                    let __next_val = #val_ts;
-                    if #state_ts.#attr_f.as_ref() != ::std::option::Option::Some(&__next_val) {
-                        match &__next_val {
-                            ::std::option::Option::Some(__s) => __tree.set_attr(#state_ts.#el_f, #name, __s),
-                            ::std::option::Option::None => __tree.remove_attr(#state_ts.#el_f, #name),
-                        }
-                        #state_ts.#attr_f = ::std::option::Option::Some(__next_val);
-                    }
-                }
+                ::ui::__private::sync_attr(__tree, #state_ts.#el_f, #name, &mut #state_ts.#attr_f, #val_ts);
             });
         }
     }
@@ -392,13 +393,7 @@ fn emit_element_attrs_and_vars(
         out.field_inits
             .push(quote! { #var_f: ::std::option::Option::None });
         out.reconcile.push(quote! {
-            {
-                let __next_var = #val_ts;
-                if #state_ts.#var_f.as_deref() != ::std::option::Option::Some(__next_var.as_str()) {
-                    __tree.set_css_var(#state_ts.#el_f, #var_name, &__next_var);
-                    #state_ts.#var_f = ::std::option::Option::Some(__next_var);
-                }
-            }
+            ::ui::__private::sync_css_var(__tree, #state_ts.#el_f, #var_name, &mut #state_ts.#var_f, #val_ts);
         });
     }
     Ok(invalidate_on_input)
@@ -436,17 +431,12 @@ fn emit_element_two_way_binds(
         match bind.kind {
             crate::htmlx_parse::TwoWayBindKind::Value => {
                 out.reconcile.push(quote! {
-                    {
-                        let __next_val = ::std::option::Option::Some(::std::string::String::from(
-                            ::ui::__private::__bind_value_str(&self.#(#idents).*),
-                        ));
-                        if #state_ts.#bind_f.as_ref() != ::std::option::Option::Some(&__next_val) {
-                            if let ::std::option::Option::Some(__s) = &__next_val {
-                                __tree.set_attr(#state_ts.#el_f, "value", __s);
-                            }
-                            #state_ts.#bind_f = ::std::option::Option::Some(__next_val);
-                        }
-                    }
+                    ::ui::__private::sync_bind_value(
+                        __tree,
+                        #state_ts.#el_f,
+                        &mut #state_ts.#bind_f,
+                        ::ui::__private::__bind_value_str(&self.#(#idents).*),
+                    );
                 });
                 out.dispatch.push(quote! {
                     if __event.target == #state_ts.#ev_f {
@@ -461,17 +451,12 @@ fn emit_element_two_way_binds(
             }
             crate::htmlx_parse::TwoWayBindKind::Checked => {
                 out.reconcile.push(quote! {
-                    {
-                        let __checked_b = ::ui::__private::__bind_checked_bool(&self.#(#idents).*);
-                        let __next_val = __checked_b.then(|| ::std::string::String::new());
-                        if #state_ts.#bind_f.as_ref() != ::std::option::Option::Some(&__next_val) {
-                            match &__next_val {
-                                ::std::option::Option::Some(__s) => __tree.set_attr(#state_ts.#el_f, "checked", __s),
-                                ::std::option::Option::None => __tree.remove_attr(#state_ts.#el_f, "checked"),
-                            }
-                            #state_ts.#bind_f = ::std::option::Option::Some(__next_val);
-                        }
-                    }
+                    ::ui::__private::sync_bind_checked(
+                        __tree,
+                        #state_ts.#el_f,
+                        &mut #state_ts.#bind_f,
+                        ::ui::__private::__bind_checked_bool(&self.#(#idents).*),
+                    );
                 });
                 out.dispatch.push(quote! {
                     if __event.target == #state_ts.#ev_f {

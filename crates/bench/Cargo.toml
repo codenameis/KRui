@@ -29,7 +29,7 @@ krui-signals = { workspace = true }
 krui-style = { workspace = true }
 krui-ui-reactive = { workspace = true }
 krui-ui-types = { workspace = true }
-krui-winit = { workspace = true, features = ["gpu"] }
+krui-winit = { workspace = true, features = ["gpu", "cpu-fallback"] }
 
 [lints]
 workspace = true

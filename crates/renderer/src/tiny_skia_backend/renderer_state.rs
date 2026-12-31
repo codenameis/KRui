@@ -1,11 +1,11 @@
 //! Owned state, cache handles, and lazy pixmap helpers for [`TinySkiaRenderer`].
 
-use super::png_export::save_premultiplied_rgba_png;
 use super::tiny_skia_clip_cache::ClipMaskCache;
 use super::tiny_skia_glyphs::SkiaGlyphCache;
 use super::tiny_skia_images::SkiaImageCache;
 use super::tiny_skia_layer_bounds::acquire_pooled_layer_pixmap;
 use super::tiny_skia_shadow_cache::ShadowPatchCache;
+use crate::png_export::save_premultiplied_rgba_png;
 use krui_scene::GpuResourceLimits;
 use krui_style::Color;
 
