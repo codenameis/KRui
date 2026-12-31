@@ -9,6 +9,7 @@ description = "Executor-neutral native composition crate connecting declarative 
 [features]
 default = []
 tokio = ["dep:tokio"]
+image-decode = ["krui-core/image-decode"]
 test-harness = ["ui/test-harness"]
 system-fonts = ["krui-core/system-fonts"]
 accesskit = ["krui-core/accesskit", "krui-a11y/accesskit"]

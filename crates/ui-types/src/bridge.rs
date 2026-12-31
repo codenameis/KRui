@@ -184,6 +184,12 @@ pub trait RetainedTreeBridge {
     ) {
     }
 
+    /// Registers or replaces a runtime-managed stylesheet identified by `slot_key`.
+    fn set_managed_stylesheet(&mut self, _slot_key: &'static str, _css: &str) {}
+
+    /// Removes a runtime-managed stylesheet previously installed under `slot_key`.
+    fn remove_managed_stylesheet(&mut self, _slot_key: &'static str) {}
+
     /// Executes a turn-deferred imperative command queued through `ui::NodeRef`.
     fn execute_node_command(&mut self, _node: BridgeNodeId, _cmd: NodeCommand) {}
 

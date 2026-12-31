@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use syn::{DeriveInput, parse_macro_input};
 
 /// Derives a domain-isolated reusable UI widget backed by sibling `<name>.htmlx` and optional `<name>.css`.
-#[proc_macro_derive(Widget)]
+#[proc_macro_derive(Widget, attributes(ui))]
 pub fn derive_widget(input: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();
     let input = parse_macro_input!(input as DeriveInput);
@@ -40,7 +40,7 @@ pub fn derive_widget(input: TokenStream) -> TokenStream {
 }
 
 /// Derives a service-connected view backed by sibling `<name>.htmlx` and optional `<name>.css`.
-#[proc_macro_derive(View)]
+#[proc_macro_derive(View, attributes(ui))]
 pub fn derive_view(input: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();
     let input = parse_macro_input!(input as DeriveInput);

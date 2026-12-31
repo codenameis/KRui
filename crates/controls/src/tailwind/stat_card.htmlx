@@ -1,0 +1,19 @@
+<article class="tw-stat-card">
+  <div class="tw-stat-top">
+    <span class="tw-stat-label">{{ label }}</span>
+    <span
+      class="tw-stat-badge"
+      :class.is-up="tone == 'up'"
+      :class.is-down="tone == 'down'"
+      :class.is-neutral="tone == 'neutral'"
+    >{{ status }}</span>
+  </div>
+  <div class="tw-stat-bottom">
+    <span class="tw-stat-value">{{ value }}</span>
+    <span
+      class="tw-stat-delta"
+      :class.is-up="tone == 'up'"
+      :class.is-down="tone == 'down'"
+    >{{ delta }}</span>
+  </div>
+</article>

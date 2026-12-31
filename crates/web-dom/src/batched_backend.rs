@@ -598,6 +598,14 @@ impl<B: DomBackend + 'static> DomBackend for BatchedDomBackend<B> {
         self.inner.inject_stylesheet(css, is_ua);
     }
 
+    fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str) {
+        self.inner.set_managed_stylesheet(slot_key, css);
+    }
+
+    fn remove_managed_stylesheet(&mut self, slot_key: &'static str) {
+        self.inner.remove_managed_stylesheet(slot_key);
+    }
+
     fn set_color_scheme_preference(&mut self, pref: ColorSchemePreference) {
         self.inner.set_color_scheme_preference(pref);
     }

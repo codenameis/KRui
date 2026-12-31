@@ -1,34 +1,40 @@
-<main class="page">
-  <header class="toolbar">
-    <button
-      type="button"
-      class="request-btn"
-      :disabled="fetching"
-      @click="on_request_click"
-    >
-      <template if="fetching">서비스 통신 중...</template>
-      <template else>+ 새 컨트롤 받아오기</template>
-    </button>
+<div class="krui-shell" :class.krui-theme-dark="dark_mode">
+  <header class="krui-shell-bar">
+    <div class="krui-shell-brand">
+      <span class="krui-shell-dot"></span>
+      <span class="krui-shell-title">KRui Showcase</span>
+    </div>
+    <nav class="krui-shell-nav" aria-label="Showcase pages">
+      <button type="button" class="krui-nav-tab" :class.is-active="active_page == 0" @click="go_common">1. Common</button>
+      <button type="button" class="krui-nav-tab" :class.is-active="active_page == 1" @click="go_material3">2. Material 3 Expressive</button>
+      <button type="button" class="krui-nav-tab" :class.is-active="active_page == 2" @click="go_tailwind">3. Tailwind CSS</button>
+      <button type="button" class="krui-nav-tab" :class.is-active="active_page == 3" @click="go_liquid_glass">4. Liquid Glass</button>
+    </nav>
+    <div class="krui-shell-controls">
+      <button type="button" class="krui-scheme-btn" @click="toggle_dark_mode">
+        <template if="dark_mode">Light</template>
+        <template else>Dark</template>
+      </button>
+      <span class="krui-shell-mode">
+        <template if="active_page == 0">Live CSS Switch</template>
+        <template else-if="active_page == 1">M3 Only</template>
+        <template else-if="active_page == 2">Tailwind Only</template>
+        <template else>Liquid Glass Only</template>
+      </span>
+    </div>
   </header>
-
-  <section class="chip-grid">
-    <template each="item in items" key="item.id" d:count="2">
-      <item-chip
-        :id="item.id"
-        :title="item.title"
-        @select="on_chip_select($value)"
-      />
+  <main class="krui-stage-scroll">
+    <template if="active_page == 0">
+      <common-page />
     </template>
-  </section>
-
-  <ui-card :elevated="fetching">
-    <slot:title>
-      <span>실시간 스파크라인</span>
-    </slot:title>
-    <sparkline-card :label="sparkline_title" />
-  </ui-card>
-
-  <output class="console" d:text="[컨트롤 #1] 클릭 이벤트 메시지 출력">
-    {{ output_message }}
-  </output>
-</main>
+    <template else-if="active_page == 1">
+      <material3-page />
+    </template>
+    <template else-if="active_page == 2">
+      <tailwind-page />
+    </template>
+    <template else>
+      <liquid-glass-page />
+    </template>
+  </main>
+</div>

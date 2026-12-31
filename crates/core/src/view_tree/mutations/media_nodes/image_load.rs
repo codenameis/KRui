@@ -222,7 +222,15 @@ fn fetch_and_decode_image(
             MAX_IMAGE_FILE_BYTES / (1024 * 1024)
         ));
     }
-    DecodedImage::from_encoded_bytes(&bytes)
+    #[cfg(feature = "image-decode")]
+    {
+        DecodedImage::from_encoded_bytes(&bytes)
+    }
+    #[cfg(not(feature = "image-decode"))]
+    {
+        drop(bytes);
+        Err("Image decoding requires the `image-decode` feature".to_string())
+    }
 }
 
 fn spawn_image_load_task(

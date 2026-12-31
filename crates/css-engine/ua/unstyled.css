@@ -36,6 +36,7 @@
     --krui-border-width: 1px;
     --krui-font-family: sans-serif;
     font-family: var(--krui-font-family);
+    color: var(--krui-text, #000000);
     --krui-backdrop-blur: 0px;
     --krui-shadow: none;
     --krui-btn-radius: 0px;
@@ -93,6 +94,11 @@ button {
     flex-direction: row;
     align-items: center;
     text-align: center;
+    padding: 4px 10px;
+    border: 1px solid var(--krui-border, #cccccc);
+    background-color: var(--krui-item-bg, #f4f4f5);
+    color: var(--krui-text, #000000);
+    border-radius: 4px;
 }
 
 input, select {

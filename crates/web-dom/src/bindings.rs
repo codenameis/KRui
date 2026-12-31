@@ -77,6 +77,16 @@ impl WebDomTree {
         }
         let name = name.into().to_ascii_lowercase();
         let value = value.into();
+        let is_svg_node = self
+            .inner
+            .borrow()
+            .nodes
+            .get(&id)
+            .is_some_and(|m| m.kind == crate::tree::DomNodeKind::Svg);
+        if is_svg_node && name == "src" {
+            self.run_backend_unborrowed(|backend| backend.set_svg_src(id, &value));
+            return;
+        }
         if !is_safe_html_attr(&name, &value) {
             self.remove_node_attr(id, &name);
             return;

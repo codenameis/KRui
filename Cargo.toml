@@ -10,13 +10,21 @@ description = "KRui — A free, performance-first, cross-platform Rust GUI frame
 workspace = true
 
 [features]
-default = ["desktop", "tray", "http-assets", "charts"]
+default = ["desktop", "gpu-vulkan"]
 charts = ["dep:krui-charts", "dep:krui-signals"]
+controls = ["dep:krui-controls"]
+theme-material3 = ["controls", "krui-controls/theme-material3"]
+theme-tailwind = ["controls", "krui-controls/theme-tailwind"]
+theme-liquid-glass = ["controls", "krui-controls/theme-liquid-glass"]
+controls-all-themes = ["theme-material3", "theme-tailwind", "theme-liquid-glass"]
+image-decode = ["krui-ui-types/image-decode", "krui-native?/image-decode", "krui-winit?/image-decode"]
+gpu-dx12 = ["krui-winit?/gpu-dx12"]
+gpu-vulkan = ["krui-winit?/gpu-vulkan"]
 tokio = ["dep:krui-signals", "krui-signals/tokio", "dep:tokio"]
 http-assets = ["dep:krui-assets", "krui-assets/http"]
 web-dom = ["dep:krui-web"]
 web = ["web-dom"]
-native = ["dep:krui-native", "dep:krui-host-api", "dep:krui-scene", "dep:krui-ui-reactive", "dep:krui-signals", "krui-native/system-fonts", "krui-ui-types/image-decode"]
+native = ["dep:krui-native", "dep:krui-host-api", "dep:krui-scene", "dep:krui-ui-reactive", "dep:krui-signals", "krui-native/system-fonts"]
 desktop = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "krui-winit/gpu", "dep:krui-winit"]
 desktop-lite = ["native", "tokio", "dep:krui-assets", "krui-native/tokio", "krui-native/accesskit", "dep:krui-winit"]
 tray = ["desktop", "krui-winit/tray"]
@@ -29,6 +37,7 @@ krui-ui-reactive = { workspace = true, optional = true }
 krui-ui-types = { workspace = true }
 krui-assets = { workspace = true, optional = true }
 krui-charts = { workspace = true, optional = true }
+krui-controls = { workspace = true, optional = true }
 krui-web = { workspace = true, optional = true }
 krui-winit = { workspace = true, optional = true }
 krui-signals = { workspace = true, optional = true }
@@ -55,6 +64,7 @@ members = [
     "crates/ui",
     "crates/ui-macros",
     "crates/charts",
+    "crates/controls",
     "crates/css-engine",
     "crates/text",
     "crates/a11y",
@@ -99,6 +109,7 @@ krui-web = { path = "crates/web-dom" }
 ui = { path = "crates/ui", default-features = false }
 ui-macros = { path = "crates/ui-macros" }
 krui-charts = { path = "crates/charts" }
+krui-controls = { path = "crates/controls", default-features = false }
 krui = { path = ".", default-features = false }
 
 # External pinned dependencies (Section 6: minimal, auditable, pure-Rust preferred)
@@ -118,11 +129,11 @@ quote = "1.0.38"
 syn = { version = "2.0.90", features = ["full", "extra-traits", "visit"] }
 unicode-bidi = "0.3.18"
 unicode-segmentation = "1.12.0"
-arboard = "3.4.1"
+arboard = { version = "3.4.1", default-features = false }
 softbuffer = "0.4.8"
 accesskit_winit = "0.23.1"
 slotmap = "1.0"
-tokio = { version = "1.53", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
+tokio = { version = "1.53", features = ["rt-multi-thread", "sync", "time"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 svgtypes = "0.15"
 jni = "0.21"
@@ -144,22 +155,8 @@ debug = 0
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
+panic = "abort"
 strip = "symbols"
-
-[profile.release.package.krui-css-engine]
-opt-level = 3
-
-[profile.release.package.krui-core]
-opt-level = 3
-
-[profile.release.package.krui-text]
-opt-level = 3
-
-[profile.release.package.krui-scene]
-opt-level = 3
-
-[profile.release.package.krui-renderer]
-opt-level = 3
 
 [profile.release.package.tiny-skia]
 opt-level = 3
@@ -167,13 +164,7 @@ opt-level = 3
 [profile.release.package.tiny-skia-path]
 opt-level = 3
 
-[profile.release.package.cosmic-text]
-opt-level = 3
-
 [profile.release.package.swash]
-opt-level = 3
-
-[profile.release.package.taffy]
 opt-level = 3
 
 [profile.kiosk]

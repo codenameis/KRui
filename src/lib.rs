@@ -23,7 +23,7 @@
 
 /// Declarative `.htmlx` + `Widget`/`View` frontend crate.
 pub use ::ui;
-pub use ::ui::NodeRef;
+pub use ::ui::{DefaultStylesheet, NoDefaultStylesheet, NodeRef, StylesheetSlot};
 #[cfg(feature = "native")]
 pub use krui_host_api::{
     ClipboardRequest, ColdBudget, ColdOutcome, EngineHudExt, FrameCommit, HostEnvPatch,
@@ -67,6 +67,8 @@ pub use tokio_spawner::TokioTaskSpawner;
 
 #[cfg(feature = "charts")]
 pub use krui_charts as charts;
+#[cfg(feature = "controls")]
+pub use krui_controls as controls;
 pub use krui_style::LayoutRect;
 #[cfg(feature = "native")]
 pub use krui_ui_reactive::{
@@ -80,8 +82,8 @@ pub use krui_ui_types::{
     CanvasStrokePaint, CanvasTextAlign, ColorDepthBits, DamageRect, DamageTrackingMode,
     DecodedImage, DispatchedEvent, DisplayShape, DynamicSlotId, EventKind, EventModifiers,
     EventTargetId, ExternalTextureId, FramePacingMode, GestureConfig, GesturePhase, ImageId,
-    ImageSource, InputKind, KeyEvent, KeydownOutcome, LongPressEvent, LongPressHandler, Mods,
-    MultiTouchRecognizer, NodeCommand, NodeId, PathSegment, PinchEvent, PinchHandler,
+    ImageSource, InputKind, KeyEvent, KeyInfo, KeydownOutcome, LongPressEvent, LongPressHandler,
+    Mods, MultiTouchRecognizer, NodeCommand, NodeId, PathSegment, PinchEvent, PinchHandler,
     PointerButton, PointerEvent, PointerHandler, RecognizedGesture, RedrawToken,
     RetainedTreeBridge, RootProfileAttrs, Size, SvgColor, SvgVectorOp, SvgVectorTemplate,
     SwipeDirection, SwipeEvent, SwipeHandler, TaskSpawner, TierProfile, Timestamp, UiDomEventKind,

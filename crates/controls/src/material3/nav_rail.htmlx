@@ -1,0 +1,14 @@
+<nav class="m3e-rail">
+  <button type="button" class="m3e-rail-item" :class.is-active="active == 0" @click="nav_0">
+    <span class="m3e-rail-pill"><ui-icon :name="'home'" :size="'md'" /></span>
+    <span class="m3e-rail-label">Home</span>
+  </button>
+  <button type="button" class="m3e-rail-item" :class.is-active="active == 1" @click="nav_1">
+    <span class="m3e-rail-pill"><ui-icon :name="'explore'" :size="'md'" /></span>
+    <span class="m3e-rail-label">Explore</span>
+  </button>
+  <button type="button" class="m3e-rail-item" :class.is-active="active == 2" @click="nav_2">
+    <span class="m3e-rail-pill"><ui-icon :name="'star'" :size="'md'" /></span>
+    <span class="m3e-rail-label">Saved</span>
+  </button>
+</nav>

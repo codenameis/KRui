@@ -1,0 +1,11 @@
+<div class="m3e-snackbar-host">
+  <template if="visible">
+    <div class="m3e-snackbar" role="status">
+      <span class="m3e-snackbar-text">{{ message }}</span>
+      <div class="m3e-snackbar-actions">
+        <button type="button" class="m3e-snackbar-btn" @click="on_action">{{ action_label }}</button>
+        <button type="button" class="m3e-snackbar-close" @click="on_dismiss"><ui-icon :name="'close'" :size="'sm'" /></button>
+      </div>
+    </div>
+  </template>
+</div>

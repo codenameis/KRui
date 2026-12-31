@@ -1,0 +1,11 @@
+<div class="ui-dialog-host">
+  <template if="open">
+    <div class="ui-dialog-backdrop" @click="on_backdrop">
+      <section class="ui-dialog-panel" role="dialog" @click.stop="on_panel_noop">
+        <header class="ui-dialog-header"><slot name="title" /></header>
+        <div class="ui-dialog-body"><slot /></div>
+        <footer class="ui-dialog-footer"><slot name="actions" /></footer>
+      </section>
+    </div>
+  </template>
+</div>

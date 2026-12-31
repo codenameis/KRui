@@ -94,6 +94,13 @@ fn validate_expr_idents(
                             "`NodeRef` field `{root}` is a write-only command handle and cannot be read in `.htmlx` expressions"
                         ),
                     ))
+                } else if matches!(field.role, FieldRole::StylesheetSlot) {
+                    Err(syn::Error::new(
+                        span,
+                        format!(
+                            "`StylesheetSlot` field `{root}` is a write-only stylesheet handle and cannot be read in `.htmlx` expressions"
+                        ),
+                    ))
                 } else {
                     Ok(())
                 }

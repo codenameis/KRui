@@ -1,0 +1,26 @@
+<div class="lg-slider-wrap">
+  <div class="lg-slider-head">
+    <span class="lg-label">{{ label }}</span>
+    <span class="lg-value-pill">{{ value }}%</span>
+  </div>
+  <div class="lg-slider-track-box">
+    <div class="lg-slider-fill" :style.--slider-pct="pct_css"></div>
+    <input
+      type="range"
+      class="lg-slider-input"
+      min="0"
+      max="100"
+      step="1"
+      :value="value_str"
+      @input="on_input($value)"
+    />
+  </div>
+  <template if="discrete">
+    <div class="lg-slider-ticks">
+      <button type="button" class="lg-tick-btn" :class.is-active="value == 25" @click="snap_25">25</button>
+      <button type="button" class="lg-tick-btn" :class.is-active="value == 50" @click="snap_50">50</button>
+      <button type="button" class="lg-tick-btn" :class.is-active="value == 75" @click="snap_75">75</button>
+      <button type="button" class="lg-tick-btn" :class.is-active="value == 100" @click="snap_100">100</button>
+    </div>
+  </template>
+</div>

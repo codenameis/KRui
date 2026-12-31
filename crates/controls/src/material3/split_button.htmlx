@@ -1,0 +1,13 @@
+<div class="m3e-split-host">
+  <div class="m3e-split-btn">
+    <button type="button" class="m3e-split-main" @click="on_primary">{{ label }}</button>
+    <button type="button" class="m3e-split-trigger" :class.is-open="menu_open" @click="on_toggle"><ui-icon :name="'expand_more'" :size="'sm'" /></button>
+  </div>
+  <template if="menu_open">
+    <div class="m3e-split-menu" role="menu">
+      <button type="button" class="m3e-split-item" @click.stop="opt_now">Send immediately</button>
+      <button type="button" class="m3e-split-item" @click.stop="opt_schedule">Schedule delivery</button>
+      <button type="button" class="m3e-split-item" @click.stop="opt_draft">Save as draft</button>
+    </div>
+  </template>
+</div>

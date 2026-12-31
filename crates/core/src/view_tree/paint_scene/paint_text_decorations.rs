@@ -12,8 +12,8 @@ use krui_a11y::SemanticRole;
 use krui_scene::{DrawPrimitive, PaintScene};
 use krui_style::LayoutRect;
 use krui_style::{
-    Affine2, Color, PaintStyle, UA_IME_TARGET_BG_COLOR, UA_PRIMARY_TEXT_COLOR,
-    UA_SELECTION_BG_COLOR, UA_SELECTION_BORDER_COLOR,
+    Affine2, Color, PaintStyle, UA_IME_TARGET_BG_COLOR, UA_SELECTION_BG_COLOR,
+    UA_SELECTION_BORDER_COLOR,
 };
 
 const UA_IME_TARGET_UNDERLINE_PX: f32 = 2.0;
@@ -129,7 +129,11 @@ pub(super) fn emit_text_selection_and_clause_boxes(
                     clip: ClipState::from_opt(ctx.clip_bounds, ctx.clip_radius, ctx.clip_radii),
                     transform: ctx.transform,
                     opacity: ctx.opacity,
-                    color: UA_IME_TARGET_BG_COLOR,
+                    color: if ctx.custom_selection_bg {
+                        ctx.selection_bg
+                    } else {
+                        UA_IME_TARGET_BG_COLOR
+                    },
                     border_radius: 2.0,
                 },
             );
@@ -226,7 +230,7 @@ pub(super) fn emit_ime_underlines(
                 clip: ClipState::from_opt(ctx.clip_bounds, ctx.clip_radius, ctx.clip_radii),
                 transform: ctx.transform,
                 opacity: ctx.opacity,
-                color: UA_PRIMARY_TEXT_COLOR,
+                color: ctx.caret_color,
                 border_radius: 0.0,
             },
         );

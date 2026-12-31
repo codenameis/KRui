@@ -32,6 +32,7 @@ flowchart TD
 
   subgraph CONTROLS["Controls (Sans-IO)"]
     charts["krui-charts"]:::ctrl
+    controls["krui-controls"]:::ctrl
     bevy["krui-bevy"]:::ctrl
   end
 
@@ -75,6 +76,7 @@ flowchart TD
   krui --> web
   krui --> winit
   krui --> charts
+  krui --> controls
   krui --> assets
   winit --> hostapi
   winit --> renderer
@@ -88,6 +90,8 @@ flowchart TD
   ios -.-> renderer
   charts --> signals
   charts --> uitypes
+  controls --> ui
+  controls --> uitypes
   bevy --> signals
   bevy --> uitypes
   bevy -- "feature viewport" --> renderer
@@ -132,7 +136,7 @@ flowchart TD
 
 ---
 
-## 3. Workspace Layout (26 Workspace Members)
+## 3. Workspace Layout (27 Workspace Members)
 
 Dependencies flow strictly downward per `ALLOWED_INTERNAL_DEPS` and `FORBIDDEN_TRANSITIVE_DEPS` in [`crates/integration-tests/tests/architecture_dependency_gate.rs`](crates/integration-tests/tests/architecture_dependency_gate.rs). Every manifest is `publish = false`.
 
@@ -151,6 +155,7 @@ Dependencies flow strictly downward per `ALLOWED_INTERNAL_DEPS` and `FORBIDDEN_T
 | [`crates/scene`](crates/scene/src/lib.rs) | `krui-scene` | Pure display-list contract (`PaintScene`, `DrawPrimitive`, `PaintScenePool`, `DynamicSlotBuffer`, `FrameDamageOutput`, `ScrollShiftHint`, `DeferredGlyphSource`) | `#![forbid(unsafe_code)]` |
 | [`crates/host-api`](crates/host-api/src/lib.rs) | `krui-host-api` | Platform-neutral shell contract (`HostedApp`, `EngineHudExt`, `WidgetSnapshotApp`, `Frame`, `#[non_exhaustive] NextFrame`/`ImeSessionState`/`PointerInteractionState`/`ClipboardRequest`) | `#![forbid(unsafe_code)]` |
 | [`crates/charts`](crates/charts/src/lib.rs) | `krui-charts` | Optional Sans-IO 2D/3D chart user control (`SANS_IO_CRATES`) | `#![forbid(unsafe_code)]` |
+| [`crates/controls`](crates/controls/src/lib.rs) | `krui-controls` | Reusable Sans-IO `.htmlx` standard widgets and 3 normalized pure-CSS built-in themes (`SANS_IO_CRATES`) | `#![forbid(unsafe_code)]` |
 | [`crates/bevy`](crates/bevy/src/lib.rs) | `krui-bevy` | Optional Sans-IO Bevy ECS inspector and `BevyViewportControl` adapter (`feature = "viewport"` gates `krui-renderer`, `krui-host-api`, `wgpu`) | `#![forbid(unsafe_code)]` |
 | [`crates/core`](crates/core/src/lib.rs) | `krui-core` | 100% Sans-IO `ViewTree` (`ViewTreeInner` <= 8 fields), `CoreApp` (`impl HostedApp + EngineHudExt`), `CoreWidgetApp` (`impl WidgetSnapshotApp`) | `#![forbid(unsafe_code)]` |
 | [`crates/native`](crates/native/src/lib.rs) | `krui-native` | Sole composition root wiring `ui` and `krui-core` (`NativeApp::builder()`, `ViewTreeBridge`, opt-in `tokio`/`system-fonts`/`accesskit`/`test-harness`) | `#![forbid(unsafe_code)]` |

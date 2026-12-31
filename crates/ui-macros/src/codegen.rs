@@ -124,6 +124,7 @@ fn emit_state_and_impl(input: StateImplInput<'_>) -> TokenStream {
         &mount_state_ident,
         &header_parts,
         input.has_slots,
+        input.spec.before_reconcile.as_ref(),
         input.root_tokens,
     );
 
@@ -162,6 +163,7 @@ struct ImplHeaderParts {
     self_job_arms: Vec<TokenStream>,
     self_emit_clears: Vec<TokenStream>,
     self_ref_flushes: Vec<TokenStream>,
+    self_sheet_unmounts: Vec<TokenStream>,
 }
 
 fn build_impl_header_parts(
@@ -209,6 +211,21 @@ fn build_impl_header_parts(
                 let fid = &f.ident;
                 Some(quote! { self.#fid.__flush_commands(__tree); })
             }
+            FieldRole::StylesheetSlot => {
+                let fid = &f.ident;
+                Some(quote! { self.#fid.__flush(__tree); })
+            }
+            _ => None,
+        })
+        .collect();
+    let self_sheet_unmounts: Vec<TokenStream> = spec
+        .fields
+        .iter()
+        .filter_map(|f| match f.role {
+            FieldRole::StylesheetSlot => {
+                let fid = &f.ident;
+                Some(quote! { self.#fid.__unmount(__tree); })
+            }
             _ => None,
         })
         .collect();
@@ -219,6 +236,7 @@ fn build_impl_header_parts(
         self_job_arms: emit_self_job_arms(spec),
         self_emit_clears,
         self_ref_flushes,
+        self_sheet_unmounts,
     }
 }
 
@@ -226,6 +244,7 @@ fn emit_component_impl_body(
     mount_state_ident: &syn::Ident,
     parts: &ImplHeaderParts,
     has_slots: bool,
+    before_reconcile: Option<&syn::Ident>,
     root_tokens: emit_ctx::RootCodegen,
 ) -> TokenStream {
     let create_fields = &parts.create_fields;
@@ -234,6 +253,7 @@ fn emit_component_impl_body(
     let self_job_arms = &parts.self_job_arms;
     let self_emit_clears = &parts.self_emit_clears;
     let self_ref_flushes = &parts.self_ref_flushes;
+    let self_sheet_unmounts = &parts.self_sheet_unmounts;
     let emit_ctx::RootCodegen {
         node_expr,
         field_inits,
@@ -261,6 +281,16 @@ fn emit_component_impl_body(
     } else {
         quote! {}
     };
+    let before_reconcile_call = before_reconcile.map_or_else(
+        || quote! {},
+        |hook| {
+            quote! {
+                if __state.__ui_self_dirty {
+                    self.#hook();
+                }
+            }
+        },
+    );
     let mount_and_lifecycle = emit_mount_and_lifecycle(
         mount_state_ident,
         css_register,
@@ -321,6 +351,7 @@ fn emit_component_impl_body(
                 return;
             }
             ::ui::__private::__record_turn_diff_visit();
+            #before_reconcile_call
             #reconcile
             __state.__ui_self_dirty = false;
             __state.__ui_child_dirty = false;
@@ -331,6 +362,7 @@ fn emit_component_impl_body(
             __state: Self::MountState,
             __tree: &mut dyn ::ui::__private::RetainedTreeBridge,
         ) {
+            #(#self_sheet_unmounts)*
             #unmount
         }
 
@@ -486,6 +518,7 @@ fn emit_port_methods(
             FieldRole::Use { .. }
             | FieldRole::Job { .. }
             | FieldRole::NodeRef
+            | FieldRole::StylesheetSlot
             | FieldRole::Local => {}
         }
     }
@@ -536,6 +569,7 @@ fn emit_create_fields(spec: &ComponentSpec) -> Vec<TokenStream> {
                     #fname: ::ui::__private::Job::__new_bound(__owner_id, #slot_id, __runtime.clone())
                 },
                 FieldRole::NodeRef => quote! { #fname: ::ui::NodeRef::default() },
+                FieldRole::StylesheetSlot => quote! { #fname: ::std::default::Default::default() },
                 FieldRole::Local => quote! { #fname: ::std::default::Default::default() },
             }
         })

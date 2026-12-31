@@ -1,0 +1,17 @@
+<div class="ui-field" :class.is-error="error != ''" :class.is-disabled="disabled">
+  <label class="ui-field-label">{{ label }}</label>
+  <input
+    class="ui-input"
+    type="text"
+    :value="value"
+    :placeholder="placeholder"
+    :disabled="disabled"
+    @input="on_input($value)"
+  />
+  <template if="error != ''">
+    <span class="ui-field-error">{{ error }}</span>
+  </template>
+  <template else-if="helper != ''">
+    <span class="ui-field-helper">{{ helper }}</span>
+  </template>
+</div>

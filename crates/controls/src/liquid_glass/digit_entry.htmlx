@@ -1,0 +1,16 @@
+<div class="lg-otp-wrap">
+  <div class="lg-otp-cells">
+    <span class="lg-otp-cell" :class.is-filled="d1 != ''">{{ d1 }}</span>
+    <span class="lg-otp-cell" :class.is-filled="d2 != ''">{{ d2 }}</span>
+    <span class="lg-otp-cell" :class.is-filled="d3 != ''">{{ d3 }}</span>
+    <span class="lg-otp-sep">·</span>
+    <span class="lg-otp-cell" :class.is-filled="d4 != ''">{{ d4 }}</span>
+    <span class="lg-otp-cell" :class.is-filled="d5 != ''">{{ d5 }}</span>
+    <span class="lg-otp-cell" :class.is-filled="d6 != ''">{{ d6 }}</span>
+  </div>
+  <div class="lg-otp-controls">
+    <button type="button" class="lg-glass-btn" @click="on_fill_demo">Fill Demo PIN</button>
+    <button type="button" class="lg-glass-btn" @click="on_clear">Clear</button>
+    <span class="lg-value-pill">{{ status }}</span>
+  </div>
+</div>

@@ -335,6 +335,12 @@ pub trait DomBackend {
     /// Injects a compiled or UA stylesheet into the document `<head>`.
     fn inject_stylesheet(&mut self, css: &str, is_ua: bool);
 
+    /// Installs or replaces a managed stylesheet identified by `slot_key`.
+    fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str);
+
+    /// Removes a managed stylesheet previously installed under `slot_key`.
+    fn remove_managed_stylesheet(&mut self, slot_key: &'static str);
+
     /// Sets active `data-krui-scheme` and browser color scheme hint.
     fn set_color_scheme_preference(&mut self, pref: ColorSchemePreference);
 

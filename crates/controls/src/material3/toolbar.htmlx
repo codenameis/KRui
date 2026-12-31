@@ -1,0 +1,10 @@
+<div
+  class="m3e-toolbar"
+  :class.m3e-toolbar-floating="mode == 'floating'"
+  :class.m3e-toolbar-docked="mode == 'docked'"
+>
+  <button type="button" class="m3e-tool-btn" :class.is-active="active_tool == 0" @click="pick_0">Select</button>
+  <button type="button" class="m3e-tool-btn" :class.is-active="active_tool == 1" @click="pick_1">Brush</button>
+  <button type="button" class="m3e-tool-btn" :class.is-active="active_tool == 2" @click="pick_2">Shape</button>
+  <button type="button" class="m3e-tool-btn" :class.is-active="active_tool == 3" @click="pick_3">Type</button>
+</div>

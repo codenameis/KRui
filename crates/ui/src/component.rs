@@ -259,6 +259,46 @@ pub trait ComponentInstance<Ctx>: Sized + 'static {
     }
 }
 
+/// Static element metadata passed to [`mount_static_el`] by `ui-macros` generated code.
+pub struct StaticElSpec {
+    pub tag: &'static str,
+    pub scope_tag: &'static str,
+    pub is_root: bool,
+    pub is_viewport: bool,
+    pub attrs: &'static [(&'static str, &'static str)],
+    pub classes: &'static [&'static str],
+}
+
+/// Out-of-line static element creation helper reducing `ui-macros` generated code size.
+#[doc(hidden)]
+#[inline(never)]
+pub fn mount_static_el(
+    tree: &mut dyn RetainedTreeBridge,
+    parent: Option<BridgeNodeId>,
+    spec: &StaticElSpec,
+) -> BridgeNodeId {
+    let id = tree.create_element(parent, spec.tag);
+    tree.set_attr(id, "data-c", spec.scope_tag);
+    if spec.is_root {
+        tree.set_attr(id, "data-c-root", spec.scope_tag);
+    }
+    if spec.is_viewport {
+        tree.set_attr(id, "data-krui-viewport", "true");
+    }
+    for &(k, v) in spec.attrs {
+        if k == "disabled" {
+            tree.set_disabled(id, true);
+            tree.set_attr(id, "disabled", "");
+        } else {
+            tree.set_attr(id, k, v);
+        }
+    }
+    if !spec.classes.is_empty() {
+        tree.set_classes(id, spec.classes);
+    }
+    id
+}
+
 /// Combines static class names, active local `:class.*` toggles, and parent external classes
 /// into a deduplicated slice vector suitable for `RetainedTreeBridge::set_classes`.
 pub fn merge_class_lists<'a>(

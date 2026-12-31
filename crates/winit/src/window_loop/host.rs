@@ -537,6 +537,7 @@ impl FramePacingState {
         std::mem::replace(&mut self.repaint_mode, RepaintMode::Normal) == RepaintMode::ForceFull
     }
 
+    #[cfg(feature = "gpu")]
     pub(crate) fn request_force_full_repaint(&mut self) {
         self.repaint_mode = RepaintMode::ForceFull;
         self.needs_ui_commit = true;

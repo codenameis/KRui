@@ -19,6 +19,7 @@ use swash::scale::ScaleContext;
 pub(super) const MAX_MISSING_CHAR_CACHE: usize = 1_024;
 pub(super) const MAX_SWASH_RASTERIZE_OPS_BEFORE_RESET: u32 = 4_096;
 pub(super) const REMAINING_SYSTEM_FONTS_TOKEN: &str = "*";
+pub(super) const MAX_DEFERRED_FONT_FILES_PER_STEP: usize = 4;
 
 const FLAG_MISSING_OVERFLOWED: u8 = 1 << 0;
 const FLAG_STRUT_FALLBACK: u8 = 1 << 1;
@@ -459,19 +460,25 @@ impl FontContext {
             if self.remaining_system_fonts_loaded {
                 return false;
             }
-            self.remaining_system_fonts_loaded = true;
-            self.checked_deferred_families.clear();
-            self.checked_deferred_order.clear();
-            self.missing_chars.clear();
-            self.epoch_tracker.clear_all();
-            let pending = std::mem::take(&mut self.deferred_font_paths);
-            if pending.is_empty() {
+            if self.deferred_font_paths.is_empty() {
+                self.remaining_system_fonts_loaded = true;
+                self.checked_deferred_families.clear();
+                self.checked_deferred_order.clear();
+                self.missing_chars.clear();
+                self.epoch_tracker.clear_all();
                 return false;
             }
-            let before_faces = self.font_system.db().faces().count();
+            let take = self
+                .deferred_font_paths
+                .len()
+                .min(MAX_DEFERRED_FONT_FILES_PER_STEP);
+            let batch: Vec<PathBuf> = self.deferred_font_paths.drain(..take).collect();
+            let prev_faces: HashSet<cosmic_text::fontdb::ID> =
+                self.font_system.db().faces().map(|f| f.id).collect();
+            let before_faces = prev_faces.len();
             crate::hot_path_counters::record_font_load();
             let db = self.font_system.db_mut();
-            for path in pending {
+            for path in batch {
                 drop(db.load_font_file(&path));
             }
             purge_symbol_and_dingbat_faces(&mut self.font_system);
@@ -479,6 +486,38 @@ impl FontContext {
             if added {
                 self.system_families = index_system_families(&self.font_system);
                 self.bump_font_face_epoch(false);
+            }
+            if self.deferred_font_paths.is_empty() {
+                self.remaining_system_fonts_loaded = true;
+                self.checked_deferred_families.clear();
+                self.checked_deferred_order.clear();
+                self.missing_chars.clear();
+                self.epoch_tracker.clear_all();
+            } else {
+                let new_face_ids: Vec<cosmic_text::fontdb::ID> = self
+                    .font_system
+                    .db()
+                    .faces()
+                    .filter(|f| !prev_faces.contains(&f.id))
+                    .map(|f| f.id)
+                    .collect();
+                if !new_face_ids.is_empty() && !self.missing_chars.is_empty() {
+                    let missing: Vec<char> = self.missing_chars.iter().copied().collect();
+                    let resolved: Vec<char> = missing
+                        .into_iter()
+                        .filter(|&ch| {
+                            new_face_ids
+                                .iter()
+                                .any(|&fid| self.face_covers_char(fid, ch))
+                        })
+                        .collect();
+                    for ch in resolved {
+                        self.missing_chars.remove(&ch);
+                    }
+                }
+                if !self.missing_chars.is_empty() {
+                    let _ = self.queue_cold_family(REMAINING_SYSTEM_FONTS_TOKEN);
+                }
             }
             added
         }

@@ -64,12 +64,21 @@ impl AppIcon {
     }
 
     /// Decodes embedded or loaded PNG bytes into an RGBA8 [`AppIcon`].
+    #[cfg(feature = "image-decode")]
     pub fn from_png_bytes(bytes: &[u8]) -> Result<Self, AppIconError> {
         let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
             .map_err(|err| AppIconError::DecodeFailed(err.to_string()))?;
         let rgba_img = decoded.into_rgba8();
         let (width, height) = rgba_img.dimensions();
         Self::from_rgba(rgba_img.into_raw(), width, height)
+    }
+
+    /// Returns an explicit error when built without the `image-decode` feature.
+    #[cfg(not(feature = "image-decode"))]
+    pub fn from_png_bytes(_bytes: &[u8]) -> Result<Self, AppIconError> {
+        Err(AppIconError::DecodeFailed(
+            "PNG icon decoding requires the `image-decode` feature".to_string(),
+        ))
     }
 
     /// Returns the icon width in pixels.

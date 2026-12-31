@@ -34,8 +34,8 @@ pub(crate) fn apply_input_kind_transition(
     inner.ensure_control(node_id).input_kind = kind;
     let is_pwd = kind == InputKind::Password;
     clear_ime_on_input_switch(inner, node_id);
-    if let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
-        ed.ime_state.enabled = !is_pwd;
+    if is_pwd && let Some(ed) = inner.dom.sparse_mut().text_edits.get_mut(&node_id) {
+        ed.ime_state.enabled = false;
     }
     if let Some(node) = inner.node_mut(node_id) {
         node.set_secret(is_pwd);

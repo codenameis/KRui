@@ -1,0 +1,21 @@
+<div class="tw-steps">
+  <button type="button" class="tw-step" :class.is-done="step > 0" :class.is-current="step == 0" @click="s1">
+    <span class="tw-step-num">1</span>
+    <span class="tw-step-label">Extract CSS</span>
+  </button>
+  <div class="tw-step-line" :class.is-done="step > 0"></div>
+  <button type="button" class="tw-step" :class.is-done="step > 1" :class.is-current="step == 1" @click="s2">
+    <span class="tw-step-num">2</span>
+    <span class="tw-step-label">Normalize</span>
+  </button>
+  <div class="tw-step-line" :class.is-done="step > 1"></div>
+  <button type="button" class="tw-step" :class.is-done="step > 2" :class.is-current="step == 2" @click="s3">
+    <span class="tw-step-num">3</span>
+    <span class="tw-step-label">Bind Slots</span>
+  </button>
+  <div class="tw-step-line" :class.is-done="step > 2"></div>
+  <button type="button" class="tw-step" :class.is-current="step == 3" @click="s4">
+    <span class="tw-step-num">4</span>
+    <span class="tw-step-label">Verify</span>
+  </button>
+</div>

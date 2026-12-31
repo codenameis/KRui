@@ -612,6 +612,7 @@ mod tests {
             ident: syn::parse_str("Host").expect("ident"),
             kebab_tag: "host".to_string(),
             kind: crate::struct_analyze::ComponentKind::Widget,
+            before_reconcile: None,
             fields: Vec::new(),
         }
     }

@@ -1,6 +1,7 @@
 //! Straight-alpha PNG export from premultiplied RGBA8 framebuffers.
 
 /// Encodes a premultiplied RGBA8 framebuffer to a straight-alpha PNG file via `image`.
+#[cfg(feature = "image-decode")]
 pub(crate) fn save_premultiplied_rgba_png(
     width: u32,
     height: u32,
@@ -37,4 +38,14 @@ pub(crate) fn save_premultiplied_rgba_png(
         image::ImageFormat::Png,
     )
     .map_err(|e| format!("Failed to save PNG: {e}"))
+}
+
+#[cfg(not(feature = "image-decode"))]
+pub(crate) fn save_premultiplied_rgba_png(
+    _width: u32,
+    _height: u32,
+    _premul_rgba: &[u8],
+    _path: impl AsRef<std::path::Path>,
+) -> Result<(), String> {
+    Err("PNG export requires the `image-decode` feature".to_string())
 }

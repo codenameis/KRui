@@ -44,6 +44,11 @@ impl MockDomBackend {
         &self.stylesheets
     }
 
+    /// Returns currently mounted managed stylesheets keyed by slot name.
+    pub fn managed_stylesheets(&self) -> &std::collections::BTreeMap<&'static str, String> {
+        &self.managed_stylesheets
+    }
+
     /// Returns the most recent submitted 2D [`CanvasCommand`] slice for `id`.
     pub fn canvas_commands(&self, id: DomNodeId) -> Option<&[krui_ui_types::CanvasCommand]> {
         self.nodes.get(&id).map(|n| n.canvas_commands.as_slice())

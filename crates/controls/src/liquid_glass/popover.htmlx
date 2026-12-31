@@ -1,0 +1,17 @@
+<div class="lg-overlay-row">
+  <div class="lg-popover-host">
+    <button type="button" class="lg-glass-btn" @click="on_popover">Toggle Popover</button>
+    <template if="open">
+      <div class="lg-popover-card" @click.stop="on_popover">
+        <span class="lg-popover-title">Optical Refraction Panel</span>
+        <span class="lg-popover-desc">Layered Dual-Kawase blur with inset specular rims and zero SVG URL hacks.</span>
+      </div>
+    </template>
+  </div>
+  <div class="lg-tooltip-host">
+    <button type="button" class="lg-glass-btn" @click="on_tooltip">Inspect Tooltip</button>
+    <template if="tooltip_visible">
+      <div class="lg-tooltip-pill">Translucent frosted hint</div>
+    </template>
+  </div>
+</div>

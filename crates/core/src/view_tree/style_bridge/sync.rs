@@ -38,6 +38,43 @@ impl ViewTree {
         }
     }
 
+    /// Installs or replaces a runtime-managed stylesheet under `slot_key`.
+    /// Returns `true` when the stylesheet content changed and triggered a restyle.
+    pub fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str) -> bool {
+        let next_hash = hash_stylesheets(&[css]);
+        let mut inner = self.inner.borrow_mut();
+        if inner.style.set_managed_stylesheet(slot_key, css, next_hash) {
+            inner.mark_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Removes a runtime-managed stylesheet installed under `slot_key`.
+    /// Returns `true` when an active stylesheet was removed.
+    pub fn remove_managed_stylesheet(&mut self, slot_key: &'static str) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if inner.style.remove_managed_stylesheet(slot_key) {
+            inner.mark_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns `true` when `slot_key` currently has an active managed stylesheet.
+    #[must_use]
+    pub fn has_managed_stylesheet(&self, slot_key: &str) -> bool {
+        self.inner.borrow().style.has_managed_stylesheet(slot_key)
+    }
+
+    /// Returns sorted keys of all currently active managed stylesheets.
+    #[must_use]
+    pub fn active_managed_stylesheet_keys(&self) -> Vec<&'static str> {
+        self.inner.borrow().style.active_managed_stylesheet_keys()
+    }
+
     /// Creates a retained HTML element node under `parent`, deriving standard semantic flags from `tag`.
     pub fn create_html_element(&mut self, parent: Option<NodeId>, tag: &'static str) -> NodeId {
         let is_button = tag.eq_ignore_ascii_case("button");

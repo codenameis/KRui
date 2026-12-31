@@ -318,6 +318,17 @@ pub(crate) fn compose_node_display_and_ime_ranges(
     build_spliced_preedit_display(&node.text, cur_idx, preedit, preedit_chars, preedit_cursor)
 }
 
+const fn is_hangul_composition_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{AC00}'..='\u{D7A3}'
+            | '\u{1100}'..='\u{11FF}'
+            | '\u{3130}'..='\u{318F}'
+            | '\u{A960}'..='\u{A97F}'
+            | '\u{D7B0}'..='\u{D7FF}'
+    )
+}
+
 fn build_spliced_preedit_display(
     base_text: &str,
     cur_idx: usize,
@@ -333,6 +344,9 @@ fn build_spliced_preedit_display(
 
     let preedit_range = Some((cur_idx, cur_idx + preedit_chars));
     let (active_caret_char, clause_range) = match preedit_cursor {
+        Some((0, 0)) if !preedit.is_empty() && preedit.chars().all(is_hangul_composition_char) => {
+            (cur_idx + preedit_chars, None)
+        }
         Some((b_start, b_end)) => {
             let c_start = cur_idx + byte_to_char_idx(preedit, b_start);
             let c_end = cur_idx + byte_to_char_idx(preedit, b_end);

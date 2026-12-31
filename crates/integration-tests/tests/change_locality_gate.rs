@@ -35,7 +35,6 @@ const LEGACY_OPS_ALLOWLIST: &[&str] = &[
     "crates/style/src/class_patch/paint_ops.rs",
     "crates/text/src/engine_ops.rs",
     "crates/web-dom/src/browser_canvas2d/draw_ops.rs",
-    "crates/web-dom/src/retained_ops.rs",
     "crates/web-dom/src/tree/dom_ops.rs",
     "crates/winit/src/window_loop/redraw_ops.rs",
 ];

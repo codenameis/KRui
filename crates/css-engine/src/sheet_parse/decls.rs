@@ -164,10 +164,19 @@ pub(super) fn is_tolerated_hint_prop(name: &str) -> bool {
             | "list-style-type"
             | "border-collapse"
             | "text-indent"
+            | "appearance"
+            | "isolation"
+            | "text-rendering"
+            | "font-feature-settings"
+            | "font-variation-settings"
+            | "tab-size"
             | "-webkit-appearance"
             | "-webkit-text-size-adjust"
             | "-webkit-tap-highlight-color"
             | "-webkit-user-select"
+            | "-webkit-font-smoothing"
+            | "-moz-osx-font-smoothing"
+            | "-moz-user-select"
     )
 }
 

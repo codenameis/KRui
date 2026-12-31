@@ -350,6 +350,12 @@ impl krui_web::DomBackend for ProbeBackend {
         self.inner.inject_stylesheet(css, is_ua);
         self.push_probe_effect();
     }
+    fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str) {
+        self.inner.set_managed_stylesheet(slot_key, css);
+    }
+    fn remove_managed_stylesheet(&mut self, slot_key: &'static str) {
+        self.inner.remove_managed_stylesheet(slot_key);
+    }
     fn set_color_scheme_preference(&mut self, pref: krui_style::ColorSchemePreference) {
         assert_eq!(
             self.state.borrow().mode,

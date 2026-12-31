@@ -1,0 +1,11 @@
+<div class="tw-pagination">
+  <span class="tw-pagination-info">{{ summary }}</span>
+  <div class="tw-pagination-btns">
+    <button type="button" class="tw-page-btn" :disabled="page == 1" @click="prev">Prev</button>
+    <button type="button" class="tw-page-btn" :class.is-active="page == 1" @click="p1">1</button>
+    <button type="button" class="tw-page-btn" :class.is-active="page == 2" @click="p2">2</button>
+    <button type="button" class="tw-page-btn" :class.is-active="page == 3" @click="p3">3</button>
+    <button type="button" class="tw-page-btn" :class.is-active="page == 4" @click="p4">4</button>
+    <button type="button" class="tw-page-btn" :disabled="page == 4" @click="next">Next</button>
+  </div>
+</div>

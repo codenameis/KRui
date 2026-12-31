@@ -128,6 +128,14 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
         let _ = self.tree.register_scoped_stylesheet(scope_key, css);
     }
 
+    fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str) {
+        self.tree.set_managed_stylesheet(slot_key, css);
+    }
+
+    fn remove_managed_stylesheet(&mut self, slot_key: &'static str) {
+        self.tree.remove_managed_stylesheet(slot_key);
+    }
+
     fn create_element(&mut self, parent: Option<BridgeNodeId>, tag: &'static str) -> BridgeNodeId {
         to_bridge_id(self.tree.create_html_element(parent.map(to_dom_id), tag))
     }

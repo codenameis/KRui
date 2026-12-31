@@ -310,6 +310,56 @@ impl StyleSyncState {
         self.sheets.registered_scopes.contains(scope_key)
     }
 
+    pub(crate) fn set_managed_stylesheet(
+        &mut self,
+        slot_key: &'static str,
+        css: &str,
+        next_hash: u64,
+    ) -> bool {
+        if let Some(&(handle, prev_hash)) = self.sheets.managed_sheets.get(slot_key) {
+            if prev_hash == next_hash {
+                return false;
+            }
+            if self.stylo.replace_stylesheet(handle, css) {
+                self.sheets
+                    .managed_sheets
+                    .insert(slot_key, (handle, next_hash));
+                self.sheets.doc_sheet_hash = None;
+                self.dirty.style = true;
+                self.dirty.fonts_keyframes = true;
+                self.drivers.auto_quarantine.mark_needs_rescan();
+                return true;
+            }
+        }
+        let handle = self.add_author_stylesheet(css);
+        self.sheets
+            .managed_sheets
+            .insert(slot_key, (handle, next_hash));
+        true
+    }
+
+    pub(crate) fn remove_managed_stylesheet(&mut self, slot_key: &'static str) -> bool {
+        let Some((handle, _)) = self.sheets.managed_sheets.remove(slot_key) else {
+            return false;
+        };
+        let removed = self.stylo.remove_stylesheet(handle);
+        self.sheets.doc_sheet_hash = None;
+        self.dirty.style = true;
+        self.dirty.fonts_keyframes = true;
+        self.drivers.auto_quarantine.mark_needs_rescan();
+        removed
+    }
+
+    pub(crate) fn has_managed_stylesheet(&self, slot_key: &str) -> bool {
+        self.sheets.managed_sheets.contains_key(slot_key)
+    }
+
+    pub(crate) fn active_managed_stylesheet_keys(&self) -> Vec<&'static str> {
+        let mut keys: Vec<&'static str> = self.sheets.managed_sheets.keys().copied().collect();
+        keys.sort_unstable();
+        keys
+    }
+
     pub(crate) fn set_document_stylesheets(
         &mut self,
         sheets: &[&str],
@@ -337,6 +387,7 @@ impl StyleSyncState {
         self.sheets.doc_sheet_handles = self.stylo.replace_author_stylesheets_batch(&all_sheets);
         self.sheets.doc_sheet_hash = Some(next_hash);
         self.sheets.registered_scopes.clear();
+        self.sheets.managed_sheets.clear();
         self.dirty.style = true;
         self.dirty.fonts_keyframes = true;
         self.drivers.auto_quarantine.mark_needs_rescan();

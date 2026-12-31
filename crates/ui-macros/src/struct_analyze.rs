@@ -17,6 +17,7 @@ pub(crate) enum FieldRole {
     Use { service_ty: Type },
     Job { slot_id: u32 },
     NodeRef,
+    StylesheetSlot,
     Local,
 }
 
@@ -29,6 +30,7 @@ pub(crate) struct ComponentSpec {
     pub(crate) ident: Ident,
     pub(crate) kind: ComponentKind,
     pub(crate) kebab_tag: String,
+    pub(crate) before_reconcile: Option<Ident>,
     pub(crate) fields: Vec<ComponentField>,
 }
 
@@ -81,13 +83,44 @@ pub(crate) fn analyze_struct(
         fields.push(ComponentField { ident, role });
     }
 
+    let before_reconcile = parse_ui_before_reconcile(&input.attrs)?;
     let kebab_tag = pascal_to_kebab(&input.ident.to_string());
     Ok(ComponentSpec {
         ident: input.ident.clone(),
         kind,
         kebab_tag,
+        before_reconcile,
         fields,
     })
+}
+
+fn parse_ui_before_reconcile(attrs: &[syn::Attribute]) -> syn::Result<Option<Ident>> {
+    let mut hook: Option<Ident> = None;
+    for attr in attrs {
+        if !attr.path().is_ident("ui") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("before_reconcile") {
+                return Err(meta.error(
+                    "unsupported `#[ui(...)]` option; expected `before_reconcile = \"method\"`",
+                ));
+            }
+            if hook.is_some() {
+                return Err(meta.error("duplicate `before_reconcile` in `#[ui(...)]`"));
+            }
+            let lit: syn::LitStr = meta.value()?.parse()?;
+            let method: Ident = syn::parse_str(&lit.value()).map_err(|_| {
+                syn::Error::new(
+                    lit.span(),
+                    "`before_reconcile` value must be a valid Rust method identifier",
+                )
+            })?;
+            hook = Some(method);
+            Ok(())
+        })?;
+    }
+    Ok(hook)
 }
 
 fn classify_field_type(
@@ -107,13 +140,16 @@ fn classify_field_type(
         return Ok(FieldRole::Local);
     };
     let name = last.ident.to_string();
-    let is_port_ident = matches!(name.as_str(), "Prop" | "Emit" | "Use" | "Job" | "NodeRef");
+    let is_port_ident = matches!(
+        name.as_str(),
+        "Prop" | "Emit" | "Use" | "Job" | "NodeRef" | "StylesheetSlot"
+    );
     let is_ui_port_path = match segs.as_slice() {
         [_] => true,
         [prefix, _] => {
             prefix.ident == "ui"
                 || prefix.ident == "crate"
-                || (name == "NodeRef" && prefix.ident == "krui")
+                || (matches!(name.as_str(), "NodeRef" | "StylesheetSlot") && prefix.ident == "krui")
         }
         _ => {
             if is_port_ident {
@@ -168,6 +204,23 @@ fn classify_field_type(
                 ));
             }
             Ok(FieldRole::NodeRef)
+        }
+        "StylesheetSlot" => {
+            if kind == ComponentKind::Widget {
+                return Err(syn::Error::new(
+                    span,
+                    "`#[derive(Widget)]` cannot declare `StylesheetSlot` fields; use `#[derive(View)]` instead",
+                ));
+            }
+            if let PathArguments::AngleBracketed(args) = &last.arguments
+                && args.args.len() != 1
+            {
+                return Err(syn::Error::new(
+                    span,
+                    "`StylesheetSlot<D>` expects zero or one generic type argument",
+                ));
+            }
+            Ok(FieldRole::StylesheetSlot)
         }
         _ => Ok(FieldRole::Local),
     }

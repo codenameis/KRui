@@ -1,5 +1,4 @@
-//! Shared `.htmlx` + `Widget`/`View` showcase components used by both desktop (`krui-showcase`)
-//! and WebAssembly (`krui-showcase-wasm`) entrypoints.
+//! Shared 4-page multi-theme showcase entrypoint used by desktop and WebAssembly hosts.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -17,70 +16,14 @@
 
 pub mod ui;
 
-use crate::ui::pages::main_page::{ControlItem, ItemService};
-use ::ui::{Async, Provide, Use};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
-
-/// In-memory demo item service producing numbered control items asynchronously.
-pub struct RemoteItemService {
-    next_id: AtomicU64,
-}
-
-impl RemoteItemService {
-    /// Creates a new item service starting at ID 1.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            next_id: AtomicU64::new(1),
-        }
-    }
-}
-
-impl Default for RemoteItemService {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ItemService for RemoteItemService {
-    fn fetch_next_item(&self) -> Async<Result<ControlItem, String>> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        Async::new(async move {
-            Ok(ControlItem {
-                id,
-                title: format!("사용자 컨트롤 #{id}"),
-                message: format!("{id}번 컨트롤을 눌러 출력된 메시지입니다."),
-            })
-        })
-    }
-}
-
-/// Root dependency-injection context shared across desktop and WebAssembly showcase hosts.
-pub struct ShowcaseApp {
-    items: Use<dyn ItemService>,
-}
+/// Root application context shared across desktop and WebAssembly showcase hosts.
+#[derive(Debug, Default)]
+pub struct ShowcaseApp;
 
 impl ShowcaseApp {
-    /// Builds the default showcase service graph.
+    /// Creates a new default showcase context.
     #[must_use]
-    pub fn new() -> Self {
-        Self {
-            items: Use::from_arc(Arc::new(RemoteItemService::new())),
-        }
-    }
-}
-
-impl Default for ShowcaseApp {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Provide<dyn ItemService> for ShowcaseApp {
-    fn provide(&self) -> Use<dyn ItemService> {
-        self.items.clone()
+    pub const fn new() -> Self {
+        Self
     }
 }

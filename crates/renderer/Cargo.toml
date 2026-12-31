@@ -7,8 +7,11 @@ publish.workspace = true
 description = "Dual wgpu + tiny-skia rendering engine, lyon 2D canvas tessellator, and 3D/VR-AR extensibility hooks for KRui"
 
 [features]
-default = ["gpu"]
+default = ["gpu", "gpu-vulkan", "image-decode"]
 gpu = ["dep:bytemuck", "dep:lyon_tessellation", "dep:lyon_path", "dep:pollster", "dep:wgpu"]
+gpu-dx12 = ["gpu", "wgpu/dx12"]
+gpu-vulkan = ["gpu", "wgpu/vulkan"]
+image-decode = ["dep:image"]
 test-harness = []
 
 [dependencies]
@@ -16,15 +19,12 @@ krui-scene = { workspace = true }
 krui-ui-types = { workspace = true }
 krui-style = { workspace = true }
 tiny-skia = { workspace = true }
-image = { workspace = true }
+image = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 lyon_tessellation = { workspace = true, optional = true }
 lyon_path = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-wgpu = { workspace = true, optional = true, features = ["dx12", "vulkan"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 wgpu = { workspace = true, optional = true, features = ["metal"] }

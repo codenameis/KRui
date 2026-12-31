@@ -506,6 +506,7 @@ fn parse_two_way_bind(
             FieldRole::Use { .. } => "Use",
             FieldRole::Job { .. } => "Job",
             FieldRole::NodeRef => "NodeRef",
+            FieldRole::StylesheetSlot => "StylesheetSlot",
             FieldRole::Local => "Local",
         };
         return Err(syn::Error::new(
@@ -778,6 +779,7 @@ mod tests {
             ident: syn::parse_str("Host").expect("ident"),
             kind: ComponentKind::Widget,
             kebab_tag: "host".to_string(),
+            before_reconcile: None,
             fields: vec![],
         };
         let raw_online = vec![RawAttr {

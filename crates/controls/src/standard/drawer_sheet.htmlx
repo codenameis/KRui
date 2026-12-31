@@ -1,0 +1,16 @@
+<div class="ui-sheet-host">
+  <template if="open">
+    <div class="ui-sheet-backdrop" @click="on_backdrop">
+      <aside
+        class="ui-sheet-panel"
+        :class.ui-sheet-bottom="side == 'bottom'"
+        :class.ui-sheet-side="side == 'side'"
+        @click.stop="on_panel_noop"
+      >
+        <div class="ui-sheet-handle"></div>
+        <header class="ui-sheet-header"><slot name="title" /></header>
+        <div class="ui-sheet-body"><slot /></div>
+      </aside>
+    </div>
+  </template>
+</div>

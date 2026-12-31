@@ -1,8 +1,0 @@
-<section class="sparkline-card">
-  <header class="sparkline-head">
-    <span class="sparkline-label">{{ label }}</span>
-    <span class="sparkline-meta">{{ state.sample_count }} pts</span>
-    <button type="button" class="sparkline-btn" @click="on_push_sample">샘플 추가</button>
-  </header>
-  <canvas class="sparkline-canvas" :draw="state.draw" :redraw-mode="state.redraw_mode"></canvas>
-</section>

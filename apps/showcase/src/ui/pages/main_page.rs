@@ -1,51 +1,33 @@
-use crate::ui::controls::item_chip::ItemChip;
-use crate::ui::controls::sparkline_card::SparklineCard;
-use crate::ui::controls::ui_card::UiCard;
-use ui::{Async, Job, Use, View};
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ControlItem {
-    pub id: u64,
-    pub title: String,
-    pub message: String,
-}
-
-pub trait ItemService: Send + Sync {
-    fn fetch_next_item(&self) -> Async<Result<ControlItem, String>>;
-}
+use crate::ui::pages::common_page::CommonPage;
+use crate::ui::pages::liquid_glass_page::LiquidGlassPage;
+use crate::ui::pages::material3_page::Material3Page;
+use crate::ui::pages::tailwind_page::TailwindPage;
+use ui::View;
 
 #[derive(View)]
 pub struct MainPage {
-    items_service: Use<dyn ItemService>,
-    fetching: Job<Self>,
-
-    items: Vec<ControlItem>,
-    output_message: String,
-    sparkline_title: String,
+    active_page: u8,
+    dark_mode: bool,
 }
 
 impl MainPage {
-    fn on_request_click(&mut self) {
-        self.output_message = "서비스에서 컨트롤 데이터를 가져오는 중...".into();
-        self.fetching
-            .run(self.items_service.fetch_next_item(), Self::on_item_received);
+    fn go_common(&mut self) {
+        self.active_page = 0;
     }
 
-    fn on_item_received(&mut self, result: Result<ControlItem, String>) {
-        match result {
-            Ok(item) => {
-                self.output_message = format!("'{}' 생성 완료 — 컨트롤을 눌러보세요.", item.title);
-                self.items.push(item);
-            }
-            Err(err) => {
-                self.output_message = format!("통신 실패: {err}");
-            }
-        }
+    fn go_material3(&mut self) {
+        self.active_page = 1;
     }
 
-    fn on_chip_select(&mut self, selected_id: u64) {
-        if let Some(item) = self.items.iter().find(|it| it.id == selected_id) {
-            self.output_message = format!("[컨트롤 #{}] {}", item.id, item.message);
-        }
+    fn go_tailwind(&mut self) {
+        self.active_page = 2;
+    }
+
+    fn go_liquid_glass(&mut self) {
+        self.active_page = 3;
+    }
+
+    fn toggle_dark_mode(&mut self) {
+        self.dark_mode = !self.dark_mode;
     }
 }

@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 const MIN_CORE_FACES: usize = 4;
 
 const CORE_WINDOWS_FONT_STEMS: &[&str] = &[
-    "segoeui", "segoeuib", "segoeuii", "seguiemj", "seguisym", "malgun", "consola", "consolas",
+    "segoeui", "segoeuib", "segoeuii", "seguisb", "seguiemj", "seguisym", "malgun", "consola",
+    "consolas",
 ];
 
 fn windows_font_directories() -> Vec<PathBuf> {

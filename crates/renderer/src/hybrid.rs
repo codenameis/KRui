@@ -171,7 +171,12 @@ impl HybridController {
             .name("krui-gpu-probe".to_string())
             .spawn(move || {
                 let guard = ProbeFinishGuard(Some(slot));
-                guard.complete(GpuContext::try_new_with_config(cfg));
+                let ctx = GpuContext::try_new_with_config(cfg);
+                if let Some(ref ready) = ctx {
+                    // [Perf Why]: Compile shader pipelines off the UI thread to prevent upgrade stalls.
+                    ready.prewarm(wgpu::TextureFormat::Bgra8UnormSrgb);
+                }
+                guard.complete(ctx);
             });
         if spawned.is_err() {
             let guard = ProbeFinishGuard(Some(Arc::clone(&self.probe)));

@@ -441,6 +441,46 @@ impl DomBackend for BrowserDomBackend {
         });
     }
 
+    fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str) {
+        if css.contains("--krui-pointer-x") {
+            self.has_ripple_css.set(true);
+        }
+        let css = css.to_owned();
+        let doc = self.document.clone();
+        let managed = Rc::clone(&self.managed_style_elements);
+        let font_blob_urls = Rc::clone(&self.font_blob_urls);
+        self.run_or_defer(move || {
+            let resolved = rewrite_inline_asset_urls(&css, &font_blob_urls.borrow());
+            let mut map = managed.borrow_mut();
+            if let Some(existing) = map.get(slot_key) {
+                existing.set_text_content(Some(&resolved));
+                return;
+            }
+            let Ok(style_el) = doc.create_element("style") else {
+                return;
+            };
+            drop(style_el.set_attribute("data-krui-slot", slot_key));
+            style_el.set_text_content(Some(&resolved));
+            if let Some(head) = doc.head() {
+                drop(head.append_child(&style_el));
+            } else if let Some(doc_el) = doc.document_element() {
+                drop(doc_el.append_child(&style_el));
+            }
+            map.insert(slot_key, style_el);
+        });
+    }
+
+    fn remove_managed_stylesheet(&mut self, slot_key: &'static str) {
+        let managed = Rc::clone(&self.managed_style_elements);
+        self.run_or_defer(move || {
+            if let Some(style_el) = managed.borrow_mut().remove(slot_key)
+                && let Some(parent) = style_el.parent_node()
+            {
+                drop(parent.remove_child(&style_el));
+            }
+        });
+    }
+
     fn set_color_scheme_preference(&mut self, pref: ColorSchemePreference) {
         let val = match pref {
             ColorSchemePreference::System => "system",

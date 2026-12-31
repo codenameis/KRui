@@ -1,0 +1,23 @@
+<div class="lg-gauge-grid">
+  <div class="lg-gauge-circular-card">
+    <div class="lg-gauge-ring" :style.--gauge-deg="deg_css">
+      <div class="lg-gauge-ring-core">
+        <span class="lg-gauge-num">{{ value }}</span>
+        <span class="lg-gauge-unit">{{ label }}</span>
+      </div>
+    </div>
+  </div>
+  <div class="lg-gauge-linear-card">
+    <div class="lg-slider-head">
+      <span class="lg-label">Linear Gauge</span>
+      <span class="lg-value-pill">{{ value }}%</span>
+    </div>
+    <div class="lg-gauge-track">
+      <div class="lg-gauge-fill" :style.--gauge-pct="pct_css"></div>
+    </div>
+    <div class="lg-gauge-actions">
+      <button type="button" class="lg-glass-btn" @click="dec">−10</button>
+      <button type="button" class="lg-glass-btn" @click="inc">+10</button>
+    </div>
+  </div>
+</div>

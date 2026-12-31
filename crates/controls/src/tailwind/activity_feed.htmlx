@@ -1,0 +1,23 @@
+<div class="tw-feed">
+  <div class="tw-feed-row">
+    <div class="tw-feed-rail"><span class="tw-feed-node is-indigo"></span><span class="tw-feed-line"></span></div>
+    <div class="tw-feed-body">
+      <span class="tw-feed-title">{{ latest_event }}</span>
+      <span class="tw-feed-time">Just now</span>
+    </div>
+  </div>
+  <div class="tw-feed-row">
+    <div class="tw-feed-rail"><span class="tw-feed-node is-emerald"></span><span class="tw-feed-line"></span></div>
+    <div class="tw-feed-body">
+      <span class="tw-feed-title">Tailwind CSS v4 static tokens normalized (0 diagnostics)</span>
+      <span class="tw-feed-time">2m ago</span>
+    </div>
+  </div>
+  <div class="tw-feed-row">
+    <div class="tw-feed-rail"><span class="tw-feed-node is-amber"></span></div>
+    <div class="tw-feed-body">
+      <span class="tw-feed-title">RetainedTreeBridge managed stylesheet slot verified</span>
+      <span class="tw-feed-time">8m ago</span>
+    </div>
+  </div>
+</div>

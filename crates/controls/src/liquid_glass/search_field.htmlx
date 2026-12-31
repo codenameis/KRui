@@ -1,0 +1,14 @@
+<div class="lg-search-capsule">
+  <span class="lg-search-icon"><ui-icon :name="'search'" :size="'sm'" /></span>
+  <input
+    type="text"
+    class="lg-search-input"
+    ref="input_ref"
+    :value="query"
+    :placeholder="placeholder"
+    @input="on_input($value)"
+  />
+  <template if="query != ''">
+    <button type="button" class="lg-search-clear" @click="on_clear"><ui-icon :name="'close'" :size="'xs'" /></button>
+  </template>
+</div>

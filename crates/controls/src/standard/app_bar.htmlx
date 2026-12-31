@@ -1,0 +1,10 @@
+<header class="ui-appbar">
+  <div class="ui-appbar-leading"><slot name="leading" /></div>
+  <div class="ui-appbar-titles">
+    <span class="ui-appbar-title">{{ title }}</span>
+    <template if="subtitle != ''">
+      <span class="ui-appbar-subtitle">{{ subtitle }}</span>
+    </template>
+  </div>
+  <div class="ui-appbar-actions"><slot name="actions" /></div>
+</header>

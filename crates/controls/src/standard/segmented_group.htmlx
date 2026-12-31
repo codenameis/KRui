@@ -1,0 +1,20 @@
+<div class="ui-segmented" role="group">
+  <button
+    type="button"
+    class="ui-seg-item"
+    :class.is-active="selected == 0"
+    @click="pick_first"
+  >{{ first }}</button>
+  <button
+    type="button"
+    class="ui-seg-item"
+    :class.is-active="selected == 1"
+    @click="pick_second"
+  >{{ second }}</button>
+  <button
+    type="button"
+    class="ui-seg-item"
+    :class.is-active="selected == 2"
+    @click="pick_third"
+  >{{ third }}</button>
+</div>

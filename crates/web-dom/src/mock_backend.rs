@@ -10,7 +10,7 @@ use crate::backend::{
 use krui_style::ColorSchemePreference;
 use krui_ui_types::{CanvasCommand, Size, SvgVectorTemplate};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 type MutationHook = Box<dyn FnMut(&DomMutation)>;
@@ -27,6 +27,7 @@ pub struct MockDomBackend {
     effect_mode: EffectDispatchMode,
     deferred_effects: Vec<DeferredDomEffect>,
     pub(super) stylesheets: Vec<(bool, String)>,
+    pub(super) managed_stylesheets: BTreeMap<&'static str, String>,
     pub(super) fonts: HashMap<String, Vec<u8>>,
     /// Currently configured CSS color scheme preference on `:root`.
     pub color_scheme: ColorSchemePreference,
@@ -64,6 +65,7 @@ impl MockDomBackend {
             effect_mode: EffectDispatchMode::Immediate,
             deferred_effects: Vec::new(),
             stylesheets: Vec::new(),
+            managed_stylesheets: BTreeMap::new(),
             fonts: HashMap::new(),
             color_scheme: ColorSchemePreference::System,
             animations_paused: false,
@@ -443,6 +445,14 @@ impl DomBackend for MockDomBackend {
 
     fn inject_stylesheet(&mut self, css: &str, is_ua: bool) {
         self.stylesheets.push((is_ua, css.to_string()));
+    }
+
+    fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str) {
+        self.managed_stylesheets.insert(slot_key, css.to_string());
+    }
+
+    fn remove_managed_stylesheet(&mut self, slot_key: &'static str) {
+        self.managed_stylesheets.remove(slot_key);
     }
 
     fn set_color_scheme_preference(&mut self, pref: ColorSchemePreference) {

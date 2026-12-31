@@ -60,6 +60,7 @@ pub struct BrowserDomBackend {
     next_listener_id: u64,
     nodes: HashMap<DomNodeId, LiveNodeEntry>,
     style_elements: Rc<RefCell<Vec<web_sys::Element>>>,
+    managed_style_elements: Rc<RefCell<HashMap<&'static str, web_sys::Element>>>,
     anim_pause_style: Rc<RefCell<Option<web_sys::Element>>>,
     has_ripple_css: Rc<Cell<bool>>,
     font_blob_urls: Rc<RefCell<HashMap<String, String>>>,
@@ -80,6 +81,13 @@ impl Drop for BrowserDomBackend {
         }
         if let Ok(mut styles) = self.style_elements.try_borrow_mut() {
             for style_el in styles.drain(..) {
+                if let Some(parent) = style_el.parent_node() {
+                    drop(parent.remove_child(&style_el));
+                }
+            }
+        }
+        if let Ok(mut managed) = self.managed_style_elements.try_borrow_mut() {
+            for (_, style_el) in managed.drain() {
                 if let Some(parent) = style_el.parent_node() {
                     drop(parent.remove_child(&style_el));
                 }
@@ -110,6 +118,7 @@ impl BrowserDomBackend {
             next_listener_id: 1,
             nodes: HashMap::new(),
             style_elements: Rc::new(RefCell::new(Vec::new())),
+            managed_style_elements: Rc::new(RefCell::new(HashMap::new())),
             anim_pause_style: Rc::new(RefCell::new(None)),
             has_ripple_css,
             font_blob_urls: Rc::new(RefCell::new(HashMap::new())),

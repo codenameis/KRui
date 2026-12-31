@@ -316,7 +316,7 @@ impl ColdBudget {
         Self {
             font_loads: 1,
             glyph_rasters: 32,
-            decode_applies: 1,
+            decode_applies: 8,
             gpu_upload_bytes: 256 * 1024,
         }
     }

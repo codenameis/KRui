@@ -1,0 +1,24 @@
+[package]
+name = "krui-controls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Reusable Sans-IO .htmlx standard controls and 3 normalized pure-CSS built-in themes for KRui"
+
+[features]
+default = ["theme-material3", "theme-tailwind", "theme-liquid-glass"]
+theme-material3 = []
+theme-tailwind = []
+theme-liquid-glass = []
+
+[dependencies]
+ui = { workspace = true, default-features = false }
+krui-ui-types = { workspace = true }
+
+[dev-dependencies]
+krui-ui-types = { workspace = true, features = ["svg-runtime"] }
+ui = { workspace = true, default-features = false, features = ["test-harness"] }
+
+[lints]
+workspace = true

@@ -75,10 +75,11 @@ const SANS_CJK: &[&str] = &[
 const MATERIAL_LATIN: &[&str] = &[
     "Roboto",
     "Google Sans",
-    "Trebuchet MS",
-    "Calibri",
-    "Verdana",
+    "Inter",
+    "Segoe UI Variable Text",
     "Segoe UI",
+    "Noto Sans",
+    "Arial",
 ];
 const MATERIAL_KOREAN: &[&str] = &[
     "Noto Sans KR",

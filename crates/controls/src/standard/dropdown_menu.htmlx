@@ -1,0 +1,18 @@
+<div class="ui-menu-host">
+  <div class="ui-inline-row">
+    <button type="button" class="ui-btn ui-btn-secondary" @click="on_toggle">
+      <span class="ui-btn-label">{{ label }}</span>
+      <ui-icon :name="'expand_more'" :size="'xs'" />
+    </button>
+    <span class="ui-field-helper">{{ last_action }}</span>
+  </div>
+  <template if="open">
+    <div class="ui-menu-panel" role="menu">
+      <button type="button" class="ui-menu-item" @click.stop="act_open">Open Workspace</button>
+      <button type="button" class="ui-menu-item" @click.stop="act_duplicate">Duplicate Layout</button>
+      <button type="button" class="ui-menu-item" @click.stop="act_export">Export Static CSS</button>
+      <div class="ui-menu-divider"></div>
+      <button type="button" class="ui-menu-item is-danger" @click.stop="act_delete">Delete Draft</button>
+    </div>
+  </template>
+</div>

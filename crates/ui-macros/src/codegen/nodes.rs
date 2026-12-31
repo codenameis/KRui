@@ -119,38 +119,38 @@ fn emit_element_into(
     let scope_tag = &ctx.spec.kebab_tag;
     let parent_ts = &scope.parent_ts;
     let state_ts = &scope.state_ts;
-    let root_attr_stmt = if is_root {
-        quote! { __tree.set_attr(#el_f, "data-c-root", #scope_tag); }
+    let has_dyn_cls = el.attrs.bound_attrs.iter().any(|(k, _)| k == "class");
+    let use_static_classes = !is_root && el.attrs.class_toggles.is_empty() && !has_dyn_cls;
+    let static_class_items: Vec<&str> = if use_static_classes {
+        el.attrs.static_classes.iter().map(String::as_str).collect()
     } else {
-        quote! {}
+        Vec::new()
     };
-    let viewport_attr_stmt = if is_viewport {
-        quote! { __tree.set_attr(#el_f, "data-krui-viewport", "true"); }
-    } else {
-        quote! {}
-    };
+    let static_attr_items: Vec<TokenStream> = el
+        .attrs
+        .static_attrs
+        .iter()
+        .map(|(k, v)| quote! { (#k, #v) })
+        .collect();
     out.fields
         .push(quote! { #el_f: ::ui::__private::BridgeNodeId });
     out.field_inits.push(quote! { #el_f });
     out.root_collect
         .push(quote! { __ui_out.push(#state_ts.#el_f); });
     out.mount.push(quote! {
-        let #el_f = __tree.create_element(#parent_ts, #tag);
-        __tree.set_attr(#el_f, "data-c", #scope_tag);
-        #root_attr_stmt
-        #viewport_attr_stmt
+        let #el_f = ::ui::__private::mount_static_el(
+            __tree,
+            #parent_ts,
+            &::ui::__private::StaticElSpec {
+                tag: #tag,
+                scope_tag: #scope_tag,
+                is_root: #is_root,
+                is_viewport: #is_viewport,
+                attrs: &[#(#static_attr_items),*],
+                classes: &[#(#static_class_items),*],
+            },
+        );
     });
-    for (name, val) in &el.attrs.static_attrs {
-        if name == "disabled" {
-            out.mount.push(quote! {
-                __tree.set_disabled(#el_f, true);
-                __tree.set_attr(#el_f, "disabled", "");
-            });
-        } else {
-            out.mount
-                .push(quote! { __tree.set_attr(#el_f, #name, #val); });
-        }
-    }
     let target = ElemTarget {
         id,
         el_f: &el_f,
@@ -218,10 +218,6 @@ fn emit_element_classes(
         .collect();
     let (id, el_f, state_ts, loop_vars) = (t.id, t.el_f, t.state_ts, t.loop_vars);
     if !is_root && el.attrs.class_toggles.is_empty() && dyn_cls_exprs.is_empty() {
-        if !static_classes.is_empty() {
-            out.mount
-                .push(quote! { __tree.set_classes(#el_f, &[#(#static_classes),*]); });
-        }
         return;
     }
     let cls_f = format_ident!("cls_{id}");

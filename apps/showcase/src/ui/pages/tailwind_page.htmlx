@@ -1,0 +1,68 @@
+<section class="tw-page">
+  <header class="tw-header">
+    <div>
+      <span class="tw-eyebrow">DEDICATED THEME PAGE</span>
+      <h1 class="tw-title">Tailwind CSS</h1>
+      <p class="tw-sub">Static tree-shaken Tailwind v4 utilities · Zero JS runtime · Fixed Tailwind stylesheet</p>
+    </div>
+    <tw-breadcrumbs :active_depth="state.crumb_depth" @navigate="on_crumb($value)" />
+  </header>
+
+  <tw-command-palette
+    :open="palette_open"
+    :query="state.palette_query"
+    :commands="state.visible_commands"
+    :last_command="state.last_command"
+    @toggle="on_toggle_palette"
+    @query_change="on_palette_query($value)"
+    @run_command="on_run_command($value)"
+  />
+
+  <div class="tw-stats-grid">
+    <tw-stat-card :label="'Frame Budget'" :value="'16.6 ms'" :delta="'+4.2% headroom'" :tone="'up'" :status="'Optimal'" />
+    <tw-stat-card :label="'CSS Diagnostics'" :value="'0'" :delta="'100% normalized'" :tone="'up'" :status="'Clean'" />
+    <tw-stat-card :label="'Active Theme Slots'" :value="'1'" :delta="'Zero leaks'" :tone="'neutral'" :status="'Isolated'" />
+  </div>
+
+  <div class="tw-card">
+    <span class="tw-section-title">Steps (Wizard Bar)</span>
+    <tw-wizard-steps :step="state.wizard_step" @select_step="on_step($value)" />
+  </div>
+
+  <div class="tw-card">
+    <div class="tw-card-head">
+      <span class="tw-section-title">Data Table</span>
+      <button type="button" class="tw-btn-secondary" @click="on_empty_primary">Refresh Rows</button>
+    </div>
+    <tw-data-table
+      :rows="state.rows"
+      :sort_desc="sort_desc"
+      @sort_toggle="on_sort_toggle"
+      @row_action="on_row_action($value)"
+    />
+    <tw-pagination :page="state.page" :summary="state.page_summary" @select_page="on_page($value)" />
+  </div>
+
+  <div class="tw-grid-2">
+    <div class="tw-card">
+      <span class="tw-section-title">Avatar &amp; Avatar Group</span>
+      <tw-avatar-stack :overflow_label="'+5'" />
+    </div>
+    <div class="tw-card">
+      <span class="tw-section-title">Empty State</span>
+      <tw-empty-state
+        :title="'No custom presets yet'"
+        :description="'Create a reusable theme bundle or inspect normalized Tailwind tokens.'"
+        :primary_label="'Load Dataset'"
+        :secondary_label="'Read Guide'"
+        @primary_action="on_empty_primary"
+        @secondary_action="on_empty_secondary"
+      />
+    </div>
+  </div>
+
+  <div class="tw-card">
+    <span class="tw-section-title">Feed / Timeline</span>
+    <tw-activity-feed :latest_event="state.latest_event" />
+  </div>
+</section>

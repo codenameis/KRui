@@ -318,3 +318,101 @@ fn pending_blur_commit_flushes_and_routes_new_preedit_to_focused_input() {
     assert_eq!(tree.node_text(input_b).as_deref(), Some("가"));
     assert_eq!(*changes.borrow(), vec!["한".to_string()]);
 }
+
+#[test]
+fn english_typing_and_space_work_immediately_before_hangul_toggle_key() {
+    use krui_ui_types::{KeyAction, KeyInfo, Mods};
+
+    let mut tree = ViewTree::new();
+    let root = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+    let input = tree.create_element_node(Some(root), "input", None, None, ElementRoleFlags::INPUT);
+    tree.set_node_attr(input, "type", "text");
+    tree.set_input_kind(input, InputKind::Text);
+    drop(tree.build_paint_scene(640, 240));
+
+    assert!(tree.set_focus_to_node(input));
+    // Simulate Windows WM_CHAR typing before any [한/영] / Ime::Enabled session.
+    let key_a = KeyInfo::Character {
+        logical: "a".to_string(),
+        text: Some("a".to_string()),
+    };
+    assert_eq!(
+        tree.dispatch_routed_key(&key_a, Mods::NONE, false),
+        KeyAction::InsertText("a".to_string())
+    );
+    assert!(tree.dispatch_key_text("a"));
+    assert_eq!(
+        tree.dispatch_routed_key(&KeyInfo::Space, Mods::NONE, false),
+        KeyAction::Space
+    );
+    assert!(tree.dispatch_key_space());
+
+    // Now simulate Hangul IME cycle and return to English.
+    assert!(tree.ime_enabled());
+    assert!(tree.ime_preedit("한", Some((0, "한".len()))));
+    assert!(tree.ime_commit("한"));
+    assert!(tree.ime_disabled());
+
+    let key_b = KeyInfo::Character {
+        logical: "b".to_string(),
+        text: Some("b".to_string()),
+    };
+    assert_eq!(
+        tree.dispatch_routed_key(&key_b, Mods::NONE, false),
+        KeyAction::InsertText("b".to_string())
+    );
+    assert!(tree.dispatch_key_text("b"));
+    assert_eq!(tree.node_text(input).as_deref(), Some("a 한b"));
+}
+
+#[test]
+fn hangul_preedit_collapsed_zero_cursor_places_caret_after_composing_syllable() {
+    let mut tree = ViewTree::new();
+    let root = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+    let input = tree.create_element_node(Some(root), "input", None, None, ElementRoleFlags::INPUT);
+    tree.set_inline_style(input, "width: 240px; height: 32px; font-size: 16px;");
+    drop(tree.build_paint_scene(640, 240));
+
+    assert!(tree.set_focus_to_node(input));
+    assert!(tree.ime_enabled());
+    assert!(tree.ime_commit("가"));
+    drop(tree.build_paint_scene(640, 240));
+    let caret_before = tree
+        .focused_ime_cursor_area()
+        .expect("caret rect after committing '가'")
+        .x;
+
+    assert!(tree.ime_preedit("나", Some((0, 0))));
+    drop(tree.build_paint_scene(640, 240));
+    let caret_hangul_zero = tree
+        .focused_ime_cursor_area()
+        .expect("caret rect during Hangul preedit (0,0)")
+        .x;
+
+    assert!(tree.ime_preedit("나", Some((0, "나".len()))));
+    drop(tree.build_paint_scene(640, 240));
+    let caret_hangul_end = tree
+        .focused_ime_cursor_area()
+        .expect("caret rect during Hangul preedit (0,len)")
+        .x;
+
+    assert!(
+        caret_hangul_zero > caret_before + 4.0,
+        "Hangul preedit with collapsed (0,0) cursor must place caret behind composing syllable: before={caret_before}, zero={caret_hangul_zero}"
+    );
+    assert!(
+        (caret_hangul_zero - caret_hangul_end).abs() < 0.5,
+        "Hangul (0,0) caret must match end-of-preedit caret: zero={caret_hangul_zero}, end={caret_hangul_end}"
+    );
+
+    assert!(tree.ime_preedit("にほんご", Some((0, 0))));
+    drop(tree.build_paint_scene(640, 240));
+    let caret_jp_zero = tree
+        .focused_ime_cursor_area()
+        .expect("caret rect during Japanese preedit (0,0)")
+        .x;
+    assert!(
+        (caret_jp_zero - caret_before).abs() < 0.5,
+        "non-Hangul (0,0) preedit cursor must stay at start of preedit: before={caret_before}, jp_zero={caret_jp_zero}"
+    );
+}

@@ -1,0 +1,9 @@
+<div class="tw-tr">
+  <span class="tw-td tw-td-strong">{{ name }}</span>
+  <span class="tw-td">{{ role }}</span>
+  <span class="tw-td"><span class="tw-row-badge">{{ status }}</span></span>
+  <span class="tw-td tw-td-mono">{{ latency }}</span>
+  <div class="tw-td">
+    <button type="button" class="tw-row-action" @click="on_inspect">Inspect</button>
+  </div>
+</div>

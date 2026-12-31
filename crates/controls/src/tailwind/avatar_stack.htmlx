@@ -1,0 +1,14 @@
+<div class="tw-avatar-showcase">
+  <div class="tw-avatar-singles">
+    <div class="tw-avatar is-indigo"><span>KB</span><span class="tw-avatar-dot is-online"></span></div>
+    <div class="tw-avatar is-emerald"><span>AL</span><span class="tw-avatar-dot is-busy"></span></div>
+    <div class="tw-avatar is-amber"><span>MJ</span><span class="tw-avatar-dot is-away"></span></div>
+  </div>
+  <div class="tw-avatar-group">
+    <div class="tw-avatar is-indigo is-stacked"><span>KB</span></div>
+    <div class="tw-avatar is-emerald is-stacked"><span>AL</span></div>
+    <div class="tw-avatar is-rose is-stacked"><span>SN</span></div>
+    <div class="tw-avatar is-slate is-stacked"><span>DW</span></div>
+    <div class="tw-avatar is-more is-stacked"><span>{{ overflow_label }}</span></div>
+  </div>
+</div>

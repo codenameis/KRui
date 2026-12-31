@@ -1,0 +1,11 @@
+<div class="lg-color-well">
+  <span class="lg-label">Tint: {{ selected }}</span>
+  <div class="lg-swatch-row">
+    <button type="button" class="lg-swatch lg-swatch-ocean" :class.is-active="selected == 'ocean'" aria-label="Ocean tint" @click="pick_ocean"></button>
+    <button type="button" class="lg-swatch lg-swatch-violet" :class.is-active="selected == 'violet'" aria-label="Violet tint" @click="pick_violet"></button>
+    <button type="button" class="lg-swatch lg-swatch-mint" :class.is-active="selected == 'mint'" aria-label="Mint tint" @click="pick_mint"></button>
+    <button type="button" class="lg-swatch lg-swatch-coral" :class.is-active="selected == 'coral'" aria-label="Coral tint" @click="pick_coral"></button>
+    <button type="button" class="lg-swatch lg-swatch-amber" :class.is-active="selected == 'amber'" aria-label="Amber tint" @click="pick_amber"></button>
+    <button type="button" class="lg-swatch lg-swatch-frost" :class.is-active="selected == 'frost'" aria-label="Frost tint" @click="pick_frost"></button>
+  </div>
+</div>

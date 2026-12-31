@@ -1,0 +1,22 @@
+<div class="ui-rich-stack">
+  <div class="ui-mono-bar">
+    <span class="ui-mono-label">Endpoint</span>
+    <span class="ui-mono-value">{{ endpoint }}</span>
+    <input class="ui-mono-token" type="text" readonly="true" ref="token_ref" :value="token_sample" />
+    <button type="button" class="ui-btn ui-btn-ghost" @click="on_select_token">Select All</button>
+  </div>
+  <div class="ui-ellipsis-box">
+    <span class="ui-ellipsis-one">{{ ellipsis_single }}</span>
+    <span class="ui-ellipsis-two">{{ ellipsis_multi }}</span>
+  </div>
+  <blockquote class="ui-callout">
+    <span class="ui-callout-text">{{ callout_text }}</span>
+    <div class="ui-inline-tokens">
+      <span>Run </span>
+      <code class="ui-code">krui::controls::themes</code>
+      <span> or press </span>
+      <kbd class="ui-kbd">⌘K</kbd>
+      <kbd class="ui-kbd">Esc</kbd>
+    </div>
+  </blockquote>
+</div>

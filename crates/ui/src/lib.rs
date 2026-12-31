@@ -26,6 +26,7 @@ mod node_ref;
 mod ports;
 mod runtime;
 mod runtime_handle;
+mod stylesheet_slot;
 
 pub use bridge::{AbortToken, AsyncWakeBridge, CompletedJob, ComponentId, JobApplyFn};
 pub use component::{
@@ -41,6 +42,7 @@ pub use runtime::{
     reset_turn_diff_visits, turn_diff_visits,
 };
 pub use runtime_handle::RuntimeHandle;
+pub use stylesheet_slot::{DefaultStylesheet, NoDefaultStylesheet, StylesheetSlot};
 pub use ui_macros::{View, Widget};
 
 /// Internal runtime namespace reserved strictly for `ui-macros` generated code.
@@ -50,7 +52,8 @@ pub mod __private {
     pub use crate::component::{
         __assign_bind_checked, __assign_bind_value, __bind_checked_bool, __bind_value_str,
         __port_token, ComponentInstance, IntoHtmlAttr, PortAccessToken, RootViewHasNoEmit,
-        SlotAnchor, ViewRoot, WidgetNode, assert_widget_node, merge_class_lists,
+        SlotAnchor, StaticElSpec, ViewRoot, WidgetNode, assert_widget_node, merge_class_lists,
+        mount_static_el,
     };
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
     pub use crate::ports::{Emit, Job, Prop, Provide, Use};

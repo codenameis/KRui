@@ -1,0 +1,11 @@
+<div class="lg-page-control">
+  <button type="button" class="lg-glass-btn" :disabled="current == 0" @click="prev"><ui-icon :name="'chevron_left'" :size="'xs'" /></button>
+  <div class="lg-dots">
+    <button type="button" class="lg-dot" :class.is-active="current == 0" aria-label="Page 1" @click="d0"></button>
+    <button type="button" class="lg-dot" :class.is-active="current == 1" aria-label="Page 2" @click="d1"></button>
+    <button type="button" class="lg-dot" :class.is-active="current == 2" aria-label="Page 3" @click="d2"></button>
+    <button type="button" class="lg-dot" :class.is-active="current == 3" aria-label="Page 4" @click="d3"></button>
+    <button type="button" class="lg-dot" :class.is-active="current == 4" aria-label="Page 5" @click="d4"></button>
+  </div>
+  <button type="button" class="lg-glass-btn" :disabled="current == 4" @click="next"><ui-icon :name="'chevron_right'" :size="'xs'" /></button>
+</div>

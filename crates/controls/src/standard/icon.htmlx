@@ -1,0 +1,9 @@
+<svg
+  class="ui-icon"
+  :class.ui-icon-xs="size == 'xs'"
+  :class.ui-icon-sm="size == 'sm'"
+  :class.ui-icon-md="size == 'md'"
+  :class.ui-icon-lg="size == 'lg'"
+  :src="svg_src"
+  aria-hidden="true"
+></svg>

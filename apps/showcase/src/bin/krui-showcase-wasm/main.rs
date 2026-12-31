@@ -57,15 +57,37 @@ mod tests {
                 .len()
         });
         assert!(root_count > 0, "expected MainPage root in WebDomTree");
-
-        let mut dom_bridge = WebDomTreeBridge::new(&mut tree, driver.event_queue());
-        driver.unmount_with_bridge(&mut dom_bridge);
-        let listeners_after = tree.with_backend_ref(|b| {
+        let mounted_slots = tree.with_backend_ref(|b| {
             b.as_any()
                 .and_then(|a| a.downcast_ref::<MockDomBackend>())
                 .expect("MockDomBackend")
-                .active_listener_count()
+                .managed_stylesheets()
+                .keys()
+                .copied()
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            mounted_slots,
+            vec![krui::controls::SLOT_COMMON_THEME],
+            "initial mount must activate only the common theme slot"
+        );
+
+        let mut dom_bridge = WebDomTreeBridge::new(&mut tree, driver.event_queue());
+        driver.unmount_with_bridge(&mut dom_bridge);
+        let (listeners_after, managed_after) = tree.with_backend_ref(|b| {
+            let mock = b
+                .as_any()
+                .and_then(|a| a.downcast_ref::<MockDomBackend>())
+                .expect("MockDomBackend");
+            (
+                mock.active_listener_count(),
+                mock.managed_stylesheets().len(),
+            )
         });
         assert_eq!(listeners_after, 0, "unmount must detach all web listeners");
+        assert_eq!(
+            managed_after, 0,
+            "unmount must remove all managed theme stylesheets"
+        );
     }
 }

@@ -1,0 +1,16 @@
+<div class="lg-tree">
+  <button type="button" class="lg-tree-node" :class.is-active="selected == 0" @click="on_toggle">
+    <span class="lg-disclosure-chevron" :class.is-open="expanded"><ui-icon :name="'chevron_right'" :size="'xs'" /></span>
+    <span>Glass Layers</span>
+  </button>
+  <template if="expanded">
+    <div class="lg-tree-children">
+      <button type="button" class="lg-tree-leaf" :class.is-active="selected == 1" @click="pick_1">Backdrop Blur</button>
+      <button type="button" class="lg-tree-leaf" :class.is-active="selected == 2" @click="pick_2">Specular Rim</button>
+    </div>
+  </template>
+  <button type="button" class="lg-tree-node" :class.is-active="selected == 0" @click="pick_0">
+    <span class="lg-tree-dot">•</span>
+    <span>Optical Presets</span>
+  </button>
+</div>

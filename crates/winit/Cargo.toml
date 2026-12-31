@@ -7,8 +7,11 @@ publish.workspace = true
 description = "Desktop winit window host, event loop, arboard clipboard, EngineSession, and live preview watcher for KRui"
 
 [features]
-default = ["gpu"]
+default = ["gpu", "gpu-vulkan", "image-decode"]
 gpu = ["krui-renderer/gpu", "dep:wgpu"]
+gpu-dx12 = ["gpu", "krui-renderer/gpu-dx12"]
+gpu-vulkan = ["gpu", "krui-renderer/gpu-vulkan"]
+image-decode = ["dep:image", "krui-renderer/image-decode"]
 tray = ["dep:tray-icon"]
 
 [dependencies]
@@ -21,7 +24,7 @@ krui-style = { workspace = true }
 accesskit = { workspace = true }
 accesskit_winit = { workspace = true }
 arboard = { workspace = true }
-image = { workspace = true }
+image = { workspace = true, optional = true }
 softbuffer = { workspace = true }
 tray-icon = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }

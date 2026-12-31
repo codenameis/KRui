@@ -1,0 +1,83 @@
+<section class="m3e-page">
+  <header class="m3e-hero">
+    <div class="m3e-hero-copy">
+      <span class="m3e-eyebrow">DEDICATED THEME PAGE</span>
+      <h1 class="m3e-hero-title">Material 3 Expressive</h1>
+      <p class="m3e-hero-sub">Beer CSS token foundation · Zero cross-theme leakage · Fixed M3 Expressive stylesheet</p>
+    </div>
+    <span class="m3e-status-pill">{{ copy.status_message }}</span>
+  </header>
+
+  <div class="m3e-layout">
+    <m3-nav-rail :active="copy.rail_idx" @select="on_rail($value)" />
+
+    <div class="m3e-content">
+      <div class="m3e-grid">
+        <article class="m3e-card">
+          <span class="m3e-card-title">1. Split Button</span>
+          <m3-split-button
+            :label="'Publish'"
+            :menu_open="menus.split_open"
+            @run_primary="on_split_primary"
+            @toggle_menu="on_split_toggle"
+            @select_option="on_split_option($value)"
+          />
+        </article>
+
+        <article class="m3e-card">
+          <span class="m3e-card-title">2. FAB / Extended FAB / FAB Menu</span>
+          <m3-fab-menu :open="menus.fab_open" @toggle="on_fab_toggle" @trigger="on_fab_trigger($value)" />
+        </article>
+
+        <article class="m3e-card">
+          <span class="m3e-card-title">3. Floating &amp; Docked Toolbars</span>
+          <m3-toolbar :mode="'floating'" :active_tool="copy.active_tool" @select="on_tool($value)" />
+          <div class="m3e-divider-inset"></div>
+          <m3-toolbar :mode="'docked'" :active_tool="copy.active_tool" @select="on_tool($value)" />
+        </article>
+
+        <article class="m3e-card">
+          <span class="m3e-card-title">4. Chips (Assist · Filter · Input · Suggestion)</span>
+          <m3-chip-group
+            :filter_mask="copy.filter_mask"
+            :has_input_chip="ui_flags.has_input_chip"
+            @trigger_assist="on_chip_assist($value)"
+            @toggle_filter="on_chip_filter($value)"
+            @toggle_input_chip="on_chip_input_toggle"
+          />
+        </article>
+
+        <article class="m3e-card">
+          <span class="m3e-card-title">5. Snackbar / Toast</span>
+          <button type="button" class="m3e-filled-btn" @click="show_snackbar">Trigger Snackbar</button>
+          <m3-snackbar
+            :visible="ui_flags.snackbar_open"
+            :message="copy.snackbar_message"
+            :action_label="'Undo'"
+            @action="on_snackbar_action"
+            @dismiss="on_snackbar_dismiss"
+          />
+        </article>
+
+        <article class="m3e-card">
+          <div class="m3e-card-head">
+            <span class="m3e-card-title">6. Shape-Morphing Loading Indicator</span>
+            <button type="button" class="m3e-tonal-btn" @click="toggle_loader">
+              <template if="loader_paused">Resume</template>
+              <template else>Pause</template>
+            </button>
+          </div>
+          <m3-morph-loader :paused="loader_paused" :label="'Pure CSS @keyframes morph (border-radius + transform)'" />
+        </article>
+      </div>
+
+      <div class="m3e-divider-full"></div>
+      <div class="m3e-divider-middle"></div>
+
+      <article class="m3e-card">
+        <span class="m3e-card-title">Optional: Divider (Full · Inset · Middle) · Navigation Rail · Carousel</span>
+        <m3-carousel :active="copy.carousel_idx" @prev="carousel_prev" @next="carousel_next" />
+      </article>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,28 @@
+<div class="ui-picker-stack">
+  <div class="ui-field">
+    <label class="ui-field-label">{{ label }}</label>
+    <button type="button" class="ui-select-trigger" @click="on_toggle">
+      <span class="ui-select-value">{{ selected_value }}</span>
+      <span class="ui-select-chevron"><ui-icon :name="'expand_more'" :size="'xs'" /></span>
+    </button>
+    <template if="open">
+      <div class="ui-select-menu" role="listbox">
+        <button type="button" class="ui-select-option" @click.stop="pick_desktop">Desktop Native (wgpu)</button>
+        <button type="button" class="ui-select-option" @click.stop="pick_tinyskia">Software Fallback (TinySkia)</button>
+        <button type="button" class="ui-select-option" @click.stop="pick_webdom">WebAssembly (Browser DOM)</button>
+      </div>
+    </template>
+  </div>
+  <div class="ui-datetime-row">
+    <div class="ui-picker-pill">
+      <button type="button" class="ui-picker-step" @click="prev_day"><ui-icon :name="'chevron_left'" :size="'xs'" /></button>
+      <span class="ui-picker-val">{{ date_text }}</span>
+      <button type="button" class="ui-picker-step" @click="next_day"><ui-icon :name="'chevron_right'" :size="'xs'" /></button>
+    </div>
+    <div class="ui-picker-pill">
+      <button type="button" class="ui-picker-step" @click="prev_hour"><ui-icon :name="'chevron_left'" :size="'xs'" /></button>
+      <span class="ui-picker-val">{{ time_text }}</span>
+      <button type="button" class="ui-picker-step" @click="next_hour"><ui-icon :name="'chevron_right'" :size="'xs'" /></button>
+    </div>
+  </div>
+</div>

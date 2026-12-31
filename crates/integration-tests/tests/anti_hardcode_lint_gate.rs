@@ -197,6 +197,7 @@ fn showcase_and_ui_forbid_hardcoded_color_rgb_theme_overrides() {
     let mut files = Vec::new();
     collect_rs_files(&root.join("apps/showcase/src"), &mut files);
     collect_rs_files(&root.join("crates/ui/src"), &mut files);
+    collect_rs_files(&root.join("crates/controls/src"), &mut files);
     assert!(!files.is_empty(), "expected source files to inspect");
 
     let mut violations = Vec::new();

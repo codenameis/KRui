@@ -1,0 +1,20 @@
+<div class="m3e-fab-row">
+  <button type="button" class="m3e-fab" @click="on_primary"><ui-icon :name="'add'" :size="'lg'" /></button>
+  <button type="button" class="m3e-fab-extended" @click="on_extended">
+    <span class="m3e-fab-icon"><ui-icon :name="'edit'" :size="'md'" /></span>
+    <span class="m3e-fab-text">New Document</span>
+  </button>
+  <div class="m3e-fab-menu-host">
+    <template if="open">
+      <div class="m3e-fab-stack">
+        <button type="button" class="m3e-fab-mini" @click.stop="on_note">Quick Note</button>
+        <button type="button" class="m3e-fab-mini" @click.stop="on_media">Add Media</button>
+        <button type="button" class="m3e-fab-mini" @click.stop="on_scan">Scan Code</button>
+      </div>
+    </template>
+    <button type="button" class="m3e-fab-toggle" :class.is-open="open" @click="on_toggle">
+      <template if="open"><ui-icon :name="'close'" :size="'lg'" /></template>
+      <template else><ui-icon :name="'sparkles'" :size="'lg'" /></template>
+    </button>
+  </div>
+</div>

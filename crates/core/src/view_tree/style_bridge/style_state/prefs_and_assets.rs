@@ -30,6 +30,7 @@ pub(super) struct StyloSheetRegistry {
     pub(super) doc_sheet_handles: Vec<StyleSheetHandle>,
     pub(super) doc_sheet_hash: Option<u64>,
     pub(super) registered_scopes: HashSet<&'static str>,
+    pub(super) managed_sheets: HashMap<&'static str, (StyleSheetHandle, u64)>,
     pub(super) propagated_canvas_node: Option<NodeId>,
 }
 

@@ -162,6 +162,16 @@ impl WebDomTree {
         self.with_inner_unborrowed(|inner| f(inner.backend.as_mut()))
     }
 
+    /// Installs or replaces a runtime-managed stylesheet identified by `slot_key`.
+    pub fn set_managed_stylesheet(&mut self, slot_key: &'static str, css: &str) {
+        self.run_backend_unborrowed(|backend| backend.set_managed_stylesheet(slot_key, css));
+    }
+
+    /// Removes a runtime-managed stylesheet previously installed under `slot_key`.
+    pub fn remove_managed_stylesheet(&mut self, slot_key: &'static str) {
+        self.run_backend_unborrowed(|backend| backend.remove_managed_stylesheet(slot_key));
+    }
+
     /// Returns the live browser `web_sys::Element` for `id`, if mounted under [`crate::BrowserDomBackend`].
     #[cfg(target_arch = "wasm32")]
     pub fn browser_element(&self, id: DomNodeId) -> Option<web_sys::Element> {
