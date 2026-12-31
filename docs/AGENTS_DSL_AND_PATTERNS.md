@@ -38,7 +38,10 @@
 | 구분 | 역할 | 허용 필드 | 금지 사항 |
 |---|---|---|---|
 | `#[derive(Widget)]` | 순수 UI 부품 (재사용 가능) | `Prop<T>`, `Emit<T>`, 로컬 UI 상태 | `Use<S>` 서비스 주입, `#[derive(View)]` 중첩 |
-| `#[derive(View)]` | 화면/도메인 구역 조립 진입점 | `Use<dyn Svc>`, `Job<Self>`, 로컬 뷰 상태, 자식 `Widget` | 타 `View` 중첩, 파일당 복수 컴포넌트 |
+| `#[derive(View)]` | 화면/도메인 구역 조립 진입점 | `Use<dyn Svc>`, `Job<Self>`, `Prop<T>`, `Emit<T>`(중첩 자식 View용), 로컬 뷰 상태, 자식 `Widget`, 자식 `View` | 루트 `View`로 `launch` 시 `Emit<T>` 선언, 파일당 복수 컴포넌트 |
+
+- **자식 `View` 중첩 & 통신 원칙**: 자식 `View`의 `Use<dyn Svc>` 바운드는 부모 `View`를 거쳐 루트 `ctx`의 `Provide<S>`로 컴파일 타임 전파됩니다. 자식 `View` → 부모 `View` 통보는 `Emit<T>` → `@event="handler($value)"`(같은 턴 ②단계 드레인)로 처리하며, 형제 컴포넌트 간 통신은 공통 조상 `View`로 상태를 끌어올립니다(`Use<dyn Svc>`를 숨은 형제 이벤트 버스로 남용 금지).
+- **루트 `View` `Emit<T>` 차단**: 받을 부모가 없는 루트 `View`가 `Emit<T>`를 선언하면 `krui::launch` / `NativeApp::builder`에서 `RootViewHasNoEmit` 컴파일 에러로 차단됩니다.
 
 - **포트 보호**: `Prop<T>`는 `Deref<Target = T>`만 구현해 자식의 외부 변이를 차단하며, 생성된 `__ui_set_prop_*` / `__ui_drain_emit_*` 메서드는 sealed `PortAccessToken`으로 외부 직접 호출을 막습니다.
 - **가시성 격리**: `ui-macros`가 생성하는 `UiMountState*`와 `impl ComponentInstance`는 `const _: () = { ... };` 내부에 감싸여 모듈 네임스페이스를 오염시키지 않습니다.

@@ -134,6 +134,9 @@ pub(crate) fn relayout_roots_if_dirty(
             world_rect_us = world_rect_us.saturating_add(wu);
         }
     }
+    if let Some(target_id) = inner.interaction.take_pending_scroll_into_view() {
+        let _ = crate::view_tree::input::scroll::apply_scroll_into_view_locked(inner, target_id);
+    }
     let check_cv = inner.style.has_content_visibility_auto()
         && (did_relayout
             || inner.dirty.pending_scroll_shift().is_some()

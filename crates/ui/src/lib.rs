@@ -22,14 +22,19 @@ mod component;
 #[cfg(any(feature = "test-harness", test))]
 mod harness;
 mod keyed_list;
+mod node_ref;
 mod ports;
 mod runtime;
 mod runtime_handle;
 
 pub use bridge::{AbortToken, AsyncWakeBridge, CompletedJob, ComponentId, JobApplyFn};
-pub use component::{ComponentInstance, IntoHtmlAttr, ViewRoot, WidgetNode, assert_widget_node};
+pub use component::{
+    ComponentInstance, IntoHtmlAttr, RootViewHasNoEmit, SlotAnchor, ViewRoot, WidgetNode,
+    assert_widget_node,
+};
 #[cfg(feature = "test-harness")]
 pub use harness::ManualAsyncBridge;
+pub use node_ref::NodeRef;
 pub use ports::{Async, CancelFlag, Emit, Job, Prop, Provide, Use};
 pub use runtime::{
     NonQuiescentCommitPolicy, TurnFlushError, TurnFlushOutcome, UiTurnDriver,
@@ -43,8 +48,9 @@ pub use ui_macros::{View, Widget};
 pub mod __private {
     pub use crate::bridge::{CompletedJob, ComponentId};
     pub use crate::component::{
-        __port_token, ComponentInstance, IntoHtmlAttr, PortAccessToken, ViewRoot, WidgetNode,
-        assert_widget_node, merge_class_lists,
+        __assign_bind_checked, __assign_bind_value, __bind_checked_bool, __bind_value_str,
+        __port_token, ComponentInstance, IntoHtmlAttr, PortAccessToken, RootViewHasNoEmit,
+        SlotAnchor, ViewRoot, WidgetNode, assert_widget_node, merge_class_lists,
     };
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
     pub use crate::ports::{Emit, Job, Prop, Provide, Use};
@@ -52,6 +58,7 @@ pub mod __private {
     pub use crate::runtime_handle::RuntimeHandle;
     pub use krui_ui_types::{
         BridgeNodeId, CanvasDraw, CanvasRedrawMode, DispatchedEvent, EventKind, EventModifiers,
-        EventTargetId, ExternalTextureId, NodeId, RedrawToken, RetainedTreeBridge, UiDomEventKind,
+        EventTargetId, ExternalTextureId, KeyEvent, NodeCommand, NodeId, PointerEvent, RedrawToken,
+        RetainedTreeBridge, UiDomEventKind, WheelEvent,
     };
 }

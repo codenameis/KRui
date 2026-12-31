@@ -106,6 +106,10 @@ pub(crate) fn key(info: KeyInfo, mods: Mods, repeat: bool) -> HostInputEvent {
     HostInputEvent::Key { info, mods, repeat }
 }
 
+pub(crate) fn key_up(info: KeyInfo, mods: Mods) -> HostInputEvent {
+    HostInputEvent::KeyUp { info, mods }
+}
+
 pub(crate) fn ime(ime_ev: winit::event::Ime) -> HostInputEvent {
     HostInputEvent::Ime(HostImeCommand::Event(crate::ime_event_from_winit(ime_ev)))
 }

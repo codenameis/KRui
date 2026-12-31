@@ -568,6 +568,31 @@ impl DomBackend for BrowserDomBackend {
         });
     }
 
+    fn execute_node_command(&mut self, id: DomNodeId, cmd: krui_ui_types::NodeCommand) {
+        let Some(node) = self.nodes.get(&id).map(|e| e.node.clone()) else {
+            return;
+        };
+        self.run_or_defer(move || match cmd {
+            krui_ui_types::NodeCommand::Focus => {
+                if let Some(el) = node.dyn_ref::<web_sys::HtmlElement>() {
+                    drop(el.focus());
+                }
+            }
+            krui_ui_types::NodeCommand::ScrollIntoView => {
+                if let Some(el) = node.dyn_ref::<web_sys::Element>() {
+                    el.scroll_into_view();
+                }
+            }
+            krui_ui_types::NodeCommand::SelectAll => {
+                if let Some(inp) = node.dyn_ref::<web_sys::HtmlInputElement>() {
+                    inp.select();
+                } else if let Some(ta) = node.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+                    ta.select();
+                }
+            }
+        });
+    }
+
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

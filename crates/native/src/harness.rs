@@ -143,6 +143,11 @@ impl<'a, V: ComponentInstance<Ctx>, Ctx> TestHarness<'a, V, Ctx> {
         &self.tree
     }
 
+    /// Mutably borrows the underlying `ViewTree` for synthetic input dispatch in tests.
+    pub fn tree_mut(&mut self) -> &mut ViewTree {
+        &mut self.tree
+    }
+
     /// Finds all live nodes matching CSS class `class_name`.
     #[must_use]
     pub fn find_nodes_by_class(&self, class_name: &str) -> Vec<BridgeNodeId> {

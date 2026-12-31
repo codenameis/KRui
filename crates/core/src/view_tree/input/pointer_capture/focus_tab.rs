@@ -4,6 +4,9 @@ use crate::view_tree::focus_pointer::apply_pointer_down_at_opts;
 use crate::view_tree::hit_test::node_contains_screen_point;
 use crate::view_tree::key_routing::Mods;
 use crate::view_tree::node::{NodeId, is_node_text_selectable};
+use crate::view_tree::pointer_events::{
+    PointerButton, PointerEventMeta, build_pointer_event_for_node,
+};
 use crate::view_tree::scroll::try_start_scrollbar_pointer_down;
 use crate::view_tree::select_popup::hit_select_popup_row;
 use crate::view_tree::text_selection_granularity::{
@@ -143,21 +146,35 @@ impl ViewTree {
 
     /// Cancels active pointer capture, pressed controls, and drag states without activating clicks.
     pub fn dispatch_pointer_cancel(&mut self) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let (cap, hovered, pressed, changed) = inner.interaction.cancel_pointer_interactions();
-        let mut notified = [None; 3];
-        let mut n_len = 0;
-        for id in [cap, hovered, pressed].into_iter().flatten() {
-            if !notified[..n_len].contains(&Some(id)) {
-                notified[n_len] = Some(id);
-                n_len += 1;
-                crate::view_tree::sync::notify_selector_state_change(&mut inner, id);
+        let (cancel_cbs, changed) = {
+            let mut inner = self.inner.borrow_mut();
+            let cancel_target = inner
+                .interaction
+                .pointer_capture()
+                .map(|nid| (nid, PointerButton::Primary))
+                .or_else(|| inner.interaction.aux_button_capture());
+            let cancel_cbs = collect_pointer_cancel_chain(&inner, cancel_target);
+            let (cap, hovered, pressed, state_changed) =
+                inner.interaction.cancel_pointer_interactions();
+            let mut notified = [None; 3];
+            let mut n_len = 0;
+            for id in [cap, hovered, pressed].into_iter().flatten() {
+                if !notified[..n_len].contains(&Some(id)) {
+                    notified[n_len] = Some(id);
+                    n_len += 1;
+                    crate::view_tree::sync::notify_selector_state_change(&mut inner, id);
+                }
             }
+            if state_changed {
+                inner.mark_dirty();
+            }
+            (cancel_cbs, state_changed)
+        };
+        let had_cb = !cancel_cbs.is_empty();
+        for (cb, ev) in cancel_cbs {
+            krui_signals::batch(|| cb(ev));
         }
-        if changed {
-            inner.mark_dirty();
-        }
-        changed
+        changed || had_cb
     }
 
     /// Returns `true` while an active pointer-captured text selection drag is in progress.
@@ -194,6 +211,50 @@ impl ViewTree {
         inner.mark_dirty();
         true
     }
+}
+
+fn collect_pointer_cancel_chain(
+    inner: &ViewTreeInner,
+    target: Option<(NodeId, PointerButton)>,
+) -> Vec<crate::view_tree::focus_pointer::PointerCallback> {
+    let Some((start_id, button)) = target else {
+        return Vec::new();
+    };
+    let modal = crate::view_tree::semantics::active_modal_dialog(inner);
+    if modal.is_some() && !crate::view_tree::semantics::is_node_within_active_modal(inner, start_id)
+    {
+        return Vec::new();
+    }
+    let pos = inner.interaction.last_pointer_pos().unwrap_or((0.0, 0.0));
+    let mut cbs = Vec::new();
+    let mut cur = Some(start_id);
+    for _ in 0..inner.dom.nodes().len().max(1) {
+        let Some(nid) = cur else { break };
+        let Some(node) = inner.node(nid) else { break };
+        if !node.is_disabled()
+            && let Some(cb) = inner
+                .listeners(nid)
+                .and_then(|l| l.on_pointer_cancel.clone())
+        {
+            let ev = build_pointer_event_for_node(
+                inner,
+                nid,
+                pos,
+                (0.0, 0.0),
+                PointerEventMeta {
+                    button,
+                    click_count: 0,
+                    mods: Mods::default(),
+                },
+            );
+            cbs.push((cb, ev));
+        }
+        if modal == Some(nid) {
+            break;
+        }
+        cur = node.parent;
+    }
+    cbs
 }
 
 fn collect_hover_chain(inner: &ViewTreeInner, start: Option<NodeId>) -> Vec<NodeId> {

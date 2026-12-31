@@ -102,7 +102,7 @@ fn expand_component(
     };
 
     let spec = struct_analyze::analyze_struct(&input, kind)?;
-    let root = htmlx_parse::parse_htmlx(&htmlx_src, span, &spec)?;
+    let parsed = htmlx_parse::parse_htmlx(&htmlx_src, span, &spec)?;
     if kind == struct_analyze::ComponentKind::Widget
         && (!htmlx_parse::is_valid_custom_tag(&spec.kebab_tag)
             || htmlx_parse::is_standard_html_tag(&spec.kebab_tag))
@@ -119,7 +119,7 @@ fn expand_component(
         htmlx_path,
         css: scoped_css,
     };
-    codegen::emit_component(&spec, &root, &dep_paths)
+    codegen::emit_component(&spec, &parsed, &dep_paths)
 }
 
 fn resolve_source_file_path(raw: Option<PathBuf>, span: proc_macro2::Span) -> syn::Result<PathBuf> {

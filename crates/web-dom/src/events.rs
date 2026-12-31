@@ -2,7 +2,9 @@
 
 use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
 use crate::tree::WebDomTree;
-use krui_ui_types::{CanvasDraw, CanvasRedrawMode, SvgVectorTemplate};
+use krui_ui_types::{
+    CanvasDraw, CanvasRedrawMode, KeyEvent, PointerEvent, SvgVectorTemplate, WheelEvent,
+};
 use std::rc::Rc;
 
 impl WebDomTree {
@@ -54,6 +56,101 @@ impl WebDomTree {
             id,
             DomEventKind::KeyDown,
             DomEventCallback::Text(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a typed `keydown` handler (`KeyEvent`) on `id`.
+    pub fn set_on_keydown_event(&mut self, id: DomNodeId, handler: impl Fn(KeyEvent) + 'static) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::KeyDown,
+            DomEventCallback::Key(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a typed `keyup` handler (`KeyEvent`) on `id`.
+    pub fn set_on_keyup_event(&mut self, id: DomNodeId, handler: impl Fn(KeyEvent) + 'static) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::KeyUp,
+            DomEventCallback::Key(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a `pointerdown` handler on `id`.
+    pub fn set_on_pointer_down(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::PointerDown,
+            DomEventCallback::Pointer(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a `pointermove` handler on `id`.
+    pub fn set_on_pointer_move(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::PointerMove,
+            DomEventCallback::Pointer(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a `pointerup` handler on `id`.
+    pub fn set_on_pointer_up(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::PointerUp,
+            DomEventCallback::Pointer(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a `pointercancel` handler on `id`.
+    pub fn set_on_pointer_cancel(
+        &mut self,
+        id: DomNodeId,
+        handler: impl Fn(PointerEvent) + 'static,
+    ) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::PointerCancel,
+            DomEventCallback::Pointer(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a `dblclick` handler on `id`.
+    pub fn set_on_dblclick(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::DblClick,
+            DomEventCallback::Pointer(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a `contextmenu` handler on `id`, optionally preventing the browser menu.
+    pub fn set_on_context_menu_with_prevent(
+        &mut self,
+        id: DomNodeId,
+        prevent_default: bool,
+        handler: impl Fn(PointerEvent) + 'static,
+    ) {
+        let kind = if prevent_default {
+            DomEventKind::ContextMenuPrevent
+        } else {
+            DomEventKind::ContextMenu
+        };
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            kind,
+            DomEventCallback::Pointer(Rc::new(handler)),
+        );
+    }
+
+    /// Attaches a `wheel` handler on `id`.
+    pub fn set_on_wheel(&mut self, id: DomNodeId, handler: impl Fn(WheelEvent) -> bool + 'static) {
+        self.inner.borrow_mut().backend.add_event_listener(
+            id,
+            DomEventKind::Wheel,
+            DomEventCallback::Wheel(Rc::new(handler)),
         );
     }
 

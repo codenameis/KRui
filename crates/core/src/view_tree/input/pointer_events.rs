@@ -93,6 +93,30 @@ impl ViewTree {
         self.set_on_pointer_move(node_id, PointerHandler::new(callback));
     }
 
+    /// Attaches an event-receiving `onpointercancel` handler (`Fn(PointerEvent)`).
+    pub fn set_on_pointer_cancel_event(
+        &mut self,
+        node_id: NodeId,
+        callback: impl Fn(PointerEvent) + 'static,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_some() {
+            inner.ensure_listeners(node_id).on_pointer_cancel = Some(Rc::new(callback));
+        }
+    }
+
+    /// Attaches an event-receiving `ondblclick` handler (`Fn(PointerEvent)`).
+    pub fn set_on_dblclick_event(
+        &mut self,
+        node_id: NodeId,
+        callback: impl Fn(PointerEvent) + 'static,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_some() {
+            inner.ensure_listeners(node_id).on_dblclick = Some(Rc::new(callback));
+        }
+    }
+
     /// Attaches an `oncontextmenu` callback (`PointerHandler` or `Callback<()>` / zero-arg closure) to `node_id`.
     pub fn set_on_context_menu(&mut self, node_id: NodeId, callback: impl PointerTarget) {
         let cb = callback.into_pointer_fn();

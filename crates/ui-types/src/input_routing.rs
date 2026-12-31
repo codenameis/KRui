@@ -19,6 +19,14 @@ pub fn normalize_keydown_key(raw: &str) -> Option<String> {
     }
 }
 
+/// Keyboard event payload delivered to `@keydown` / `@keyup` `$event` handlers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyEvent {
+    pub key: String,
+    pub mods: crate::Mods,
+    pub repeat: bool,
+}
+
 /// Logical key identity passed to key routers for pure, platform-agnostic key handling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyInfo {

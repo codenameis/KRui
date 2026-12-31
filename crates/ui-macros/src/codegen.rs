@@ -6,7 +6,7 @@ mod emit_ctx;
 mod expr_gen;
 mod nodes;
 
-use crate::htmlx_parse::ElementIr;
+use crate::htmlx_parse::ParsedTemplate;
 use crate::struct_analyze::{ComponentKind, ComponentSpec, FieldRole, kebab_to_pascal};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -20,9 +20,10 @@ pub(crate) struct AssetPaths {
 
 pub(crate) fn emit_component(
     spec: &ComponentSpec,
-    root: &ElementIr,
+    parsed: &ParsedTemplate,
     assets: &AssetPaths,
 ) -> syn::Result<TokenStream> {
+    let root = &parsed.root;
     let ident = &spec.ident;
     let mut child_tags = BTreeSet::new();
     expr_gen::collect_child_tags(&root.children, &mut child_tags);
@@ -35,12 +36,13 @@ pub(crate) fn emit_component(
     let root_tokens = nodes::emit_root_element(&mut cg, root, ident.span())?;
     let where_clauses = build_where_clauses(spec, &child_types);
     let dep_guards = emit_dep_guards(assets);
-    let marker_impl = emit_marker_impl(ident, spec.kind);
-    let port_methods = emit_port_methods(spec);
+    let marker_impl = emit_marker_impl(spec);
+    let port_methods = emit_port_methods(spec, &parsed.declared_slots);
     let state_and_impl = emit_state_and_impl(StateImplInput {
         spec,
         child_types: &child_types,
         assets,
+        has_slots: !parsed.declared_slots.is_empty(),
         where_clauses: &where_clauses,
         extra_defs: cg.extra_defs,
         mount_fields: cg.root_fields,
@@ -73,17 +75,30 @@ fn build_where_clauses(spec: &ComponentSpec, child_types: &[syn::Ident]) -> Vec<
     clauses
 }
 
-fn emit_marker_impl(ident: &syn::Ident, kind: ComponentKind) -> TokenStream {
-    match kind {
+fn emit_marker_impl(spec: &ComponentSpec) -> TokenStream {
+    let ident = &spec.ident;
+    match spec.kind {
         ComponentKind::Widget => quote! {
             impl ::ui::__private::WidgetNode for #ident {}
         },
-        ComponentKind::View => quote! {
-            impl<__Ctx> ::ui::__private::ViewRoot<__Ctx> for #ident
-            where
-                Self: ::ui::__private::ComponentInstance<__Ctx>,
-            {}
-        },
+        ComponentKind::View => {
+            let has_emit = spec
+                .fields
+                .iter()
+                .any(|f| matches!(f.role, FieldRole::Emit { .. }));
+            if has_emit {
+                // [Domain Why]: Emitting Views may be nested inside parents, never mounted as app roots.
+                quote! {}
+            } else {
+                quote! {
+                    impl ::ui::__private::RootViewHasNoEmit for #ident {}
+                    impl<__Ctx> ::ui::__private::ViewRoot<__Ctx> for #ident
+                    where
+                        Self: ::ui::__private::ComponentInstance<__Ctx> + ::ui::__private::RootViewHasNoEmit,
+                    {}
+                }
+            }
+        }
     }
 }
 
@@ -91,6 +106,7 @@ struct StateImplInput<'a> {
     spec: &'a ComponentSpec,
     child_types: &'a [syn::Ident],
     assets: &'a AssetPaths,
+    has_slots: bool,
     where_clauses: &'a [TokenStream],
     extra_defs: Vec<TokenStream>,
     mount_fields: Vec<TokenStream>,
@@ -104,7 +120,12 @@ fn emit_state_and_impl(input: StateImplInput<'_>) -> TokenStream {
     let extra_defs = input.extra_defs;
     let mount_fields = input.mount_fields;
     let header_parts = build_impl_header_parts(input.spec, input.child_types, input.assets);
-    let impl_body = emit_component_impl_body(&mount_state_ident, &header_parts, input.root_tokens);
+    let impl_body = emit_component_impl_body(
+        &mount_state_ident,
+        &header_parts,
+        input.has_slots,
+        input.root_tokens,
+    );
 
     quote! {
         #[doc(hidden)]
@@ -140,6 +161,7 @@ struct ImplHeaderParts {
     css_register: TokenStream,
     self_job_arms: Vec<TokenStream>,
     self_emit_clears: Vec<TokenStream>,
+    self_ref_flushes: Vec<TokenStream>,
 }
 
 fn build_impl_header_parts(
@@ -179,18 +201,31 @@ fn build_impl_header_parts(
             _ => None,
         })
         .collect();
+    let self_ref_flushes: Vec<TokenStream> = spec
+        .fields
+        .iter()
+        .filter_map(|f| match f.role {
+            FieldRole::NodeRef => {
+                let fid = &f.ident;
+                Some(quote! { self.#fid.__flush_commands(__tree); })
+            }
+            _ => None,
+        })
+        .collect();
     ImplHeaderParts {
         create_fields: emit_create_fields(spec),
         widget_checks,
         css_register,
         self_job_arms: emit_self_job_arms(spec),
         self_emit_clears,
+        self_ref_flushes,
     }
 }
 
 fn emit_component_impl_body(
     mount_state_ident: &syn::Ident,
     parts: &ImplHeaderParts,
+    has_slots: bool,
     root_tokens: emit_ctx::RootCodegen,
 ) -> TokenStream {
     let create_fields = &parts.create_fields;
@@ -198,6 +233,7 @@ fn emit_component_impl_body(
     let css_register = &parts.css_register;
     let self_job_arms = &parts.self_job_arms;
     let self_emit_clears = &parts.self_emit_clears;
+    let self_ref_flushes = &parts.self_ref_flushes;
     let emit_ctx::RootCodegen {
         node_expr,
         field_inits,
@@ -208,8 +244,23 @@ fn emit_component_impl_body(
         clear_emits,
         reconcile,
         unmount,
+        flush_cmds,
         sync_external_classes,
+        slot_lookup,
     } = root_tokens;
+    let slot_anchor_fn = if has_slots {
+        quote! {
+            fn __slot_anchor(
+                __state: &Self::MountState,
+                __slot_name: &str,
+            ) -> ::std::option::Option<::ui::__private::SlotAnchor> {
+                #slot_lookup
+                ::std::option::Option::None
+            }
+        }
+    } else {
+        quote! {}
+    };
     let mount_and_lifecycle = emit_mount_and_lifecycle(
         mount_state_ident,
         css_register,
@@ -276,12 +327,23 @@ fn emit_component_impl_body(
         }
 
         fn unmount(
-            self,
+            mut self,
             __state: Self::MountState,
             __tree: &mut dyn ::ui::__private::RetainedTreeBridge,
         ) {
             #unmount
         }
+
+        fn flush_node_commands(
+            &mut self,
+            __state: &mut Self::MountState,
+            __tree: &mut dyn ::ui::__private::RetainedTreeBridge,
+        ) {
+            #(#self_ref_flushes)*
+            #flush_cmds
+        }
+
+        #slot_anchor_fn
     }
 }
 
@@ -387,7 +449,10 @@ fn emit_dep_guards(assets: &AssetPaths) -> TokenStream {
     }
 }
 
-fn emit_port_methods(spec: &ComponentSpec) -> TokenStream {
+fn emit_port_methods(
+    spec: &ComponentSpec,
+    declared_slots: &BTreeSet<Option<String>>,
+) -> TokenStream {
     let ident = &spec.ident;
     let mut methods = Vec::new();
     for field in &spec.fields {
@@ -418,8 +483,36 @@ fn emit_port_methods(spec: &ComponentSpec) -> TokenStream {
                     }
                 });
             }
-            FieldRole::Use { .. } | FieldRole::Job { .. } | FieldRole::Local => {}
+            FieldRole::Use { .. }
+            | FieldRole::Job { .. }
+            | FieldRole::NodeRef
+            | FieldRole::Local => {}
         }
+    }
+    for slot in declared_slots {
+        let (method, slot_key) = match slot {
+            None => (format_ident!("__ui_slot_default"), ""),
+            Some(name) => (
+                format_ident!(
+                    "__ui_slot_named_{}",
+                    crate::struct_analyze::kebab_to_snake(name)
+                ),
+                name.as_str(),
+            ),
+        };
+        methods.push(quote! {
+            #[doc(hidden)]
+            pub fn #method<__Ctx>(
+                &self,
+                _: ::ui::__private::PortAccessToken,
+                __state: &<Self as ::ui::__private::ComponentInstance<__Ctx>>::MountState,
+            ) -> ::std::option::Option<::ui::__private::SlotAnchor>
+            where
+                Self: ::ui::__private::ComponentInstance<__Ctx>,
+            {
+                <Self as ::ui::__private::ComponentInstance<__Ctx>>::__slot_anchor(__state, #slot_key)
+            }
+        });
     }
     if methods.is_empty() {
         quote! {}
@@ -442,6 +535,7 @@ fn emit_create_fields(spec: &ComponentSpec) -> Vec<TokenStream> {
                 FieldRole::Job { slot_id } => quote! {
                     #fname: ::ui::__private::Job::__new_bound(__owner_id, #slot_id, __runtime.clone())
                 },
+                FieldRole::NodeRef => quote! { #fname: ::ui::NodeRef::default() },
                 FieldRole::Local => quote! { #fname: ::std::default::Default::default() },
             }
         })

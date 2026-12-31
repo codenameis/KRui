@@ -5,7 +5,7 @@ use self::attr_safety::{is_forbidden_raw_attr, is_legacy_layout_attr, is_unsafe_
 pub(super) use self::attr_safety::{is_ident, validate_design_attr};
 
 use crate::expr_parse::{Expr, parse_expr};
-use crate::struct_analyze::ComponentSpec;
+use crate::struct_analyze::{ComponentSpec, FieldRole};
 use proc_macro2::Span;
 
 const FORBIDDEN_WRAPPER_TAGS: &[&str] = &["ui-control", "ui-panel", "widget", "view"];
@@ -135,12 +135,32 @@ pub(super) struct RawAttr {
     pub(super) value: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EventArg {
+    None,
+    Value,
+    Event,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct EventBinding {
     pub(crate) kebab_name: String,
     pub(crate) stop_propagation: bool,
+    pub(crate) prevent_default: bool,
     pub(crate) handler: String,
-    pub(crate) passes_value: bool,
+    pub(crate) arg: EventArg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TwoWayBindKind {
+    Value,
+    Checked,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TwoWayBind {
+    pub(crate) kind: TwoWayBindKind,
+    pub(crate) path: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +171,8 @@ pub(crate) struct ParsedAttrs {
     pub(crate) class_toggles: Vec<(String, Expr)>,
     pub(crate) css_vars: Vec<(String, Expr)>,
     pub(crate) events: Vec<EventBinding>,
+    pub(crate) two_way_binds: Vec<TwoWayBind>,
+    pub(crate) node_ref: Option<String>,
 }
 
 impl ParsedAttrs {
@@ -162,6 +184,8 @@ impl ParsedAttrs {
             class_toggles: Vec::new(),
             css_vars: Vec::new(),
             events: Vec::new(),
+            two_way_binds: Vec::new(),
+            node_ref: None,
         }
     }
 }
@@ -214,6 +238,17 @@ pub(super) fn validate_tag_name(tag: &str, is_root: bool, span: Span) -> syn::Re
     ))
 }
 
+pub(crate) fn is_valid_slot_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "default"
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && !name.ends_with('-')
+        && !name.contains("--")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 pub(crate) fn is_valid_custom_tag(tag: &str) -> bool {
     tag.contains('-')
         && tag.starts_with(|c: char| c.is_ascii_lowercase())
@@ -234,6 +269,28 @@ pub(super) fn classify_attrs(
     for attr in raw_attrs {
         let name = attr.name.as_str();
         let name_low = name.to_ascii_lowercase();
+        if name_low == "slot" || name_low == ":slot" {
+            return Err(syn::Error::new(
+                span,
+                "use `<slot:NAME>...</slot:NAME>` directly inside the custom component instead of `slot=\"...\"`",
+            ));
+        }
+        if name_low == ":ref" {
+            return Err(syn::Error::new(
+                span,
+                "dynamic `:ref` is unsupported; use static `ref=\"field_name\"`",
+            ));
+        }
+        if name_low == "ref" {
+            let r = parse_node_ref_attr(attr.value.as_deref(), is_custom_component, span, spec)?;
+            if parsed.node_ref.replace(r).is_some() {
+                return Err(syn::Error::new(
+                    span,
+                    "duplicate `ref` attribute on the same element",
+                ));
+            }
+            continue;
+        }
         if name.starts_with("d:") {
             validate_design_attr(name, attr.value.as_deref(), false, span)?;
             continue;
@@ -254,6 +311,18 @@ pub(super) fn classify_attrs(
                 ),
             ));
         }
+        if let Some(bind_prop) = name.strip_prefix("bind:") {
+            let bind = parse_two_way_bind(
+                bind_prop,
+                attr.value.as_deref(),
+                is_custom_component,
+                span,
+                spec,
+                loop_vars,
+            )?;
+            parsed.two_way_binds.push(bind);
+            continue;
+        }
         if let Some(binding_name) = name.strip_prefix(':') {
             let val = attr.value.as_deref().ok_or_else(|| {
                 syn::Error::new(span, format!("binding attribute `{name}` requires a value"))
@@ -272,17 +341,13 @@ pub(super) fn classify_attrs(
             continue;
         }
         if let Some(ev_raw) = name.strip_prefix('@') {
-            let val = attr.value.as_deref().ok_or_else(|| {
-                syn::Error::new(span, format!("event attribute `{name}` requires a handler"))
-            })?;
-            let ev = parse_event_binding(ev_raw, val, span)?;
-            if is_custom_component && ev.stop_propagation {
-                return Err(syn::Error::new(
-                    span,
-                    "`.stop` modifier is unsupported on custom component emits",
-                ));
-            }
-            parsed.events.push(ev);
+            parsed.events.push(parse_checked_event_attr(
+                name,
+                ev_raw,
+                attr.value.as_deref(),
+                is_custom_component,
+                span,
+            )?);
             continue;
         }
         let val = attr.value.clone().unwrap_or_default();
@@ -318,6 +383,203 @@ struct ColonBind<'a> {
     name: &'a str,
     val: &'a str,
     is_custom: bool,
+}
+
+fn parse_node_ref_attr(
+    raw_val: Option<&str>,
+    is_custom_component: bool,
+    span: Span,
+    spec: &ComponentSpec,
+) -> syn::Result<String> {
+    if is_custom_component {
+        return Err(syn::Error::new(
+            span,
+            "`ref` is unsupported on custom component tags to preserve encapsulation",
+        ));
+    }
+    let name = raw_val
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && is_ident(s))
+        .ok_or_else(|| {
+            syn::Error::new(
+                span,
+                "`ref=\"field_name\"` requires a valid `NodeRef` field identifier",
+            )
+        })?;
+    let Some(field) = spec.find_field(name) else {
+        return Err(syn::Error::new(
+            span,
+            format!(
+                "unknown field `{name}` in `ref=\"{name}\"` for `{}`",
+                spec.ident
+            ),
+        ));
+    };
+    if !matches!(field.role, FieldRole::NodeRef) {
+        return Err(syn::Error::new(
+            span,
+            format!("`ref=\"{name}\"` requires `{name}` to have type `NodeRef`"),
+        ));
+    }
+    Ok(name.to_string())
+}
+
+pub(crate) fn validate_element_node_ref(
+    attrs: &ParsedAttrs,
+    in_each: bool,
+    used_refs: &mut std::collections::BTreeSet<String>,
+    span: Span,
+) -> syn::Result<()> {
+    let Some(name) = attrs.node_ref.as_deref() else {
+        return Ok(());
+    };
+    if in_each {
+        return Err(syn::Error::new(
+            span,
+            format!("`ref=\"{name}\"` cannot appear inside `<template each>`"),
+        ));
+    }
+    if !used_refs.insert(name.to_string()) {
+        return Err(syn::Error::new(
+            span,
+            format!("duplicate `ref=\"{name}\"` in the same component template"),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_two_way_bind(
+    bind_prop: &str,
+    raw_val: Option<&str>,
+    is_custom_component: bool,
+    span: Span,
+    spec: &ComponentSpec,
+    loop_vars: &[String],
+) -> syn::Result<TwoWayBind> {
+    if is_custom_component {
+        return Err(syn::Error::new(
+            span,
+            "`bind:*` is only supported on native HTML form elements, not custom components",
+        ));
+    }
+    let kind = match bind_prop {
+        "value" => TwoWayBindKind::Value,
+        "checked" => TwoWayBindKind::Checked,
+        other => {
+            return Err(syn::Error::new(
+                span,
+                format!("unsupported `bind:{other}`; only `bind:value` and `bind:checked` exist"),
+            ));
+        }
+    };
+    let val = raw_val.ok_or_else(|| {
+        syn::Error::new(
+            span,
+            format!("`bind:{bind_prop}` requires a mutable local field path"),
+        )
+    })?;
+    let Expr::Path(path) = parse_expr(val, span, spec, loop_vars)? else {
+        return Err(syn::Error::new(
+            span,
+            format!("`bind:{bind_prop}` requires a plain field path, not an expression"),
+        ));
+    };
+    let Some(root) = path.first() else {
+        return Err(syn::Error::new(span, "empty `bind:` target path"));
+    };
+    if loop_vars.iter().any(|v| v == root) {
+        return Err(syn::Error::new(
+            span,
+            format!("`bind:{bind_prop}` cannot mutate loop variable `{root}`"),
+        ));
+    }
+    let Some(field) = spec.find_field(root) else {
+        return Err(syn::Error::new(
+            span,
+            format!("unknown field `{root}` in `bind:{bind_prop}`"),
+        ));
+    };
+    if !matches!(field.role, FieldRole::Local) {
+        let role_name = match field.role {
+            FieldRole::Prop { .. } => "Prop",
+            FieldRole::Emit { .. } => "Emit",
+            FieldRole::Use { .. } => "Use",
+            FieldRole::Job { .. } => "Job",
+            FieldRole::NodeRef => "NodeRef",
+            FieldRole::Local => "Local",
+        };
+        return Err(syn::Error::new(
+            span,
+            format!("`bind:{bind_prop}` target `{root}` must be a local field, not `{role_name}`"),
+        ));
+    }
+    Ok(TwoWayBind { kind, path })
+}
+
+pub(crate) fn validate_element_two_way_binds(
+    tag: &str,
+    attrs: &ParsedAttrs,
+    span: Span,
+) -> syn::Result<()> {
+    if attrs.two_way_binds.is_empty() {
+        return Ok(());
+    }
+    if attrs.two_way_binds.len() > 1 {
+        return Err(syn::Error::new(
+            span,
+            "an element may declare at most one `bind:value` or `bind:checked` directive",
+        ));
+    }
+    let bind = &attrs.two_way_binds[0];
+    let has_input = attrs.events.iter().any(|e| e.kebab_name == "input");
+    match bind.kind {
+        TwoWayBindKind::Value => {
+            if !matches!(tag, "input" | "textarea" | "select") {
+                return Err(syn::Error::new(
+                    span,
+                    format!(
+                        "`bind:value` is unsupported on `<{tag}>`; use `<input>`, `<textarea>`, or `<select>`"
+                    ),
+                ));
+            }
+            if attrs.bound_attrs.iter().any(|(k, _)| k == "value") || has_input {
+                return Err(syn::Error::new(
+                    span,
+                    "`bind:value` conflicts with `:value` or `@input` on the same element",
+                ));
+            }
+        }
+        TwoWayBindKind::Checked => {
+            if tag != "input" {
+                return Err(syn::Error::new(
+                    span,
+                    format!("`bind:checked` is only supported on `<input>`, not `<{tag}>`"),
+                ));
+            }
+            let is_checkbox = attrs
+                .static_attrs
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("type") && v.eq_ignore_ascii_case("checkbox"));
+            if !is_checkbox
+                || attrs
+                    .bound_attrs
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("type"))
+            {
+                return Err(syn::Error::new(
+                    span,
+                    "`bind:checked` requires an explicit static `<input type=\"checkbox\">`",
+                ));
+            }
+            if attrs.bound_attrs.iter().any(|(k, _)| k == "checked") || has_input {
+                return Err(syn::Error::new(
+                    span,
+                    "`bind:checked` conflicts with `:checked` or `@input` on the same element",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_colon_binding(
@@ -399,6 +661,32 @@ fn parse_colon_binding(
     Ok(())
 }
 
+fn parse_checked_event_attr(
+    name: &str,
+    ev_raw: &str,
+    raw_val: Option<&str>,
+    is_custom_component: bool,
+    span: Span,
+) -> syn::Result<EventBinding> {
+    let val = raw_val.ok_or_else(|| {
+        syn::Error::new(span, format!("event attribute `{name}` requires a handler"))
+    })?;
+    let ev = parse_event_binding(ev_raw, val, span)?;
+    if is_custom_component && (ev.stop_propagation || ev.prevent_default) {
+        return Err(syn::Error::new(
+            span,
+            "`.stop` / `.prevent` modifiers are unsupported on custom component emits",
+        ));
+    }
+    if is_custom_component && ev.arg == EventArg::Event {
+        return Err(syn::Error::new(
+            span,
+            "custom component emit uses `$value`, not `$event`",
+        ));
+    }
+    Ok(ev)
+}
+
 fn parse_event_binding(ev_raw: &str, handler_raw: &str, span: Span) -> syn::Result<EventBinding> {
     let mut parts = ev_raw.split('.');
     let kebab_name = parts.next().unwrap_or_default();
@@ -406,14 +694,23 @@ fn parse_event_binding(ev_raw: &str, handler_raw: &str, span: Span) -> syn::Resu
         return Err(syn::Error::new(span, "empty event name after `@`"));
     }
     let mut stop_propagation = false;
+    let mut prevent_default = false;
     for modifier in parts {
-        if modifier == "stop" {
-            stop_propagation = true;
-        } else {
-            return Err(syn::Error::new(
-                span,
-                format!("unsupported event modifier `.{modifier}` on `@{ev_raw}`"),
-            ));
+        match modifier {
+            "stop" if !stop_propagation => stop_propagation = true,
+            "prevent" if !prevent_default => prevent_default = true,
+            "stop" | "prevent" => {
+                return Err(syn::Error::new(
+                    span,
+                    format!("duplicate event modifier `.{modifier}` on `@{ev_raw}`"),
+                ));
+            }
+            _ => {
+                return Err(syn::Error::new(
+                    span,
+                    format!("unsupported event modifier `.{modifier}` on `@{ev_raw}`"),
+                ));
+            }
         }
     }
     let trimmed = handler_raw.trim();
@@ -425,31 +722,46 @@ fn parse_event_binding(ev_raw: &str, handler_raw: &str, span: Span) -> syn::Resu
             ));
         };
         let handler = handler_raw_name.trim();
-        let arg = arg_raw.trim();
-        if !is_ident(handler) || arg != "$value" {
+        let arg = match arg_raw.trim() {
+            "$value" => EventArg::Value,
+            "$event" => EventArg::Event,
+            _ => {
+                return Err(syn::Error::new(
+                    span,
+                    format!(
+                        "event handler `{handler_raw}` must be `handler`, `handler($value)`, or `handler($event)`"
+                    ),
+                ));
+            }
+        };
+        if !is_ident(handler) {
             return Err(syn::Error::new(
                 span,
-                format!("event handler `{handler_raw}` must be `handler` or `handler($value)`"),
+                format!(
+                    "event handler `{handler_raw}` must be `handler`, `handler($value)`, or `handler($event)`"
+                ),
             ));
         }
         Ok(EventBinding {
             kebab_name: kebab_name.to_string(),
             stop_propagation,
+            prevent_default,
             handler: handler.to_string(),
-            passes_value: true,
+            arg,
         })
     } else if is_ident(trimmed) {
         Ok(EventBinding {
             kebab_name: kebab_name.to_string(),
             stop_propagation,
+            prevent_default,
             handler: trimmed.to_string(),
-            passes_value: false,
+            arg: EventArg::None,
         })
     } else {
         Err(syn::Error::new(
             span,
             format!(
-                "event handler `{handler_raw}` must be a method identifier or `method($value)`"
+                "event handler `{handler_raw}` must be a method identifier, `method($value)`, or `method($event)`"
             ),
         ))
     }

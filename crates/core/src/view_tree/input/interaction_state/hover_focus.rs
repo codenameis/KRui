@@ -34,6 +34,16 @@ impl InteractionState {
     }
 
     #[inline]
+    pub(crate) fn set_pending_scroll_into_view(&mut self, id: Option<NodeId>) {
+        self.pointer_focus.pending_scroll_into_view = id;
+    }
+
+    #[inline]
+    pub(crate) fn take_pending_scroll_into_view(&mut self) -> Option<NodeId> {
+        self.pointer_focus.pending_scroll_into_view.take()
+    }
+
+    #[inline]
     pub(crate) fn pointer_capture(&self) -> Option<NodeId> {
         self.pointer_focus.pointer_capture
     }
@@ -131,6 +141,11 @@ impl InteractionState {
         self.pointer_focus
             .multi_click
             .record_click(node, x, y, timestamp_ms)
+    }
+
+    #[inline]
+    pub(crate) fn last_click_count_for(&self, node: NodeId) -> u8 {
+        self.pointer_focus.multi_click.last_count_for(node)
     }
 
     #[inline]

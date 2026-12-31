@@ -21,7 +21,12 @@
     </template>
   </section>
 
-  <sparkline-card :label="sparkline_title" />
+  <ui-card :elevated="fetching">
+    <slot:title>
+      <span>실시간 스파크라인</span>
+    </slot:title>
+    <sparkline-card :label="sparkline_title" />
+  </ui-card>
 
   <output class="console" d:text="[컨트롤 #1] 클릭 이벤트 메시지 출력">
     {{ output_message }}

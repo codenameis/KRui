@@ -128,6 +128,15 @@ pub(super) fn dispatch_managed_window_event(mw: &mut ManagedWindow, event: Windo
             drop(mw.poll_and_absorb(Instant::now()));
             mw.sync_and_redraw();
         }
+        WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+            mw.flush_pending_pointer_input();
+            drop(mw.dispatch_input(crate::input_translate::key_up(
+                key_info_from_winit(&event),
+                mw.mods,
+            )));
+            drop(mw.poll_and_absorb(Instant::now()));
+            mw.sync_and_redraw();
+        }
         WindowEvent::ThemeChanged(theme) => {
             let scheme = map_winit_theme(theme);
             mw.session.app_mut().configure(HostEnvPatch {

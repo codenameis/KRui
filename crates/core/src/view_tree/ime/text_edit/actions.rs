@@ -5,6 +5,9 @@ use crate::view_tree::grapheme::{
     snap_char_to_grapheme_boundary,
 };
 use crate::view_tree::node::is_node_text_selectable;
+use crate::view_tree::style_bridge::semantic_visibility::{
+    is_node_a11y_visible, is_node_within_active_modal,
+};
 use crate::view_tree::{NodeId, ViewTree};
 use krui_a11y::SemanticRole;
 use krui_signals::batch;
@@ -28,6 +31,32 @@ impl ViewTree {
             return false;
         };
         let edit = inner.ensure_text_edit(nid);
+        edit.selection_anchor_char_idx = Some(0);
+        edit.cursor_char_idx = char_count;
+        edit.needs_caret_scroll = true;
+        inner.mark_dirty();
+        true
+    }
+
+    /// Selects all text inside a specific selectable `node_id` (used by `NodeRef::select_all`).
+    pub fn select_all_node(&mut self, node_id: NodeId) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if inner.style.needs_restyle() {
+            crate::view_tree::sync::flush_pending_restyle(&mut inner);
+        }
+        if !is_node_a11y_visible(&inner, node_id) || !is_node_within_active_modal(&inner, node_id) {
+            return false;
+        }
+        let Some(char_count) = inner.node(node_id).and_then(|node| {
+            is_node_text_selectable(node)
+                .then(|| node.text.chars().count())
+                .filter(|&len| len > 0)
+        }) else {
+            return false;
+        };
+        inner.clear_other_text_selections(Some(node_id));
+        inner.interaction.set_selection_owner(Some(node_id));
+        let edit = inner.ensure_text_edit(node_id);
         edit.selection_anchor_char_idx = Some(0);
         edit.cursor_char_idx = char_count;
         edit.needs_caret_scroll = true;
@@ -62,7 +91,13 @@ impl ViewTree {
         let focused = inner
             .a11y_engine
             .focused_id()
-            .and_then(|id| NodeId::try_from(id).ok());
+            .and_then(|id| NodeId::try_from(id).ok())
+            .filter(|&fid| {
+                inner.node(fid).is_some_and(is_node_text_selectable)
+                    && inner
+                        .text_edit(fid)
+                        .is_some_and(|e| e.selection_anchor_char_idx.is_some())
+            });
         let nid = focused.or(inner.interaction.selection_owner())?;
         let node = inner.node(nid)?;
         if node.is_secret() || !is_node_text_selectable(node) {

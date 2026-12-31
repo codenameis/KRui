@@ -32,6 +32,15 @@ impl MultiClickTracker {
         self.last_node
     }
 
+    #[inline]
+    pub(super) fn last_count_for(&self, node: NodeId) -> u8 {
+        if self.last_node == Some(node) {
+            self.count
+        } else {
+            0
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         *self = Self::default();
     }

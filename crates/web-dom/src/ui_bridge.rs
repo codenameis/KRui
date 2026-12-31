@@ -52,6 +52,62 @@ impl<'a> WebDomTreeBridge<'a> {
     }
 }
 
+struct BridgeEmitter {
+    queue: Rc<RefCell<Vec<DispatchedEvent>>>,
+    waker: Option<Arc<dyn UiWaker>>,
+    alive: Rc<std::cell::Cell<bool>>,
+    target: EventTargetId,
+}
+
+impl BridgeEmitter {
+    fn emit(&self, kind: EventKind) {
+        push_and_wake(
+            &self.queue,
+            &self.waker,
+            &self.alive,
+            DispatchedEvent {
+                target: self.target,
+                kind,
+            },
+        );
+    }
+
+    fn cloned(&self) -> Self {
+        Self {
+            queue: Rc::clone(&self.queue),
+            waker: self.waker.clone(),
+            alive: Rc::clone(&self.alive),
+            target: self.target,
+        }
+    }
+
+    fn notify(&self, kind: EventKind) -> impl Fn() + 'static {
+        let me = self.cloned();
+        move || me.emit(kind.clone())
+    }
+
+    fn text(&self, mk: fn(String) -> EventKind) -> impl Fn(String) + 'static {
+        let me = self.cloned();
+        move |val| me.emit(mk(val))
+    }
+
+    fn key(
+        &self,
+        mk: fn(krui_ui_types::KeyEvent) -> EventKind,
+    ) -> impl Fn(krui_ui_types::KeyEvent) + 'static {
+        let me = self.cloned();
+        move |ev| me.emit(mk(ev))
+    }
+
+    fn ptr(
+        &self,
+        mk: fn(krui_ui_types::PointerEvent) -> EventKind,
+    ) -> impl Fn(krui_ui_types::PointerEvent) + 'static {
+        let me = self.cloned();
+        move |ev| me.emit(mk(ev))
+    }
+}
+
 fn push_and_wake(
     queue: &Rc<RefCell<Vec<DispatchedEvent>>>,
     waker: &Option<Arc<dyn UiWaker>>,
@@ -151,51 +207,69 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
             .get(&dom_id)
             .map(|m| Rc::clone(&m.alive))
             .unwrap_or_else(|| Rc::new(std::cell::Cell::new(false)));
-        let notify = |ev: EventKind| {
-            let queue = Rc::clone(&self.events);
-            let waker = self.waker.clone();
-            let alive = Rc::clone(&alive);
-            move || {
-                push_and_wake(
-                    &queue,
-                    &waker,
-                    &alive,
-                    DispatchedEvent {
-                        target,
-                        kind: ev.clone(),
-                    },
-                )
-            }
-        };
-        let text = |mk: fn(String) -> EventKind| {
-            let queue = Rc::clone(&self.events);
-            let waker = self.waker.clone();
-            let alive = Rc::clone(&alive);
-            move |val: String| {
-                push_and_wake(
-                    &queue,
-                    &waker,
-                    &alive,
-                    DispatchedEvent {
-                        target,
-                        kind: mk(val),
-                    },
-                )
-            }
+        let emitter = BridgeEmitter {
+            queue: Rc::clone(&self.events),
+            waker: self.waker.clone(),
+            alive,
+            target,
         };
         match kind {
             UiDomEventKind::Click => self.tree.set_on_click_with_stop(
                 dom_id,
                 modifiers.stop_propagation,
-                notify(EventKind::Click),
+                emitter.notify(EventKind::Click),
             ),
-            UiDomEventKind::Input => self.tree.set_on_input(dom_id, text(EventKind::Input)),
-            UiDomEventKind::Change => self.tree.set_on_change(dom_id, text(EventKind::Change)),
-            UiDomEventKind::KeyDown => self.tree.set_on_keydown(dom_id, text(EventKind::KeyDown)),
-            UiDomEventKind::Focus => self.tree.set_on_focus(dom_id, notify(EventKind::Focus)),
-            UiDomEventKind::Blur => self.tree.set_on_blur(dom_id, notify(EventKind::Blur)),
-            UiDomEventKind::Submit => self.tree.set_on_submit(dom_id, notify(EventKind::Submit)),
-            UiDomEventKind::Reset => self.tree.set_on_reset(dom_id, notify(EventKind::Reset)),
+            UiDomEventKind::Input => self
+                .tree
+                .set_on_input(dom_id, emitter.text(EventKind::Input)),
+            UiDomEventKind::Change => self
+                .tree
+                .set_on_change(dom_id, emitter.text(EventKind::Change)),
+            UiDomEventKind::KeyDown => self
+                .tree
+                .set_on_keydown_event(dom_id, emitter.key(EventKind::KeyDown)),
+            UiDomEventKind::KeyUp => self
+                .tree
+                .set_on_keyup_event(dom_id, emitter.key(EventKind::KeyUp)),
+            UiDomEventKind::Focus => self
+                .tree
+                .set_on_focus(dom_id, emitter.notify(EventKind::Focus)),
+            UiDomEventKind::Blur => self
+                .tree
+                .set_on_blur(dom_id, emitter.notify(EventKind::Blur)),
+            UiDomEventKind::Submit => self
+                .tree
+                .set_on_submit(dom_id, emitter.notify(EventKind::Submit)),
+            UiDomEventKind::Reset => self
+                .tree
+                .set_on_reset(dom_id, emitter.notify(EventKind::Reset)),
+            UiDomEventKind::PointerDown => self
+                .tree
+                .set_on_pointer_down(dom_id, emitter.ptr(EventKind::PointerDown)),
+            UiDomEventKind::PointerMove => self
+                .tree
+                .set_on_pointer_move(dom_id, emitter.ptr(EventKind::PointerMove)),
+            UiDomEventKind::PointerUp => self
+                .tree
+                .set_on_pointer_up(dom_id, emitter.ptr(EventKind::PointerUp)),
+            UiDomEventKind::PointerCancel => self
+                .tree
+                .set_on_pointer_cancel(dom_id, emitter.ptr(EventKind::PointerCancel)),
+            UiDomEventKind::DblClick => self
+                .tree
+                .set_on_dblclick(dom_id, emitter.ptr(EventKind::DblClick)),
+            UiDomEventKind::ContextMenu => self.tree.set_on_context_menu_with_prevent(
+                dom_id,
+                modifiers.prevent_default,
+                emitter.ptr(EventKind::ContextMenu),
+            ),
+            UiDomEventKind::Wheel => {
+                let prevent = modifiers.prevent_default;
+                self.tree.set_on_wheel(dom_id, move |ev| {
+                    emitter.emit(EventKind::Wheel(ev));
+                    prevent
+                });
+            }
         }
     }
 
@@ -222,6 +296,12 @@ impl RetainedTreeBridge for WebDomTreeBridge<'_> {
         self.tree
             .instantiate_static(parent.map(to_dom_id), template_id)
             .map(to_bridge_id)
+    }
+
+    fn execute_node_command(&mut self, node: BridgeNodeId, cmd: krui_ui_types::NodeCommand) {
+        let dom_id = to_dom_id(node);
+        self.tree
+            .run_backend_unborrowed(|backend| backend.execute_node_command(dom_id, cmd));
     }
 }
 

@@ -2,8 +2,8 @@
 
 use krui_style::ColorSchemePreference;
 use krui_ui_types::{
-    CanvasCommand, LongPressEvent, PinchEvent, PointerEvent, Size, SvgVectorTemplate, SwipeEvent,
-    WheelEvent,
+    CanvasCommand, KeyEvent, LongPressEvent, PinchEvent, PointerEvent, Size, SvgVectorTemplate,
+    SwipeEvent, WheelEvent,
 };
 use std::rc::Rc;
 
@@ -131,6 +131,8 @@ pub enum DomEventKind {
     Change,
     /// Keyboard press (`keydown`).
     KeyDown,
+    /// Keyboard release (`keyup`).
+    KeyUp,
     /// Focus gained (`focus`).
     Focus,
     /// Focus lost (`blur`).
@@ -141,8 +143,14 @@ pub enum DomEventKind {
     PointerUp,
     /// Pointer move (`pointermove`).
     PointerMove,
+    /// Pointer cancellation (`pointercancel`).
+    PointerCancel,
+    /// Double-click (`dblclick`).
+    DblClick,
     /// Context menu invocation (`contextmenu`).
     ContextMenu,
+    /// Context menu invocation (`contextmenu`) that calls `preventDefault()`.
+    ContextMenuPrevent,
     /// Wheel scroll (`wheel`, with negated Y delta matching KRui core).
     Wheel,
     /// Multi-touch / touch fling `onswipe` gesture.
@@ -166,6 +174,8 @@ pub enum DomEventCallback {
     Notify(Rc<dyn Fn()>),
     /// String payload callback (`input`, `change`, `keydown`).
     Text(Rc<dyn Fn(String)>),
+    /// Typed keyboard payload callback (`keydown`, `keyup`).
+    Key(Rc<dyn Fn(KeyEvent)>),
     /// Boolean payload callback (`checked` change on checkbox/radio).
     Bool(Rc<dyn Fn(bool)>),
     /// Pointer payload callback (`pointerdown`, `pointerup`, `pointermove`, `contextmenu`).
@@ -350,6 +360,9 @@ pub trait DomBackend {
 
     /// Replays already-recorded 2D [`CanvasCommand`]s onto `<canvas>` node `id` at logical `size`.
     fn submit_canvas_commands(&mut self, id: DomNodeId, size: Size, commands: &[CanvasCommand]);
+
+    /// Executes a turn-deferred imperative command (`focus`, `scroll_into_view`, `select_all`).
+    fn execute_node_command(&mut self, _id: DomNodeId, _cmd: krui_ui_types::NodeCommand) {}
 
     /// Returns the recorded mutation log in mock/test backends (empty on live browser backend).
     fn drain_mutations(&mut self) -> Vec<DomMutation> {

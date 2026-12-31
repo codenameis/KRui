@@ -47,7 +47,7 @@ pub use asset_loader::{
 };
 pub use bridge::{
     A11Y_ID_OFFSET, A11yId, BridgeNodeId, DispatchedEvent, EventKind, EventModifiers,
-    EventTargetId, NodeId, RetainedTreeBridge, UiDomEventKind,
+    EventTargetId, NodeCommand, NodeId, RetainedTreeBridge, UiDomEventKind,
 };
 pub use canvas_2d::{
     BatchMarker, BatchRect, BatchSegment, CanvasCommand, CanvasContext2D, CanvasDraw,
@@ -74,7 +74,7 @@ pub use ime::{
     utf8_to_utf16_offset, utf8_to_utf16_range, utf16_to_utf8_offset, utf16_to_utf8_range,
 };
 pub use input_routing::{
-    CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction, KeyInfo,
+    CalibrationPair, FocusState, FocusableCandidate, ImeFocusMode, KeyAction, KeyEvent, KeyInfo,
     SpatialNavDirection, TouchCalibrationMatrix, TouchPhaseKind, ViewportInsets,
     next_spatial_focus, normalize_keydown_key,
 };

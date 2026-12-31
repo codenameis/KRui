@@ -97,6 +97,28 @@ pub(super) fn emit_if_node(
         &then_blk.clear_emits,
         &else_blk.clear_emits,
     ));
+    out.flush_cmds.push(emit_if_dispatch(
+        &ids,
+        state_ts,
+        &then_blk.flush_cmds,
+        &else_blk.flush_cmds,
+    ));
+    if !then_blk.slot_lookup.is_empty() || !else_blk.slot_lookup.is_empty() {
+        let (enum_id, branch_f, branch_var) = (&ids.enum_id, &ids.branch_f, &ids.branch_var);
+        let (tsl, esl) = (&then_blk.slot_lookup, &else_blk.slot_lookup);
+        let else_arm = if ids.has_else {
+            quote! { #enum_id::Else(#branch_var) => { #(#esl)* } }
+        } else {
+            quote! {}
+        };
+        out.slot_lookup.push(quote! {
+            match &#state_ts.#branch_f {
+                #enum_id::Empty => {}
+                #enum_id::Then(#branch_var) => { #(#tsl)* }
+                #else_arm
+            }
+        });
+    }
     let full_unmount = emit_if_teardown(
         &ids,
         quote! { #state_ts.#branch_f },
@@ -182,7 +204,7 @@ fn register_if_types(
     });
 }
 
-fn collect_where_bounds(lists: &[&[TemplateNode]]) -> Vec<TokenStream> {
+pub(super) fn collect_where_bounds(lists: &[&[TemplateNode]]) -> Vec<TokenStream> {
     let mut tags = BTreeSet::new();
     for list in lists {
         collect_child_tags(list, &mut tags);
@@ -195,7 +217,7 @@ fn collect_where_bounds(lists: &[&[TemplateNode]]) -> Vec<TokenStream> {
         .collect()
 }
 
-fn push_branch_struct(
+pub(super) fn push_branch_struct(
     ctx: &mut CodegenCtx<'_>,
     ident: &syn::Ident,
     where_bounds: &[TokenStream],

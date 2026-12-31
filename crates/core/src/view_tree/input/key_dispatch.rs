@@ -50,55 +50,123 @@ impl ViewTree {
         new_focus
     }
 
+    /// Attaches a typed `keydown` event listener (`Fn(KeyEvent)`) to `node_id`.
+    pub fn set_on_keydown_event(
+        &mut self,
+        node_id: NodeId,
+        callback: impl Fn(krui_ui_types::KeyEvent) + 'static,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_some() {
+            inner.ensure_listeners(node_id).on_keydown_event = Some(Rc::new(callback));
+        }
+    }
+
+    /// Attaches a typed `keyup` event listener (`Fn(KeyEvent)`) to `node_id`.
+    pub fn set_on_keyup_event(
+        &mut self,
+        node_id: NodeId,
+        callback: impl Fn(krui_ui_types::KeyEvent) + 'static,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.node(node_id).is_some() {
+            inner.ensure_listeners(node_id).on_keyup = Some(Rc::new(callback));
+        }
+    }
+
     /// Dispatches a `keydown` event with key name `key` to the focused node and bubbles to root
     /// (stopping at active modal boundaries), or to the root/modal when unfocused (`E2`).
     pub fn dispatch_key_down(&mut self, key: &str) -> bool {
+        self.dispatch_key_down_with_mods(key, Mods::NONE, false)
+    }
+
+    /// Dispatches a `keydown` event carrying modifier keys and repeat state to focused/bubbled nodes.
+    pub fn dispatch_key_down_with_mods(&mut self, key: &str, mods: Mods, repeat: bool) -> bool {
+        type KeyDownHandlerPair = (
+            Option<Rc<dyn Fn(String)>>,
+            Option<Rc<dyn Fn(krui_ui_types::KeyEvent)>>,
+        );
         let Some(norm_key) = krui_ui_types::normalize_keydown_key(key) else {
             return false;
         };
-        let handlers: Vec<Rc<dyn Fn(String)>> = {
+        let handlers: Vec<KeyDownHandlerPair> = {
             let inner = self.inner.borrow();
-            let modal = crate::view_tree::semantics::active_modal_dialog(&inner);
-            let focused_nid = inner
-                .a11y_engine
-                .focused_id()
-                .and_then(|id| NodeId::try_from(id).ok())
-                .filter(|&nid| {
-                    modal.is_none()
-                        || crate::view_tree::semantics::is_node_within_active_modal(&inner, nid)
-                });
-            let mut chain = Vec::new();
-            if let Some(start) = focused_nid {
-                let mut cur = Some(start);
-                while let Some(nid) = cur {
-                    let Some(node) = inner.node(nid) else {
-                        break;
-                    };
-                    if !node.is_disabled()
-                        && let Some(cb) = inner.listeners(nid).and_then(|l| l.on_keydown.clone())
-                    {
-                        chain.push(cb);
+            collect_key_target_chain(&inner)
+                .into_iter()
+                .filter_map(|nid| {
+                    let l = inner.listeners(nid)?;
+                    if l.on_keydown.is_none() && l.on_keydown_event.is_none() {
+                        None
+                    } else {
+                        Some((l.on_keydown.clone(), l.on_keydown_event.clone()))
                     }
-                    if modal == Some(nid) {
-                        break;
-                    }
-                    cur = node.parent;
-                }
-            } else if let Some(rid) = modal.or_else(|| inner.dom.roots().first().copied())
-                && inner.node(rid).is_some_and(|n| !n.is_disabled())
-                && let Some(cb) = inner.listeners(rid).and_then(|l| l.on_keydown.clone())
-            {
-                chain.push(cb);
-            }
-            chain
+                })
+                .collect()
         };
         let mut prevented = false;
-        for handler in handlers {
-            let k = norm_key.clone();
-            let (_, flag_prevented) = scope_prevent_default_key(|| batch(|| handler(k)));
+        for (legacy_cb, typed_cb) in handlers {
+            let ev = krui_ui_types::KeyEvent {
+                key: norm_key.clone(),
+                mods,
+                repeat,
+            };
+            let (_, flag_prevented) = scope_prevent_default_key(|| {
+                batch(|| {
+                    if let Some(cb) = legacy_cb {
+                        cb(norm_key.clone());
+                    }
+                    if let Some(cb) = typed_cb {
+                        cb(ev);
+                    }
+                })
+            });
             prevented |= flag_prevented;
         }
         prevented
+    }
+
+    fn has_active_non_secret_ime_preedit(&self) -> bool {
+        let is_password = self
+            .with_focused_node(|n| Some(n.is_secret() || n.role == SemanticRole::PasswordInput))
+            .unwrap_or(false);
+        !is_password && self.has_active_ime_preedit()
+    }
+
+    /// Dispatches a `keyup` event from host input, suppressing key releases during active IME preedit.
+    pub fn dispatch_routed_key_up(&mut self, key_info: &KeyInfo, mods: Mods) -> bool {
+        if self.has_active_non_secret_ime_preedit() {
+            return false;
+        }
+        let key_name = key_name_for_keydown(key_info);
+        !key_name.is_empty() && self.dispatch_key_up_with_mods(&key_name, mods)
+    }
+
+    /// Dispatches a `keyup` event carrying modifier keys to the focused node and bubbles to root.
+    pub fn dispatch_key_up_with_mods(&mut self, key: &str, mods: Mods) -> bool {
+        if self.has_active_non_secret_ime_preedit() {
+            return false;
+        }
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(key) else {
+            return false;
+        };
+        let handlers: Vec<Rc<dyn Fn(krui_ui_types::KeyEvent)>> = {
+            let inner = self.inner.borrow();
+            collect_key_target_chain(&inner)
+                .into_iter()
+                .filter_map(|nid| inner.listeners(nid).and_then(|l| l.on_keyup.clone()))
+                .collect()
+        };
+        let mut dispatched = false;
+        for handler in handlers {
+            let ev = krui_ui_types::KeyEvent {
+                key: norm_key.clone(),
+                mods,
+                repeat: false,
+            };
+            batch(|| handler(ev));
+            dispatched = true;
+        }
+        dispatched
     }
 
     /// Activates (`Enter` / `Space`) the currently focused widget (Section 5).
@@ -186,14 +254,11 @@ impl ViewTree {
         mods: Mods,
         repeat: bool,
     ) -> KeyAction {
-        let is_password = self
-            .with_focused_node(|n| Some(n.is_secret() || n.role == SemanticRole::PasswordInput))
-            .unwrap_or(false);
-        if !is_password && self.has_active_ime_preedit() {
+        if self.has_active_non_secret_ime_preedit() {
             return KeyAction::None;
         }
         let key_name = key_name_for_keydown(key_info);
-        if !key_name.is_empty() && self.dispatch_key_down(&key_name) {
+        if !key_name.is_empty() && self.dispatch_key_down_with_mods(&key_name, mods, repeat) {
             return KeyAction::None;
         }
         if matches!(key_info, KeyInfo::Escape) && self.exit_pointer_lock() {
@@ -229,6 +294,9 @@ impl ViewTree {
                 .and_then(|nid| inner.text_edit(nid))
                 .is_some_and(|e| e.ime_state.enabled)
         };
+        let is_password = self
+            .with_focused_node(|n| Some(n.is_secret() || n.role == SemanticRole::PasswordInput))
+            .unwrap_or(false);
         let ime = if !is_password && self.has_active_ime_preedit() {
             crate::view_tree::ImeFocusMode::Composing
         } else if !is_password && focused_ime_enabled {
@@ -242,6 +310,38 @@ impl ViewTree {
         };
         route_key_with_repeat(key_info, mods, &focus_state, repeat)
     }
+}
+
+fn collect_key_target_chain(inner: &ViewTreeInner) -> Vec<NodeId> {
+    let modal = crate::view_tree::semantics::active_modal_dialog(inner);
+    let focused_nid = inner
+        .a11y_engine
+        .focused_id()
+        .and_then(|id| NodeId::try_from(id).ok())
+        .filter(|&nid| {
+            modal.is_none() || crate::view_tree::semantics::is_node_within_active_modal(inner, nid)
+        });
+    let mut chain = Vec::new();
+    if let Some(start) = focused_nid {
+        let mut cur = Some(start);
+        while let Some(nid) = cur {
+            let Some(node) = inner.node(nid) else {
+                break;
+            };
+            if !node.is_disabled() {
+                chain.push(nid);
+            }
+            if modal == Some(nid) {
+                break;
+            }
+            cur = node.parent;
+        }
+    } else if let Some(rid) = modal.or_else(|| inner.dom.roots().first().copied())
+        && inner.node(rid).is_some_and(|n| !n.is_disabled())
+    {
+        chain.push(rid);
+    }
+    chain
 }
 
 fn arrow_control_key_action(key_info: &KeyInfo) -> Option<KeyAction> {

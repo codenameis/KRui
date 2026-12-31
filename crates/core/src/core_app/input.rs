@@ -64,6 +64,10 @@ pub(super) fn dispatch_host_input(app: &mut CoreApp, event: HostInputEvent) -> b
             let action = app.tree.dispatch_routed_key(&info, mods, repeat);
             apply_key_action(&mut app.tree, &mut app.pending.clipboard, action)
         }),
+        HostInputEvent::KeyUp { info, mods } => app
+            .lifecycle
+            .session
+            .enter(|| app.tree.dispatch_routed_key_up(&info, mods)),
         HostInputEvent::ClipboardPaste(text) => {
             !text.is_empty()
                 && app

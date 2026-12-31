@@ -13,7 +13,11 @@ pub(super) fn collect_child_tags(nodes: &[TemplateNode], out: &mut BTreeSet<Stri
             TemplateNode::Element(el) => collect_child_tags(&el.children, out),
             TemplateNode::Component(comp) => {
                 out.insert(comp.kebab_tag.clone());
+                for (_, slot_nodes) in &comp.slots {
+                    collect_child_tags(slot_nodes, out);
+                }
             }
+            TemplateNode::Slot { .. } => {}
             TemplateNode::If {
                 then_children,
                 else_children,
@@ -143,23 +147,89 @@ pub(super) fn emit_text_format(
     (quote! { ::std::format!(#fmt_str, #(#args),*) }, true)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EventPayloadKind {
+    None,
+    StringValue,
+    Key,
+    Pointer,
+    Wheel,
+}
+
 pub(super) struct HtmlEventSpec {
     pub(super) event_kind_variant: syn::Ident,
     pub(super) payload_variant: syn::Ident,
-    pub(super) has_string_payload: bool,
+    pub(super) payload_kind: EventPayloadKind,
     pub(super) allows_stop: bool,
+    pub(super) allows_prevent: bool,
 }
 
 pub(super) fn parse_html_event_spec(name: &str, span: Span) -> syn::Result<HtmlEventSpec> {
-    let (ek, pv, has_str, allows_stop) = match name {
-        "click" => ("Click", "Click", false, true),
-        "input" => ("Input", "Input", true, false),
-        "change" => ("Change", "Change", true, false),
-        "keydown" => ("KeyDown", "KeyDown", true, false),
-        "focus" => ("Focus", "Focus", false, false),
-        "blur" => ("Blur", "Blur", false, false),
-        "submit" => ("Submit", "Submit", false, false),
-        "reset" => ("Reset", "Reset", false, false),
+    let (ek, pv, payload_kind, allows_stop, allows_prevent) = match name {
+        "click" => ("Click", "Click", EventPayloadKind::None, true, false),
+        "input" => (
+            "Input",
+            "Input",
+            EventPayloadKind::StringValue,
+            false,
+            false,
+        ),
+        "change" => (
+            "Change",
+            "Change",
+            EventPayloadKind::StringValue,
+            false,
+            false,
+        ),
+        "keydown" => ("KeyDown", "KeyDown", EventPayloadKind::Key, false, false),
+        "keyup" => ("KeyUp", "KeyUp", EventPayloadKind::Key, false, false),
+        "focus" => ("Focus", "Focus", EventPayloadKind::None, false, false),
+        "blur" => ("Blur", "Blur", EventPayloadKind::None, false, false),
+        "submit" => ("Submit", "Submit", EventPayloadKind::None, false, false),
+        "reset" => ("Reset", "Reset", EventPayloadKind::None, false, false),
+        "pointerdown" => (
+            "PointerDown",
+            "PointerDown",
+            EventPayloadKind::Pointer,
+            false,
+            false,
+        ),
+        "pointermove" => (
+            "PointerMove",
+            "PointerMove",
+            EventPayloadKind::Pointer,
+            false,
+            false,
+        ),
+        "pointerup" => (
+            "PointerUp",
+            "PointerUp",
+            EventPayloadKind::Pointer,
+            false,
+            false,
+        ),
+        "pointercancel" => (
+            "PointerCancel",
+            "PointerCancel",
+            EventPayloadKind::Pointer,
+            false,
+            false,
+        ),
+        "dblclick" => (
+            "DblClick",
+            "DblClick",
+            EventPayloadKind::Pointer,
+            false,
+            false,
+        ),
+        "contextmenu" => (
+            "ContextMenu",
+            "ContextMenu",
+            EventPayloadKind::Pointer,
+            false,
+            true,
+        ),
+        "wheel" => ("Wheel", "Wheel", EventPayloadKind::Wheel, false, true),
         _ => {
             return Err(syn::Error::new(
                 span,
@@ -170,8 +240,9 @@ pub(super) fn parse_html_event_spec(name: &str, span: Span) -> syn::Result<HtmlE
     Ok(HtmlEventSpec {
         event_kind_variant: format_ident!("{ek}"),
         payload_variant: format_ident!("{pv}"),
-        has_string_payload: has_str,
+        payload_kind,
         allows_stop,
+        allows_prevent,
     })
 }
 

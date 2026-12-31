@@ -352,6 +352,22 @@ fn rejects_widget_view_boundary_violations() {
         true,
         &["Provide<(dyn SubSvc + 'static)>"],
     );
+    assert_case(
+        "launch_view_with_emit",
+        &[
+            (
+                "src/main.rs",
+                "mod bad_root;\nfn main() { ::krui::launch::<bad_root::BadRoot, _>(()); }",
+            ),
+            (
+                "src/bad_root.rs",
+                "use ui::{Emit, View};\n#[derive(View)]\npub struct BadRoot { done: Emit<u64> }",
+            ),
+            ("src/bad_root.htmlx", "<section></section>"),
+        ],
+        true,
+        &["ViewRoot", "Emit<T>"],
+    );
 }
 
 #[test]
@@ -413,5 +429,198 @@ fn rejects_component_file_layout_violations() {
             "missing required sibling template",
             ".krui` fallback is forbidden",
         ],
+    );
+}
+
+#[test]
+fn rejects_slot_name_and_declaration_violations() {
+    assert_case(
+        "slot_name_typo",
+        &[
+            ("src/lib.rs", "pub mod ui_card;\npub mod host;"),
+            (
+                "src/ui_card.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct UiCard {}",
+            ),
+            (
+                "src/ui_card.htmlx",
+                "<div><slot name=\"title\" /><slot /></div>",
+            ),
+            (
+                "src/host.rs",
+                "use crate::ui_card::UiCard;\nuse ui::View;\n#[derive(View)]\npub struct Host {}",
+            ),
+            (
+                "src/host.htmlx",
+                "<div><ui-card><slot:titl><h2>Hi</h2></slot:titl></ui-card></div>",
+            ),
+        ],
+        false,
+        &["__ui_slot_named_titl"],
+    );
+    assert_case(
+        "slot_missing_default",
+        &[
+            ("src/lib.rs", "pub mod plain_chip;\npub mod host;"),
+            (
+                "src/plain_chip.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct PlainChip {}",
+            ),
+            ("src/plain_chip.htmlx", "<span>ok</span>"),
+            (
+                "src/host.rs",
+                "use crate::plain_chip::PlainChip;\nuse ui::View;\n#[derive(View)]\npub struct Host {}",
+            ),
+            (
+                "src/host.htmlx",
+                "<div><plain-chip><p>body</p></plain-chip></div>",
+            ),
+        ],
+        false,
+        &["__ui_slot_default"],
+    );
+    assert_case(
+        "slot_duplicate_declaration",
+        &[
+            ("src/lib.rs", "pub mod bad_card;"),
+            (
+                "src/bad_card.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct BadCard {}",
+            ),
+            (
+                "src/bad_card.htmlx",
+                "<div><slot name=\"title\" /><slot name=\"title\" /></div>",
+            ),
+        ],
+        false,
+        &["duplicate slot declaration"],
+    );
+    assert_case(
+        "slot_inside_each_rejected",
+        &[
+            ("src/lib.rs", "pub mod bad;"),
+            (
+                "src/bad.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct Bad { items: Vec<u64> }",
+            ),
+            (
+                "src/bad.htmlx",
+                "<ul><template each=\"x in items\" key=\"x\"><li><slot /></li></template></ul>",
+            ),
+        ],
+        false,
+        &["cannot appear inside `<template each>`"],
+    );
+}
+
+#[test]
+fn rejects_slot_fill_and_boundary_violations() {
+    assert_case(
+        "slot_duplicate_fill",
+        &[
+            ("src/lib.rs", "pub mod ui_card;\npub mod host;"),
+            (
+                "src/ui_card.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct UiCard {}",
+            ),
+            ("src/ui_card.htmlx", "<div><slot name=\"title\" /></div>"),
+            (
+                "src/host.rs",
+                "use crate::ui_card::UiCard;\nuse ui::View;\n#[derive(View)]\npub struct Host {}",
+            ),
+            (
+                "src/host.htmlx",
+                "<div><ui-card><slot:title>A</slot:title><slot:title>B</slot:title></ui-card></div>",
+            ),
+        ],
+        false,
+        &["duplicate `<slot:title>` fill"],
+    );
+    assert_case(
+        "slot_empty_fill",
+        &[
+            ("src/lib.rs", "pub mod ui_card;\npub mod host;"),
+            (
+                "src/ui_card.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct UiCard {}",
+            ),
+            ("src/ui_card.htmlx", "<div><slot name=\"title\" /></div>"),
+            (
+                "src/host.rs",
+                "use crate::ui_card::UiCard;\nuse ui::View;\n#[derive(View)]\npub struct Host {}",
+            ),
+            (
+                "src/host.htmlx",
+                "<div><ui-card><slot:title></slot:title></ui-card></div>",
+            ),
+        ],
+        false,
+        &["cannot be empty"],
+    );
+    assert_case(
+        "slot_fill_outside_component",
+        &[
+            ("src/lib.rs", "pub mod bad;"),
+            (
+                "src/bad.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct Bad {}",
+            ),
+            (
+                "src/bad.htmlx",
+                "<div><slot:title><h2>Hi</h2></slot:title></div>",
+            ),
+        ],
+        false,
+        &["only valid as a direct child of a custom component"],
+    );
+    assert_case(
+        "slot_legacy_attr_rejected",
+        &[
+            ("src/lib.rs", "pub mod ui_card;\npub mod host;"),
+            (
+                "src/ui_card.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct UiCard {}",
+            ),
+            ("src/ui_card.htmlx", "<div><slot name=\"title\" /></div>"),
+            (
+                "src/host.rs",
+                "use crate::ui_card::UiCard;\nuse ui::View;\n#[derive(View)]\npub struct Host {}",
+            ),
+            (
+                "src/host.htmlx",
+                "<div><ui-card><h2 slot=\"title\">Hi</h2></ui-card></div>",
+            ),
+        ],
+        false,
+        &["<slot:NAME>"],
+    );
+    assert_case(
+        "widget_slotting_view_rejected",
+        &[
+            (
+                "src/lib.rs",
+                "pub mod ui_card;\npub mod inner_view;\npub mod bad_widget;",
+            ),
+            (
+                "src/ui_card.rs",
+                "use ui::Widget;\n#[derive(Widget)]\npub struct UiCard {}",
+            ),
+            ("src/ui_card.htmlx", "<div><slot /></div>"),
+            (
+                "src/inner_view.rs",
+                "use ui::View;\n#[derive(View)]\npub struct InnerView {}",
+            ),
+            ("src/inner_view.htmlx", "<span>v</span>"),
+            (
+                "src/bad_widget.rs",
+                "use crate::inner_view::InnerView;\nuse crate::ui_card::UiCard;\nuse ui::Widget;\n#[derive(Widget)]\npub struct BadWidget {}",
+            ),
+            (
+                "src/bad_widget.htmlx",
+                "<div><ui-card><inner-view /></ui-card></div>",
+            ),
+        ],
+        false,
+        &["WidgetNode"],
     );
 }

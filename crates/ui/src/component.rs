@@ -10,10 +10,29 @@ use krui_ui_types::{BridgeNodeId, DispatchedEvent, RetainedTreeBridge};
 /// components are rejected at compile time across module and crate boundaries.
 pub trait WidgetNode {}
 
+/// Anchor coordinates returned by a child component exposing a `<slot />` insertion point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotAnchor {
+    pub parent: BridgeNodeId,
+    pub anchor: BridgeNodeId,
+}
+
+/// Marker trait implemented exclusively by `#[derive(View)]` components that declare zero `Emit<T>` fields.
+#[diagnostic::on_unimplemented(
+    message = "root `View` `{Self}` cannot declare `Emit<T>` fields because no parent component can receive them",
+    label = "remove `Emit<T>` fields or mount `{Self}` as a nested child View"
+)]
+pub trait RootViewHasNoEmit {}
+
 /// Marker trait implemented exclusively by `#[derive(View)]` components.
 ///
-/// Required by `krui::launch::<RootView, _>(app)` so standalone `Widget`s cannot become app roots.
-pub trait ViewRoot<Ctx>: ComponentInstance<Ctx> {}
+/// Required by `krui::launch::<RootView, _>(app)` so standalone `Widget`s and emitting child `View`s
+/// cannot become app roots.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be mounted as a root `View` (must be `#[derive(View)]` with zero `Emit<T>` fields)",
+    label = "use a `#[derive(View)]` without `Emit<T>` fields as the application root"
+)]
+pub trait ViewRoot<Ctx>: ComponentInstance<Ctx> + RootViewHasNoEmit {}
 
 /// Hidden convention marker discouraging accidental direct calls to generated
 /// `__ui_set_prop_*` / `__ui_drain_emit_*` glue outside `ui-macros` expansion.
@@ -27,6 +46,62 @@ pub struct PortAccessToken(());
 #[must_use]
 pub const fn __port_token() -> PortAccessToken {
     PortAccessToken(())
+}
+
+/// Strictly restricts `.htmlx` `bind:value` to `String` fields without `#[allow(clippy::ptr_arg)]`.
+#[doc(hidden)]
+pub trait BindValueField {
+    fn as_bind_value(&self) -> &str;
+}
+
+impl BindValueField for String {
+    #[inline]
+    fn as_bind_value(&self) -> &str {
+        self.as_str()
+    }
+}
+
+/// Strictly restricts `.htmlx` `bind:checked` to `bool` fields.
+#[doc(hidden)]
+pub trait BindCheckedField {
+    fn as_bind_checked(&self) -> bool;
+}
+
+impl BindCheckedField for bool {
+    #[inline]
+    fn as_bind_checked(&self) -> bool {
+        *self
+    }
+}
+
+/// Borrows a `String` field for `.htmlx` `bind:value` reconciliation.
+#[doc(hidden)]
+#[inline]
+#[must_use]
+pub fn __bind_value_str<T: BindValueField>(value: &T) -> &str {
+    value.as_bind_value()
+}
+
+/// Assigns an incoming DOM input value back into a bound `String` field.
+#[doc(hidden)]
+#[inline]
+pub fn __assign_bind_value(slot: &mut String, next: String) {
+    *slot = next;
+}
+
+/// Reads a `bool` field for `.htmlx` `bind:checked` reconciliation.
+#[doc(hidden)]
+#[inline]
+#[must_use]
+pub fn __bind_checked_bool<T: BindCheckedField>(checked: &T) -> bool {
+    checked.as_bind_checked()
+}
+
+/// Assigns an incoming DOM checkbox toggle payload (`"true"` / `"false"`) into a bound `bool`.
+#[doc(hidden)]
+#[inline]
+pub fn __assign_bind_checked(slot: &mut bool, raw: &str) {
+    *slot = raw == "true";
 }
 
 /// Converts a bound `.htmlx` attribute value into `Some(value)` (set) or `None` (remove).
@@ -168,6 +243,20 @@ pub trait ComponentInstance<Ctx>: Sized + 'static {
 
     /// Unmounts owned DOM nodes and drops the component instance (cancelling any active `Job`).
     fn unmount(self, state: Self::MountState, tree: &mut dyn RetainedTreeBridge);
+
+    /// Drains queued [`crate::NodeRef`] commands after reconciliation (`Step 3.5`).
+    fn flush_node_commands(
+        &mut self,
+        _state: &mut Self::MountState,
+        _tree: &mut dyn RetainedTreeBridge,
+    ) {
+    }
+
+    /// Returns the currently mounted insertion anchor for `slot_name` (`""` for default `<slot />`).
+    #[doc(hidden)]
+    fn __slot_anchor(_state: &Self::MountState, _slot_name: &str) -> Option<SlotAnchor> {
+        None
+    }
 }
 
 /// Combines static class names, active local `:class.*` toggles, and parent external classes

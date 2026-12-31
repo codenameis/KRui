@@ -3,13 +3,20 @@
 mod reader;
 mod rules;
 
-pub(crate) use rules::{EventBinding, ParsedAttrs, is_standard_html_tag, is_valid_custom_tag};
+pub(crate) use rules::{
+    EventArg, EventBinding, ParsedAttrs, TwoWayBindKind, is_standard_html_tag, is_valid_custom_tag,
+    is_valid_slot_name,
+};
 
 use crate::expr_parse::{Expr, parse_expr};
 use crate::struct_analyze::ComponentSpec;
 use proc_macro2::Span;
 use reader::{HtmlxReader, RawNode};
-use rules::{RawAttr, classify_attrs, is_ident, validate_design_attr, validate_tag_name};
+use rules::{
+    RawAttr, classify_attrs, is_ident, validate_design_attr, validate_element_node_ref,
+    validate_element_two_way_binds, validate_tag_name,
+};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 pub(crate) enum TextPart {
@@ -29,12 +36,22 @@ pub(crate) struct ElementIr {
 pub(crate) struct ComponentIr {
     pub(crate) kebab_tag: String,
     pub(crate) attrs: ParsedAttrs,
+    pub(crate) slots: Vec<(Option<String>, Vec<TemplateNode>)>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ParsedTemplate {
+    pub(crate) root: ElementIr,
+    pub(crate) declared_slots: BTreeSet<Option<String>>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum TemplateNode {
     Element(ElementIr),
     Component(ComponentIr),
+    Slot {
+        name: Option<String>,
+    },
     If {
         cond: Expr,
         then_children: Vec<TemplateNode>,
@@ -50,7 +67,11 @@ pub(crate) enum TemplateNode {
     Text(Vec<TextPart>),
 }
 
-pub(crate) fn parse_htmlx(src: &str, span: Span, spec: &ComponentSpec) -> syn::Result<ElementIr> {
+pub(crate) fn parse_htmlx(
+    src: &str,
+    span: Span,
+    spec: &ComponentSpec,
+) -> syn::Result<ParsedTemplate> {
     let mut parser = HtmlxReader::new(src, span);
     let raw_nodes = parser.parse_children(None)?;
     let significant: Vec<RawNode> = raw_nodes
@@ -74,24 +95,41 @@ pub(crate) fn parse_htmlx(src: &str, span: Span, spec: &ComponentSpec) -> syn::R
             "`.htmlx` top-level root must be a standard HTML5 element, not text",
         ));
     };
+    if tag == "slot" || tag.starts_with("slot:") {
+        return Err(syn::Error::new(
+            span,
+            format!("`<{tag}>` cannot be the top-level root element of an `.htmlx` file"),
+        ));
+    }
     let _is_custom = validate_tag_name(tag, true, span)?;
     let parsed_attrs = classify_attrs(attrs, false, span, spec, &[])?;
-    let mut ir_children = lower_children(children, span, spec, &[])?;
+    validate_element_two_way_binds(tag, &parsed_attrs, span)?;
+    let mut used_refs = BTreeSet::new();
+    validate_element_node_ref(&parsed_attrs, false, &mut used_refs, span)?;
+    let mut declared_slots = BTreeSet::new();
+    let mut ctx = LowerCtx {
+        span,
+        spec,
+        loop_vars: &[],
+        declared_slots: &mut declared_slots,
+        used_refs: &mut used_refs,
+        in_each: false,
+    };
+    let mut ir_children = lower_children(children, &mut ctx)?;
     let inline_text = try_collapse_text_only(&mut ir_children);
-    Ok(ElementIr {
-        tag: tag.clone(),
-        attrs: parsed_attrs,
-        inline_text,
-        children: ir_children,
+    Ok(ParsedTemplate {
+        root: ElementIr {
+            tag: tag.clone(),
+            attrs: parsed_attrs,
+            inline_text,
+            children: ir_children,
+        },
+        declared_slots,
     })
 }
 
-fn lower_children(
-    raw: &[RawNode],
-    span: Span,
-    spec: &ComponentSpec,
-    loop_vars: &[String],
-) -> syn::Result<Vec<TemplateNode>> {
+fn lower_children(raw: &[RawNode], ctx: &mut LowerCtx<'_>) -> syn::Result<Vec<TemplateNode>> {
+    let (span, spec, loop_vars) = (ctx.span, ctx.spec, ctx.loop_vars);
     let mut out = Vec::new();
     let mut i = 0_usize;
     while i < raw.len() {
@@ -115,12 +153,7 @@ fn lower_children(
                 attrs,
                 children,
             } if tag == "template" => {
-                let ctx = LowerCtx {
-                    span,
-                    spec,
-                    loop_vars,
-                };
-                let (node, next_i) = lower_template_node(raw, i, attrs, children, &ctx)?;
+                let (node, next_i) = lower_template_node(raw, i, attrs, children, ctx)?;
                 out.push(node);
                 i = next_i;
             }
@@ -128,10 +161,31 @@ fn lower_children(
                 tag,
                 attrs,
                 children,
-            } => {
-                out.push(lower_element_node(
-                    tag, attrs, children, span, spec, loop_vars,
+            } if tag == "slot" => {
+                out.push(lower_slot_declaration(
+                    attrs,
+                    children,
+                    span,
+                    ctx.declared_slots,
+                    ctx.in_each,
                 )?);
+                i += 1;
+            }
+            RawNode::Element { tag, .. } if tag.starts_with("slot:") => {
+                let sname = &tag["slot:".len()..];
+                return Err(syn::Error::new(
+                    span,
+                    format!(
+                        "`<{tag}>` is a slot fill and is only valid as a direct child of a custom component; to declare a named slot use `<slot name=\"{sname}\" />`"
+                    ),
+                ));
+            }
+            RawNode::Element {
+                tag,
+                attrs,
+                children,
+            } => {
+                out.push(lower_element_node(tag, attrs, children, ctx)?);
                 i += 1;
             }
         }
@@ -139,10 +193,74 @@ fn lower_children(
     Ok(out)
 }
 
+fn lower_slot_declaration(
+    attrs: &[RawAttr],
+    children: &[RawNode],
+    span: Span,
+    declared_slots: &mut BTreeSet<Option<String>>,
+    in_each: bool,
+) -> syn::Result<TemplateNode> {
+    if in_each {
+        return Err(syn::Error::new(
+            span,
+            "`<slot>` cannot appear inside `<template each>`",
+        ));
+    }
+    let has_content = children
+        .iter()
+        .any(|c| !matches!(c, RawNode::Text(t) if t.trim().is_empty()));
+    if has_content {
+        return Err(syn::Error::new(
+            span,
+            "slot declaration `<slot />` cannot contain children in this revision",
+        ));
+    }
+    let name = match attrs {
+        [] => None,
+        [attr] if attr.name == "name" => {
+            let val = attr.value.as_deref().ok_or_else(|| {
+                syn::Error::new(span, "`<slot name=\"...\" />` requires a non-empty name")
+            })?;
+            if !is_valid_slot_name(val) {
+                return Err(syn::Error::new(
+                    span,
+                    format!(
+                        "invalid slot name `{val}`; use lowercase kebab-case and avoid reserved name `default`"
+                    ),
+                ));
+            }
+            Some(val.to_string())
+        }
+        [attr] if attr.name == ":name" => {
+            return Err(syn::Error::new(
+                span,
+                "dynamic `:name` is unsupported on `<slot>`; use a static `name=\"...\"`",
+            ));
+        }
+        _ => {
+            return Err(syn::Error::new(
+                span,
+                "`<slot />` accepts only an optional static `name=\"...\"` attribute",
+            ));
+        }
+    };
+    if !declared_slots.insert(name.clone()) {
+        let label = name.as_deref().unwrap_or("default");
+        return Err(syn::Error::new(
+            span,
+            format!("duplicate slot declaration `{label}` in component template"),
+        ));
+    }
+    Ok(TemplateNode::Slot { name })
+}
+
 struct LowerCtx<'a> {
     span: Span,
     spec: &'a ComponentSpec,
     loop_vars: &'a [String],
+    declared_slots: &'a mut BTreeSet<Option<String>>,
+    used_refs: &'a mut BTreeSet<String>,
+    in_each: bool,
 }
 
 fn lower_template_node(
@@ -150,7 +268,7 @@ fn lower_template_node(
     idx: usize,
     attrs: &[RawAttr],
     children: &[RawNode],
-    ctx: &LowerCtx<'_>,
+    ctx: &mut LowerCtx<'_>,
 ) -> syn::Result<(TemplateNode, usize)> {
     let (span, spec, loop_vars) = (ctx.span, ctx.spec, ctx.loop_vars);
     if has_attr(attrs, "else") || has_attr(attrs, "else-if") {
@@ -162,7 +280,7 @@ fn lower_template_node(
     if let Some(cond_raw) = attr_val(attrs, "if") {
         validate_template_attrs(attrs, "if", &["if"], false, span)?;
         let cond = parse_expr(cond_raw, span, spec, loop_vars)?;
-        let then_children = lower_children(children, span, spec, loop_vars)?;
+        let then_children = lower_children(children, ctx)?;
         let (else_children, has_else, next_idx) = parse_if_tail(raw, idx + 1, ctx)?;
         return Ok((
             TemplateNode::If {
@@ -187,7 +305,15 @@ fn lower_template_node(
         let mut inner_vars = loop_vars.to_vec();
         inner_vars.push(item_var.clone());
         let key_expr = parse_expr(key_raw, span, spec, &inner_vars)?;
-        let body = lower_children(children, span, spec, &inner_vars)?;
+        let mut inner_ctx = LowerCtx {
+            span,
+            spec,
+            loop_vars: &inner_vars,
+            declared_slots: ctx.declared_slots,
+            used_refs: ctx.used_refs,
+            in_each: true,
+        };
+        let body = lower_children(children, &mut inner_ctx)?;
         return Ok((
             TemplateNode::Each {
                 item_var,
@@ -208,40 +334,31 @@ fn lower_element_node(
     tag: &str,
     attrs: &[RawAttr],
     children: &[RawNode],
-    span: Span,
-    spec: &ComponentSpec,
-    loop_vars: &[String],
+    ctx: &mut LowerCtx<'_>,
 ) -> syn::Result<TemplateNode> {
-    let is_custom = validate_tag_name(tag, false, span)?;
-    let parsed_attrs = classify_attrs(attrs, is_custom, span, spec, loop_vars)?;
+    let is_custom = validate_tag_name(tag, false, ctx.span)?;
+    let parsed_attrs = classify_attrs(attrs, is_custom, ctx.span, ctx.spec, ctx.loop_vars)?;
     if is_custom {
         let canonical =
             crate::struct_analyze::pascal_to_kebab(&crate::struct_analyze::kebab_to_pascal(tag));
         if canonical != tag {
             return Err(syn::Error::new(
-                span,
+                ctx.span,
                 format!(
                     "custom component tag `<{tag}>` is not canonical kebab-case for its Rust type; use `<{canonical}>`"
                 ),
             ));
         }
-        let has_non_ws = children
-            .iter()
-            .any(|c| !matches!(c, RawNode::Text(t) if t.trim().is_empty()));
-        if has_non_ws {
-            return Err(syn::Error::new(
-                span,
-                format!(
-                    "custom component `<{tag}>` does not accept slot children in this revision"
-                ),
-            ));
-        }
+        let slots = lower_component_slots(tag, children, ctx)?;
         return Ok(TemplateNode::Component(ComponentIr {
             kebab_tag: tag.to_string(),
             attrs: parsed_attrs,
+            slots,
         }));
     }
-    let mut el_children = lower_children(children, span, spec, loop_vars)?;
+    validate_element_two_way_binds(tag, &parsed_attrs, ctx.span)?;
+    validate_element_node_ref(&parsed_attrs, ctx.in_each, ctx.used_refs, ctx.span)?;
+    let mut el_children = lower_children(children, ctx)?;
     let inline_text = try_collapse_text_only(&mut el_children);
     Ok(TemplateNode::Element(ElementIr {
         tag: tag.to_string(),
@@ -249,6 +366,68 @@ fn lower_element_node(
         inline_text,
         children: el_children,
     }))
+}
+
+fn lower_component_slots(
+    comp_tag: &str,
+    children: &[RawNode],
+    ctx: &mut LowerCtx<'_>,
+) -> syn::Result<Vec<(Option<String>, Vec<TemplateNode>)>> {
+    let mut slots: Vec<(Option<String>, Vec<TemplateNode>)> = Vec::new();
+    let mut seen_named = BTreeSet::new();
+    let mut default_raw: Vec<&RawNode> = Vec::new();
+    for child in children {
+        if matches!(child, RawNode::Text(t) if t.trim().is_empty()) {
+            continue;
+        }
+        if let RawNode::Element {
+            tag,
+            attrs,
+            children: fill_children,
+        } = child
+            && let Some(slot_name) = tag.strip_prefix("slot:")
+        {
+            if !is_valid_slot_name(slot_name) {
+                return Err(syn::Error::new(
+                    ctx.span,
+                    format!(
+                        "invalid slot fill `<{tag}>` on `<{comp_tag}>`; use lowercase kebab-case and avoid reserved name `default`"
+                    ),
+                ));
+            }
+            if !attrs.is_empty() {
+                return Err(syn::Error::new(
+                    ctx.span,
+                    format!("slot fill `<{tag}>` does not accept attributes"),
+                ));
+            }
+            if !seen_named.insert(slot_name.to_string()) {
+                return Err(syn::Error::new(
+                    ctx.span,
+                    format!("duplicate `<{tag}>` fill on `<{comp_tag}>`"),
+                ));
+            }
+            let has_non_ws = fill_children
+                .iter()
+                .any(|c| !matches!(c, RawNode::Text(t) if t.trim().is_empty()));
+            if !has_non_ws {
+                return Err(syn::Error::new(
+                    ctx.span,
+                    format!("slot fill `<{tag}>` inside `<{comp_tag}>` cannot be empty"),
+                ));
+            }
+            let lowered = lower_children(fill_children, ctx)?;
+            slots.push((Some(slot_name.to_string()), lowered));
+            continue;
+        }
+        default_raw.push(child);
+    }
+    if !default_raw.is_empty() {
+        let owned_default: Vec<RawNode> = default_raw.into_iter().cloned().collect();
+        let lowered = lower_children(&owned_default, ctx)?;
+        slots.push((None, lowered));
+    }
+    Ok(slots)
 }
 
 fn try_collapse_text_only(children: &mut Vec<TemplateNode>) -> Option<Vec<TextPart>> {
@@ -356,7 +535,7 @@ fn validate_template_attrs(
 fn parse_if_tail(
     raw: &[RawNode],
     start: usize,
-    ctx: &LowerCtx<'_>,
+    ctx: &mut LowerCtx<'_>,
 ) -> syn::Result<(Vec<TemplateNode>, bool, usize)> {
     let (span, spec, loop_vars) = (ctx.span, ctx.spec, ctx.loop_vars);
     match next_significant_template(raw, start) {
@@ -364,7 +543,7 @@ fn parse_if_tail(
             validate_template_attrs(ea, "else-if", &["else-if"], false, span)?;
             let elif_raw = attr_val(ea, "else-if").unwrap_or_default();
             let elif_cond = parse_expr(elif_raw, span, spec, loop_vars)?;
-            let elif_then = lower_children(ec, span, spec, loop_vars)?;
+            let elif_then = lower_children(ec, ctx)?;
             let (elif_else, elif_has_else, next_idx) = parse_if_tail(raw, ei + 1, ctx)?;
             Ok((
                 vec![TemplateNode::If {
@@ -379,7 +558,7 @@ fn parse_if_tail(
         }
         Some((ei, ea, ec)) if has_attr(ea, "else") => {
             validate_template_attrs(ea, "else", &["else"], false, span)?;
-            Ok((lower_children(ec, span, spec, loop_vars)?, true, ei + 1))
+            Ok((lower_children(ec, ctx)?, true, ei + 1))
         }
         _ => Ok((Vec::new(), false, start)),
     }
@@ -440,7 +619,17 @@ mod tests {
     #[test]
     fn rejects_non_canonical_custom_component_tag_with_guidance() {
         let spec = empty_spec();
-        let err = lower_element_node("chart-3d-card", &[], &[], Span::call_site(), &spec, &[])
+        let mut declared = BTreeSet::new();
+        let mut used_refs = BTreeSet::new();
+        let mut ctx = LowerCtx {
+            span: Span::call_site(),
+            spec: &spec,
+            loop_vars: &[],
+            declared_slots: &mut declared,
+            used_refs: &mut used_refs,
+            in_each: false,
+        };
+        let err = lower_element_node("chart-3d-card", &[], &[], &mut ctx)
             .expect_err("non-canonical tag must be rejected");
         let msg = err.to_string();
         assert!(

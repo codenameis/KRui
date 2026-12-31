@@ -125,6 +125,7 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
         let mut root = V::create(ctx, owner_id, &self.runtime);
         let mut state = root.mount(owner_id, bridge, None, ctx, &self.runtime);
         root.reconcile(&mut state, bridge, ctx, &self.runtime);
+        root.flush_node_commands(&mut state, bridge);
         self.mounted = Some(MountedTree {
             root,
             state,
@@ -194,6 +195,7 @@ impl<V: ComponentInstance<Ctx>, Ctx> UiTurnDriver<V, Ctx> {
             mounted
                 .root
                 .reconcile(&mut mounted.state, bridge, ctx, &self.runtime);
+            mounted.root.flush_node_commands(&mut mounted.state, bridge);
         }
         if quiescent {
             Ok(TurnFlushOutcome {

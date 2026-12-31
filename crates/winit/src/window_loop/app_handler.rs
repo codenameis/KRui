@@ -181,6 +181,15 @@ impl<A: HostedApp, H: WindowEventHooks<A>> ApplicationHandler<KruiWinitEvent>
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.handle_key_pressed(event)
             }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                self.flush_pending_pointer_input();
+                drop(self.dispatch_app_input(crate::input_translate::key_up(
+                    crate::key_info_from_winit(&event),
+                    self.pointer.mods,
+                )));
+                self.drain_async_tasks_after_input();
+                self.request_redraw_only();
+            }
             WindowEvent::ThemeChanged(theme) => {
                 let scheme = map_winit_theme(theme);
                 self.session.app_mut().configure(HostEnvPatch {

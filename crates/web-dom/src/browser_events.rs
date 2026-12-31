@@ -7,8 +7,10 @@ mod pointer;
 
 use crate::backend::{DomEventCallback, DomEventKind, ListenerId};
 pub(crate) use dom_listener::RegisteredListener;
-use dom_listener::{ListenerClosure, mods_from_mouse, read_local_xy, wheel_delta_scale};
-use krui_ui_types::{WheelEvent, scope_prevent_default_key, scope_prevent_default_wheel};
+use dom_listener::{
+    ListenerClosure, mods_from_keyboard, mods_from_mouse, read_local_xy, wheel_delta_scale,
+};
+use krui_ui_types::{KeyEvent, WheelEvent, scope_prevent_default_key, scope_prevent_default_wheel};
 use pointer::attach_pointer;
 pub(crate) use pointer::{INITIAL_TAP_STATE, TapState};
 use std::cell::{Cell, RefCell};
@@ -176,11 +178,22 @@ pub(crate) fn attach_listener(
         (DomEventKind::KeyDown, DomEventCallback::Text(cb)) => {
             attach_keydown(id, node, target, ime, (root_el, doc), cb)
         }
+        (DomEventKind::KeyDown, DomEventCallback::Key(cb)) => {
+            attach_keydown_event(id, node, target, ime, (root_el, doc), cb)
+        }
+        (DomEventKind::KeyUp, DomEventCallback::Key(cb)) => {
+            attach_keyup_event(id, node, target, ime, (root_el, doc), cb)
+        }
+        (DomEventKind::DblClick, DomEventCallback::Pointer(cb)) => {
+            pointer::attach_dblclick(id, node, target, cb)
+        }
         (
             DomEventKind::PointerDown
             | DomEventKind::PointerUp
             | DomEventKind::PointerMove
-            | DomEventKind::ContextMenu,
+            | DomEventKind::PointerCancel
+            | DomEventKind::ContextMenu
+            | DomEventKind::ContextMenuPrevent,
             DomEventCallback::Pointer(cb),
         ) => attach_pointer(id, node, target, kind, cb, pointer_state),
         (DomEventKind::Change, DomEventCallback::Bool(cb)) => {
@@ -322,28 +335,20 @@ fn attach_keydown(
     node: &web_sys::Node,
     target: web_sys::EventTarget,
     ime: ImeNodeState,
-    (root_el, doc): (web_sys::Element, web_sys::Document),
+    roots: (web_sys::Element, web_sys::Document),
     cb: Rc<dyn Fn(String)>,
 ) -> Option<RegisteredListener> {
-    let cb_local = Rc::clone(&cb);
-    let ime_local = ime.clone();
-    let closure = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
-        let key_raw = ev.key();
-        if ev.is_composing()
-            || ev.key_code() == 229
-            || (ime_local.just_ended_composition.get() && key_raw == "Enter")
-        {
-            return;
-        }
-        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&key_raw) else {
-            return;
-        };
-        let (_, prevented) = scope_prevent_default_key(|| cb_local(norm_key));
-        if prevented {
-            ev.prevent_default();
-        }
-    }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
-    drop(target.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref()));
+    let wrapped: Rc<dyn Fn(KeyEvent)> = Rc::new(move |ev: KeyEvent| cb(ev.key));
+    attach_keydown_event(id, node, target, ime, roots, wrapped)
+}
+
+fn attach_key_doc_fallback(
+    event_name: &'static str,
+    node: &web_sys::Node,
+    root_el: web_sys::Element,
+    doc: web_sys::Document,
+    mut on_ev: impl FnMut(&web_sys::KeyboardEvent) + 'static,
+) -> Box<dyn std::any::Any> {
     // [Domain Why]: Check root-child status dynamically at dispatch time so `BatchedDomBackend`
     // mount order (listener attached before queued `append_child`) never drops unfocused keys (#4).
     let node_check = node.clone();
@@ -361,41 +366,132 @@ fn attach_keydown(
         {
             return;
         }
-        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&ev.key()) else {
-            return;
-        };
-        let (_, prevented) = scope_prevent_default_key(|| cb(norm_key));
-        if prevented {
-            ev.prevent_default();
-        }
+        on_ev(&ev);
     }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
     drop(
         doc_target
-            .add_event_listener_with_callback("keydown", doc_closure.as_ref().unchecked_ref()),
+            .add_event_listener_with_callback(event_name, doc_closure.as_ref().unchecked_ref()),
     );
-    struct DocKeydownGuard {
+    struct DocKeyGuard {
+        event_name: &'static str,
         target: web_sys::EventTarget,
         closure: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
     }
-    impl Drop for DocKeydownGuard {
+    impl Drop for DocKeyGuard {
         fn drop(&mut self) {
             drop(self.target.remove_event_listener_with_callback(
-                "keydown",
+                self.event_name,
                 self.closure.as_ref().unchecked_ref(),
             ));
         }
     }
-    let extra_cleanup: Option<Box<dyn std::any::Any>> = Some(Box::new(DocKeydownGuard {
+    Box::new(DocKeyGuard {
+        event_name,
         target: doc_target,
         closure: doc_closure,
-    }));
+    })
+}
+
+fn attach_keydown_event(
+    id: ListenerId,
+    node: &web_sys::Node,
+    target: web_sys::EventTarget,
+    ime: ImeNodeState,
+    (root_el, doc): (web_sys::Element, web_sys::Document),
+    cb: Rc<dyn Fn(KeyEvent)>,
+) -> Option<RegisteredListener> {
+    let cb_local = Rc::clone(&cb);
+    let ime_local = ime.clone();
+    let closure = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
+        let key_raw = ev.key();
+        if ev.is_composing()
+            || ev.key_code() == 229
+            || (ime_local.just_ended_composition.get() && key_raw == "Enter")
+        {
+            return;
+        }
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&key_raw) else {
+            return;
+        };
+        let payload = KeyEvent {
+            key: norm_key,
+            mods: mods_from_keyboard(&ev),
+            repeat: ev.repeat(),
+        };
+        let (_, prevented) = scope_prevent_default_key(|| cb_local(payload));
+        if prevented {
+            ev.prevent_default();
+        }
+    }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+    drop(target.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref()));
+    let extra_cleanup = attach_key_doc_fallback("keydown", node, root_el, doc, move |ev| {
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&ev.key()) else {
+            return;
+        };
+        let payload = KeyEvent {
+            key: norm_key,
+            mods: mods_from_keyboard(ev),
+            repeat: ev.repeat(),
+        };
+        let (_, prevented) = scope_prevent_default_key(|| cb(payload));
+        if prevented {
+            ev.prevent_default();
+        }
+    });
     Some(RegisteredListener {
         id,
         target,
         event_name: "keydown",
         listener: ListenerClosure::Keyboard(closure),
         extra_closures: Vec::new(),
-        _cleanup: extra_cleanup,
+        _cleanup: Some(extra_cleanup),
+    })
+}
+
+fn attach_keyup_event(
+    id: ListenerId,
+    node: &web_sys::Node,
+    target: web_sys::EventTarget,
+    ime: ImeNodeState,
+    (root_el, doc): (web_sys::Element, web_sys::Document),
+    cb: Rc<dyn Fn(KeyEvent)>,
+) -> Option<RegisteredListener> {
+    let cb_local = Rc::clone(&cb);
+    let ime_local = ime.clone();
+    let closure = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
+        if ev.is_composing() || ev.key_code() == 229 || ime_local.is_composing.get() {
+            return;
+        }
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&ev.key()) else {
+            return;
+        };
+        cb_local(KeyEvent {
+            key: norm_key,
+            mods: mods_from_keyboard(&ev),
+            repeat: false,
+        });
+    }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+    drop(target.add_event_listener_with_callback("keyup", closure.as_ref().unchecked_ref()));
+    let extra_cleanup = attach_key_doc_fallback("keyup", node, root_el, doc, move |ev| {
+        if ime.is_composing.get() {
+            return;
+        }
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(&ev.key()) else {
+            return;
+        };
+        cb(KeyEvent {
+            key: norm_key,
+            mods: mods_from_keyboard(ev),
+            repeat: false,
+        });
+    });
+    Some(RegisteredListener {
+        id,
+        target,
+        event_name: "keyup",
+        listener: ListenerClosure::Keyboard(closure),
+        extra_closures: Vec::new(),
+        _cleanup: Some(extra_cleanup),
     })
 }
 

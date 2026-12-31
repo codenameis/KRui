@@ -1,0 +1,13 @@
+<div class="confirm-wrap">
+  <ui-dialog :open="open" @dismiss="on_cancel">
+    <slot:title>
+      <h3 class="confirm-title">{{ title }}</h3>
+    </slot:title>
+    <slot />
+    <slot:actions>
+      <slot name="extra-actions" />
+      <button type="button" class="confirm-cancel" @click="on_cancel">Cancel</button>
+      <button type="button" class="confirm-ok" @click="on_confirm">OK</button>
+    </slot:actions>
+  </ui-dialog>
+</div>

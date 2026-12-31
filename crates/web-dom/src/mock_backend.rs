@@ -34,6 +34,14 @@ pub struct MockDomBackend {
     pub animations_paused: bool,
     /// Number of real DOM `insert_before` moves performed (used by W2 LIS verification).
     pub insert_before_calls: u64,
+    /// Last node focused via [`DomBackend::execute_node_command`].
+    pub focused_node: Option<DomNodeId>,
+    /// Last node passed to `NodeCommand::ScrollIntoView`.
+    pub last_scrolled_into_view: Option<DomNodeId>,
+    /// Last node passed to `NodeCommand::SelectAll`.
+    pub last_selected_all: Option<DomNodeId>,
+    /// FIFO log of imperative node commands executed on live nodes.
+    pub executed_commands: Vec<(DomNodeId, krui_ui_types::NodeCommand)>,
 }
 
 impl Default for MockDomBackend {
@@ -60,6 +68,10 @@ impl MockDomBackend {
             color_scheme: ColorSchemePreference::System,
             animations_paused: false,
             insert_before_calls: 0,
+            focused_node: None,
+            last_scrolled_into_view: None,
+            last_selected_all: None,
+            executed_commands: Vec::new(),
         }
     }
 
@@ -272,6 +284,9 @@ impl DomBackend for MockDomBackend {
         let mut to_remove = Vec::new();
         self.collect_subtree(id, &mut to_remove);
         for rem in to_remove {
+            if self.focused_node == Some(rem) {
+                self.focused_node = None;
+            }
             self.nodes.remove(&rem);
             self.listeners.retain(|&(nid, _), _| nid != rem);
         }
@@ -283,6 +298,9 @@ impl DomBackend for MockDomBackend {
     }
 
     fn remove_node_detached(&mut self, id: DomNodeId) {
+        if self.focused_node == Some(id) {
+            self.focused_node = None;
+        }
         self.nodes.remove(&id);
         self.listeners.retain(|&(nid, _), _| nid != id);
     }
@@ -461,6 +479,18 @@ impl DomBackend for MockDomBackend {
         if let Some(node) = self.nodes.get_mut(&id) {
             node.canvas_commands = commands.to_vec();
         }
+    }
+
+    fn execute_node_command(&mut self, id: DomNodeId, cmd: krui_ui_types::NodeCommand) {
+        if !self.nodes.contains_key(&id) {
+            return;
+        }
+        match cmd {
+            krui_ui_types::NodeCommand::Focus => self.focused_node = Some(id),
+            krui_ui_types::NodeCommand::ScrollIntoView => self.last_scrolled_into_view = Some(id),
+            krui_ui_types::NodeCommand::SelectAll => self.last_selected_all = Some(id),
+        }
+        self.executed_commands.push((id, cmd));
     }
 
     fn drain_mutations(&mut self) -> Vec<DomMutation> {

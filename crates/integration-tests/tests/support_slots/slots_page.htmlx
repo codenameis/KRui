@@ -1,0 +1,25 @@
+<main class="slots-page">
+  <button type="button" class="seed-btn" @click="on_seed">Seed</button>
+  <button type="button" class="toggle-dialog-btn" @click="on_toggle_dialog">Toggle</button>
+  <span class="counters">{{ refresh_count }}:{{ extra_count }}:{{ confirm_count }}:{{ cancel_count }}</span>
+
+  <ui-card :elevated="elevated">
+    <slot:title>
+      <h2 class="slotted-title">{{ card_title }}</h2>
+    </slot:title>
+    <slot:actions>
+      <button type="button" class="slotted-refresh" @click="on_refresh">Refresh</button>
+    </slot:actions>
+    <p class="slotted-body">Body</p>
+    <template each="item in items" key="item.id">
+      <span class="slotted-item">{{ item.label }}</span>
+    </template>
+  </ui-card>
+
+  <confirm-dialog :open="dialog_open" :title="dialog_title" @confirm="on_confirm" @cancel="on_cancel">
+    <slot:extra-actions>
+      <button type="button" class="extra-btn" @click="on_extra_action">Extra</button>
+    </slot:extra-actions>
+    <preview-view :target-id="target_id" />
+  </confirm-dialog>
+</main>

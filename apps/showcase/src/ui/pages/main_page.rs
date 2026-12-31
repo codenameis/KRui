@@ -1,5 +1,6 @@
 use crate::ui::controls::item_chip::ItemChip;
 use crate::ui::controls::sparkline_card::SparklineCard;
+use crate::ui::controls::ui_card::UiCard;
 use ui::{Async, Job, Use, View};
 
 #[derive(Clone, Debug, Default, PartialEq)]

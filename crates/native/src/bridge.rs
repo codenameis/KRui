@@ -92,58 +92,66 @@ impl RetainedTreeBridge for ViewTreeBridge<'_> {
         target: EventTargetId,
     ) {
         let queue = Rc::clone(&self.events);
+        let push = move |ev: EventKind| {
+            queue
+                .borrow_mut()
+                .push(DispatchedEvent { target, kind: ev })
+        };
+        let q = Rc::clone(&self.events);
+        let push_ptr =
+            move |ev: EventKind| q.borrow_mut().push(DispatchedEvent { target, kind: ev });
         match kind {
             UiDomEventKind::Click => {
                 self.tree
                     .set_on_click_with_stop(node, modifiers.stop_propagation, move || {
-                        queue.borrow_mut().push(DispatchedEvent {
-                            target,
-                            kind: EventKind::Click,
-                        });
+                        push(EventKind::Click);
                     });
             }
-            UiDomEventKind::Input => self.tree.set_on_input(node, move |val: String| {
-                queue.borrow_mut().push(DispatchedEvent {
-                    target,
-                    kind: EventKind::Input(val),
+            UiDomEventKind::Input => self
+                .tree
+                .set_on_input(node, move |val: String| push(EventKind::Input(val))),
+            UiDomEventKind::Change => self
+                .tree
+                .set_on_change(node, move |val: String| push(EventKind::Change(val))),
+            UiDomEventKind::KeyDown => self
+                .tree
+                .set_on_keydown_event(node, move |ev| push(EventKind::KeyDown(ev))),
+            UiDomEventKind::KeyUp => self
+                .tree
+                .set_on_keyup_event(node, move |ev| push(EventKind::KeyUp(ev))),
+            UiDomEventKind::Focus => self.tree.set_on_focus(node, move || push(EventKind::Focus)),
+            UiDomEventKind::Blur => self.tree.set_on_blur(node, move || push(EventKind::Blur)),
+            UiDomEventKind::Submit => self
+                .tree
+                .set_on_submit(node, move || push(EventKind::Submit)),
+            UiDomEventKind::Reset => self.tree.set_on_reset(node, move || push(EventKind::Reset)),
+            UiDomEventKind::PointerDown => self
+                .tree
+                .set_on_pointer_down_event(node, move |ev| push_ptr(EventKind::PointerDown(ev))),
+            UiDomEventKind::PointerMove => self
+                .tree
+                .set_on_pointer_move_event(node, move |ev| push_ptr(EventKind::PointerMove(ev))),
+            UiDomEventKind::PointerUp => self
+                .tree
+                .set_on_pointer_up_event(node, move |ev| push_ptr(EventKind::PointerUp(ev))),
+            UiDomEventKind::PointerCancel => {
+                self.tree.set_on_pointer_cancel_event(node, move |ev| {
+                    push_ptr(EventKind::PointerCancel(ev))
+                })
+            }
+            UiDomEventKind::DblClick => self
+                .tree
+                .set_on_dblclick_event(node, move |ev| push_ptr(EventKind::DblClick(ev))),
+            UiDomEventKind::ContextMenu => self
+                .tree
+                .set_on_context_menu_event(node, move |ev| push_ptr(EventKind::ContextMenu(ev))),
+            UiDomEventKind::Wheel => {
+                let prevent = modifiers.prevent_default;
+                self.tree.set_on_wheel_event(node, move |ev| {
+                    push_ptr(EventKind::Wheel(ev));
+                    prevent
                 });
-            }),
-            UiDomEventKind::Change => self.tree.set_on_change(node, move |val: String| {
-                queue.borrow_mut().push(DispatchedEvent {
-                    target,
-                    kind: EventKind::Change(val),
-                });
-            }),
-            UiDomEventKind::KeyDown => self.tree.set_on_keydown(node, move |key: String| {
-                queue.borrow_mut().push(DispatchedEvent {
-                    target,
-                    kind: EventKind::KeyDown(key),
-                });
-            }),
-            UiDomEventKind::Focus => self.tree.set_on_focus(node, move || {
-                queue.borrow_mut().push(DispatchedEvent {
-                    target,
-                    kind: EventKind::Focus,
-                });
-            }),
-            UiDomEventKind::Blur => self.tree.set_on_blur(node, move || {
-                queue.borrow_mut().push(DispatchedEvent {
-                    target,
-                    kind: EventKind::Blur,
-                });
-            }),
-            UiDomEventKind::Submit => self.tree.set_on_submit(node, move || {
-                queue.borrow_mut().push(DispatchedEvent {
-                    target,
-                    kind: EventKind::Submit,
-                });
-            }),
-            UiDomEventKind::Reset => self.tree.set_on_reset(node, move || {
-                queue.borrow_mut().push(DispatchedEvent {
-                    target,
-                    kind: EventKind::Reset,
-                });
-            }),
+            }
         }
     }
 
@@ -169,6 +177,20 @@ impl RetainedTreeBridge for ViewTreeBridge<'_> {
         height: u32,
     ) {
         self.tree.mount_external_texture(node, id, width, height);
+    }
+
+    fn execute_node_command(&mut self, node: BridgeNodeId, cmd: krui_ui_types::NodeCommand) {
+        match cmd {
+            krui_ui_types::NodeCommand::Focus => {
+                let _ = self.tree.set_focus_to_node(node);
+            }
+            krui_ui_types::NodeCommand::ScrollIntoView => {
+                let _ = self.tree.scroll_into_view(node);
+            }
+            krui_ui_types::NodeCommand::SelectAll => {
+                let _ = self.tree.select_all_node(node);
+            }
+        }
     }
 }
 
@@ -215,6 +237,7 @@ mod tests {
             UiDomEventKind::Click,
             EventModifiers {
                 stop_propagation: true,
+                prevent_default: false,
             },
             btn_target,
         );

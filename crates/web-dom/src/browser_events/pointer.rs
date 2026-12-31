@@ -1,7 +1,8 @@
 //! Browser pointer event listener attachment, delta tracking, and double-tap detection.
 
 use super::dom_listener::{
-    ListenerClosure, RegisteredListener, mods_from_pointer, read_local_xy_for_pointer,
+    ListenerClosure, RegisteredListener, mods_from_mouse, mods_from_pointer, read_local_xy,
+    read_local_xy_for_pointer,
 };
 use crate::backend::{DomEventKind, ListenerId};
 use krui_ui_types::{PointerButton, PointerEvent};
@@ -121,7 +122,8 @@ pub(super) fn attach_pointer(
         DomEventKind::PointerDown => "pointerdown",
         DomEventKind::PointerUp => "pointerup",
         DomEventKind::PointerMove => "pointermove",
-        DomEventKind::ContextMenu => "contextmenu",
+        DomEventKind::PointerCancel => "pointercancel",
+        DomEventKind::ContextMenu | DomEventKind::ContextMenuPrevent => "contextmenu",
         _ => return None,
     };
     let node_ref = node.clone();
@@ -133,13 +135,17 @@ pub(super) fn attach_pointer(
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>() {
                 drop(el.set_pointer_capture(ev.pointer_id()));
             }
-        } else if kind == DomEventKind::PointerUp {
+        } else if matches!(kind, DomEventKind::PointerUp | DomEventKind::PointerCancel) {
             if let Some(el) = node_ref.dyn_ref::<web_sys::Element>()
                 && el.has_pointer_capture(ev.pointer_id())
             {
                 drop(el.release_pointer_capture(ev.pointer_id()));
             }
-        } else if kind == DomEventKind::ContextMenu {
+            if kind == DomEventKind::PointerCancel {
+                positions_main.borrow_mut().remove(&ev.pointer_id());
+                last_tap_main.set(INITIAL_TAP_STATE);
+            }
+        } else if kind == DomEventKind::ContextMenuPrevent {
             ev.prevent_default();
         }
         let dxy = update_pointer_delta(&positions_main, kind, &ev);
@@ -212,12 +218,6 @@ fn attach_pointer_companion(
             {
                 drop(el.release_pointer_capture(ev.pointer_id()));
             }
-            cb(to_pointer_event_with_deltas(
-                &node_ref,
-                &ev,
-                (0.0, 0.0),
-                ev.detail().clamp(1, 255) as u8,
-            ));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         drop(
             target.add_event_listener_with_callback(
@@ -228,4 +228,41 @@ fn attach_pointer_companion(
         extra.push(("pointercancel", ListenerClosure::Pointer(cancel_cb)));
     }
     extra
+}
+
+pub(super) fn attach_dblclick(
+    id: ListenerId,
+    node: &web_sys::Node,
+    target: web_sys::EventTarget,
+    cb: Rc<dyn Fn(PointerEvent)>,
+) -> Option<RegisteredListener> {
+    let node_ref = node.clone();
+    let closure = Closure::wrap(Box::new(move |ev: web_sys::MouseEvent| {
+        let x = ev.client_x() as f32;
+        let y = ev.client_y() as f32;
+        let (local_x, local_y) = read_local_xy(&node_ref, x, y);
+        let button = PointerButton::from_code(ev.button().clamp(0, 4) as u8).unwrap_or_default();
+        cb(PointerEvent {
+            x,
+            y,
+            local_x,
+            local_y,
+            delta_x: 0.0,
+            delta_y: 0.0,
+            button,
+            buttons: ev.buttons() as u8,
+            click_count: 2,
+            mods: mods_from_mouse(&ev),
+            pointer_locked: false,
+        });
+    }) as Box<dyn FnMut(web_sys::MouseEvent)>);
+    drop(target.add_event_listener_with_callback("dblclick", closure.as_ref().unchecked_ref()));
+    Some(RegisteredListener {
+        id,
+        target,
+        event_name: "dblclick",
+        listener: ListenerClosure::Mouse(closure),
+        extra_closures: Vec::new(),
+        _cleanup: None,
+    })
 }

@@ -32,9 +32,53 @@ struct PointerUpPrep {
     slider_change_cb: Option<crate::view_tree::controls::StringValCallback>,
     ctrl_act: Option<ControlActivationCallbacks>,
     click_cbs: Vec<Rc<dyn Fn()>>,
+    dblclick_cbs: Vec<PointerCallback>,
     fwd_click_cb: Option<Rc<dyn Fn()>>,
     matched_press: Option<NodeId>,
     changed: bool,
+}
+
+fn collect_dblclick_bubble_chain(
+    inner: &ViewTreeInner,
+    start_id: NodeId,
+    pos: (f32, f32),
+    mods: Mods,
+) -> Vec<PointerCallback> {
+    if inner.interaction.last_click_count_for(start_id) != 2 {
+        return Vec::new();
+    }
+    let modal = crate::view_tree::semantics::active_modal_dialog(inner);
+    if modal.is_some() && !is_node_within_active_modal(inner, start_id) {
+        return Vec::new();
+    }
+    let mut cbs = Vec::new();
+    let mut cur = Some(start_id);
+    for _ in 0..inner.dom.nodes().len().max(1) {
+        let Some(nid) = cur else { break };
+        let Some(node) = inner.node(nid) else { break };
+        if node.is_disabled() {
+            return Vec::new();
+        }
+        if let Some(cb) = inner.listeners(nid).and_then(|l| l.on_dblclick.clone()) {
+            let ev = crate::view_tree::pointer_events::build_pointer_event_for_node(
+                inner,
+                nid,
+                pos,
+                (0.0, 0.0),
+                crate::view_tree::pointer_events::PointerEventMeta {
+                    button: crate::view_tree::pointer_events::PointerButton::Primary,
+                    click_count: 2,
+                    mods,
+                },
+            );
+            cbs.push((cb, ev));
+        }
+        if modal == Some(nid) {
+            break;
+        }
+        cur = node.parent;
+    }
+    cbs
 }
 
 fn resolve_pointer_up_inner(
@@ -92,6 +136,9 @@ fn resolve_pointer_up_inner(
     let click_cbs = matched_press
         .map(|pid| crate::view_tree::events::collect_click_bubble_chain(inner, pid))
         .unwrap_or_default();
+    let dblclick_cbs = matched_press
+        .map(|pid| collect_dblclick_bubble_chain(inner, pid, (x, y), mods))
+        .unwrap_or_default();
     let fwd_click_cb = matched_press
         .filter(|&pid| inner.node(pid).is_some_and(|n| !n.is_disabled()))
         .and_then(|pid| crate::view_tree::semantics::take_forwarded_label_click(inner, pid));
@@ -101,6 +148,7 @@ fn resolve_pointer_up_inner(
         || ptr_up_cb.is_some()
         || toggled
         || !click_cbs.is_empty()
+        || !dblclick_cbs.is_empty()
         || fwd_click_cb.is_some();
     if pressed.is_some() || cap.is_some() {
         inner.mark_dirty();
@@ -110,6 +158,7 @@ fn resolve_pointer_up_inner(
         slider_change_cb,
         ctrl_act,
         click_cbs,
+        dblclick_cbs,
         fwd_click_cb,
         matched_press,
         changed,
@@ -154,6 +203,10 @@ impl ViewTree {
         let mut clicked = false;
         for cb in prep.click_cbs {
             batch(|| cb());
+            clicked = true;
+        }
+        for (cb, ev) in prep.dblclick_cbs {
+            batch(|| cb(ev));
             clicked = true;
         }
         if let Some(cb) = prep.fwd_click_cb {
@@ -251,6 +304,9 @@ pub(crate) fn set_focus_to_node_inner(
     inner: &mut ViewTreeInner,
     node_id: NodeId,
 ) -> Option<FocusTransitionCallbacks> {
+    if inner.style.needs_restyle() {
+        crate::view_tree::sync::flush_pending_restyle(inner);
+    }
     let has_focus_listener = inner
         .listeners(node_id)
         .is_some_and(|l| l.on_focus.is_some() || l.on_blur.is_some());

@@ -3,8 +3,8 @@
 use crate::backend::{DomEventCallback, DomEventKind, DomNodeId};
 use crate::mock_backend::{MockDomBackend, MockDomNode};
 use krui_ui_types::{
-    LongPressEvent, PinchEvent, PointerEvent, SwipeEvent, WheelEvent, scope_prevent_default_key,
-    scope_prevent_default_wheel,
+    KeyEvent, LongPressEvent, Mods, PinchEvent, PointerEvent, SwipeEvent, WheelEvent,
+    scope_prevent_default_key, scope_prevent_default_wheel,
 };
 
 impl MockDomBackend {
@@ -272,8 +272,30 @@ impl MockDomBackend {
         }
     }
 
+    /// Sets active IME composition state on `id` for deterministic keydown/keyup parity tests.
+    pub fn set_ime_composing(&mut self, id: DomNodeId, composing: bool) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.ime_state = if composing {
+                crate::mock_backend::MockImeState::Composing
+            } else {
+                crate::mock_backend::MockImeState::Idle
+            };
+        }
+    }
+
     /// Dispatches a `keydown` event on `id`, normalizing key names (`E1`) and bubbling to root (`E2`).
     pub fn dispatch_keydown(&self, id: DomNodeId, key: &str) -> bool {
+        self.dispatch_keydown_with_mods(id, key, Mods::NONE, false)
+    }
+
+    /// Dispatches a `keydown` event carrying modifier keys and repeat status on `id`.
+    pub fn dispatch_keydown_with_mods(
+        &self,
+        id: DomNodeId,
+        key: &str,
+        mods: Mods,
+        repeat: bool,
+    ) -> bool {
         let is_composing = self
             .nodes
             .get(&id)
@@ -302,16 +324,71 @@ impl MockDomBackend {
                 .map(|(_, (_, cb))| cb.clone())
                 .collect();
             for cb in handlers {
-                if let DomEventCallback::Text(f) = cb {
-                    let (_, flag_prevented) = scope_prevent_default_key(|| f(norm_key.clone()));
-                    if flag_prevented {
-                        prevented = true;
+                match cb {
+                    DomEventCallback::Text(f) => {
+                        let (_, flag_prevented) = scope_prevent_default_key(|| f(norm_key.clone()));
+                        if flag_prevented {
+                            prevented = true;
+                        }
                     }
+                    DomEventCallback::Key(f) => {
+                        let ev = KeyEvent {
+                            key: norm_key.clone(),
+                            mods,
+                            repeat,
+                        };
+                        let (_, flag_prevented) = scope_prevent_default_key(|| f(ev));
+                        if flag_prevented {
+                            prevented = true;
+                        }
+                    }
+                    _ => {}
                 }
             }
             cursor = self.nodes.get(&cur).and_then(|n| n.parent);
         }
         prevented
+    }
+
+    /// Dispatches a `keyup` event carrying modifier keys along `id` and its ancestors,
+    /// suppressing releases while IME composition is active cleanly (`@keyup` parity).
+    pub fn dispatch_keyup(&self, id: DomNodeId, key: &str, mods: Mods) -> bool {
+        let is_composing = self
+            .nodes
+            .get(&id)
+            .is_some_and(|n| n.ime_state == crate::mock_backend::MockImeState::Composing);
+        if is_composing {
+            return false;
+        }
+        let Some(norm_key) = krui_ui_types::normalize_keydown_key(key) else {
+            return false;
+        };
+        let mut dispatched = false;
+        let mut cursor = Some(id);
+        while let Some(cur) = cursor {
+            if self.nodes.get(&cur).is_some_and(|n| n.disabled) {
+                cursor = self.nodes.get(&cur).and_then(|n| n.parent);
+                continue;
+            }
+            let handlers: Vec<_> = self
+                .listeners
+                .iter()
+                .filter(|((nid, _), (k, _))| *nid == cur && *k == DomEventKind::KeyUp)
+                .map(|(_, (_, cb))| cb.clone())
+                .collect();
+            for cb in handlers {
+                if let DomEventCallback::Key(f) = cb {
+                    f(KeyEvent {
+                        key: norm_key.clone(),
+                        mods,
+                        repeat: false,
+                    });
+                    dispatched = true;
+                }
+            }
+            cursor = self.nodes.get(&cur).and_then(|n| n.parent);
+        }
+        dispatched
     }
 
     /// Dispatches an unfocused root `keydown` event symmetrically with Native (`E2`).
@@ -320,6 +397,14 @@ impl MockDomBackend {
             return false;
         };
         self.dispatch_keydown(root_id, key)
+    }
+
+    /// Dispatches an unfocused root `keyup` event symmetrically with Native & Browser DOM.
+    pub fn dispatch_unfocused_keyup(&self, key: &str, mods: Mods) -> bool {
+        let Some(&root_id) = self.roots.first() else {
+            return false;
+        };
+        self.dispatch_keyup(root_id, key, mods)
     }
 
     /// Dispatches a `pointerdown` / `pointermove` / `pointerup` event on `id`.

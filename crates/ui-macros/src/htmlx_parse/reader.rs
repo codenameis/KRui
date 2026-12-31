@@ -3,6 +3,7 @@
 use super::rules::{RawAttr, is_void_tag};
 use proc_macro2::Span;
 
+#[derive(Clone)]
 pub(super) enum RawNode {
     Element {
         tag: String,

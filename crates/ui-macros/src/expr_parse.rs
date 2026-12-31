@@ -3,7 +3,7 @@
 //! Permits only field/loop-variable paths, literals, unary `!`, comparisons, `&&`/`||`, and parens.
 //! Rejects arbitrary function/method calls, closures, indexing, and assignments.
 
-use crate::struct_analyze::ComponentSpec;
+use crate::struct_analyze::{ComponentSpec, FieldRole};
 use proc_macro2::Span;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,8 +84,19 @@ fn validate_expr_idents(
             let Some(root) = parts.first() else {
                 return Err(syn::Error::new(span, "empty identifier path"));
             };
-            if loop_vars.iter().any(|v| v == root) || spec.find_field(root).is_some() {
+            if loop_vars.iter().any(|v| v == root) {
                 Ok(())
+            } else if let Some(field) = spec.find_field(root) {
+                if matches!(field.role, FieldRole::NodeRef) {
+                    Err(syn::Error::new(
+                        span,
+                        format!(
+                            "`NodeRef` field `{root}` is a write-only command handle and cannot be read in `.htmlx` expressions"
+                        ),
+                    ))
+                } else {
+                    Ok(())
+                }
             } else {
                 Err(syn::Error::new(
                     span,

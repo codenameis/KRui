@@ -72,36 +72,61 @@ pub enum UiDomEventKind {
     Input,
     Change,
     KeyDown,
+    KeyUp,
     Focus,
     Blur,
     Submit,
     Reset,
+    PointerDown,
+    PointerMove,
+    PointerUp,
+    PointerCancel,
+    Wheel,
+    DblClick,
+    ContextMenu,
 }
 
 /// Event registration modifiers passed alongside [`UiDomEventKind`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EventModifiers {
     pub stop_propagation: bool,
+    pub prevent_default: bool,
 }
 
 /// Normalized UI event payload buffered during retained-tree dispatch to avoid re-entrant borrows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EventKind {
     Click,
     Input(String),
     Change(String),
-    KeyDown(String),
+    KeyDown(crate::KeyEvent),
+    KeyUp(crate::KeyEvent),
     Focus,
     Blur,
     Submit,
     Reset,
+    PointerDown(crate::PointerEvent),
+    PointerMove(crate::PointerEvent),
+    PointerUp(crate::PointerEvent),
+    PointerCancel(crate::PointerEvent),
+    DblClick(crate::PointerEvent),
+    ContextMenu(crate::PointerEvent),
+    Wheel(crate::WheelEvent),
 }
 
 /// Buffered DOM event awaiting frontend turn execution.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DispatchedEvent {
     pub target: EventTargetId,
     pub kind: EventKind,
+}
+
+/// Imperative command queued via `ui::NodeRef` and executed after turn reconciliation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeCommand {
+    Focus,
+    ScrollIntoView,
+    SelectAll,
 }
 
 /// Retained UI tree mutation contract decoupling generated component code from concrete engines.
@@ -158,6 +183,9 @@ pub trait RetainedTreeBridge {
         _height: u32,
     ) {
     }
+
+    /// Executes a turn-deferred imperative command queued through `ui::NodeRef`.
+    fn execute_node_command(&mut self, _node: BridgeNodeId, _cmd: NodeCommand) {}
 
     /// Clones a pre-registered static template subtree under `parent` if supported (`I5` / `W6`).
     fn instantiate_static(

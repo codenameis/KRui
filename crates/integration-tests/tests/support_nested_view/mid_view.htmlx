@@ -1,0 +1,3 @@
+<section class="mid-view">
+  <leaf-view @done="on_leaf_done($value)" />
+</section>

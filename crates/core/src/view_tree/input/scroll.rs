@@ -138,7 +138,117 @@ pub(crate) fn compute_textarea_max_scroll_y(inner: &mut ViewTreeInner, nid: Node
     (measured_h - inner_h).max(0.0)
 }
 
+fn nearest_scroll_axis(t0: f32, t_len: f32, v0: f32, v_len: f32, cur_s: f32, max_s: f32) -> f32 {
+    if max_s <= 0.0 {
+        return cur_s;
+    }
+    let view_start = v0 + cur_s;
+    let view_end = view_start + v_len;
+    if t0 < view_start {
+        (t0 - v0).clamp(0.0, max_s)
+    } else if t0 + t_len > view_end {
+        (t0 + t_len - v0 - v_len).clamp(0.0, max_s)
+    } else {
+        cur_s
+    }
+}
+
+pub(crate) fn apply_scroll_into_view_locked(inner: &mut ViewTreeInner, node_id: NodeId) -> bool {
+    let Some(node) = inner.node(node_id) else {
+        return false;
+    };
+    if node.is_anchor()
+        || node.style.layout.position == krui_style::PositionMode::Fixed
+        || !crate::view_tree::style_bridge::semantic_visibility::is_node_a11y_visible(
+            inner, node_id,
+        )
+    {
+        return false;
+    }
+    let mut target_rect = node.world_rect;
+    let mut cur = node.parent;
+    let mut scrolled = false;
+    while let Some(anc_id) = cur {
+        let Some((anc_rect, is_scroll, is_fixed, next_parent)) = inner.node(anc_id).map(|n| {
+            (
+                n.world_rect,
+                n.style.layout.is_scroll_container(),
+                n.style.layout.position == krui_style::PositionMode::Fixed,
+                n.parent,
+            )
+        }) else {
+            break;
+        };
+        if is_scroll {
+            let max_x = compute_max_scroll_x(inner, anc_id);
+            let max_y = compute_max_scroll_y(inner, anc_id);
+            let (cur_sx, cur_sy) = inner
+                .scroll(anc_id)
+                .map_or((0.0, 0.0), |s| (s.scroll_x, s.scroll_y));
+            let nx = nearest_scroll_axis(
+                target_rect.x,
+                target_rect.width,
+                anc_rect.x,
+                anc_rect.width,
+                cur_sx,
+                max_x,
+            );
+            let ny = nearest_scroll_axis(
+                target_rect.y,
+                target_rect.height,
+                anc_rect.y,
+                anc_rect.height,
+                cur_sy,
+                max_y,
+            );
+            let dx = nx - cur_sx;
+            let dy = ny - cur_sy;
+            if max_x > 0.0 || max_y > 0.0 || dx.abs() > 0.01 || dy.abs() > 0.01 {
+                let sc = inner.ensure_scroll(anc_id);
+                sc.cached_max_scroll_x = max_x;
+                sc.cached_max_scroll_y = max_y;
+                if dx.abs() > 0.01 || dy.abs() > 0.01 {
+                    sc.scroll_x = nx;
+                    sc.scroll_y = ny;
+                    inner.mark_scroll_dirty(anc_id, dx, dy);
+                    scrolled = true;
+                }
+            }
+            target_rect.x -= nx;
+            target_rect.y -= ny;
+        }
+        if is_fixed {
+            break;
+        }
+        cur = next_parent;
+    }
+    scrolled
+}
+
 impl crate::view_tree::ViewTree {
+    /// Scrolls ancestor containers so `node_id` becomes visible (deferring until layout if dirty).
+    pub fn scroll_into_view(&mut self, node_id: NodeId) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let Some(needs_layout) = inner.node(node_id).filter(|n| !n.is_anchor()).map(|n| {
+            inner.style.needs_restyle()
+                || inner.dirty.is_scene_structure_dirty()
+                || inner.layout_engine.relayout_passes() == 0
+                || n.taffy_node
+                    .is_some_and(|tn| !inner.layout_engine.has_ever_laid_out(tn))
+        }) else {
+            return false;
+        };
+        if needs_layout {
+            inner
+                .interaction
+                .set_pending_scroll_into_view(Some(node_id));
+            inner.mark_dirty();
+            true
+        } else {
+            apply_scroll_into_view_locked(&mut inner, node_id)
+        }
+    }
+
     /// Programmatically sets `(scroll_x, scroll_y)` (clamped to `[0, max_scroll]`) on an
     /// `overflow-x`/`overflow-y` scroll container `node_id`.
     pub fn set_scroll_offsets(&mut self, node_id: NodeId, scroll_x: f32, scroll_y: f32) -> bool {

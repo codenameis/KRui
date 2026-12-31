@@ -198,6 +198,10 @@ pub enum HostInputEvent {
         mods: Mods,
         repeat: bool,
     },
+    KeyUp {
+        info: KeyInfo,
+        mods: Mods,
+    },
     ClipboardPaste(String),
     TextInput(String),
     KeyActivate,

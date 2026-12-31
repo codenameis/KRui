@@ -1,0 +1,7 @@
+<div class="bind-form">
+  <input class="name-input" type="text" bind:value="name" />
+  <textarea class="notes-input" bind:value="notes"></textarea>
+  <input class="accept-box" type="checkbox" bind:checked="accepted" />
+  <button class="reset-btn" @click="reset_all">Reset</button>
+  <span class="bind-summary">{{ name }}|{{ notes }}|{{ accepted }}</span>
+</div>

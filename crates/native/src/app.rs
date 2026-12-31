@@ -481,6 +481,8 @@ mod tests {
         }
     }
 
+    impl ui::RootViewHasNoEmit for CopyButtonView {}
+
     impl ViewRoot<()> for CopyButtonView {}
 
     #[test]

@@ -81,11 +81,12 @@ pub(in crate::codegen) fn emit_each_node(
         key_ts: &key_ts,
     };
     out.reconcile.push(emit_each_reconcile(&rec_target, &body));
-    let (bd, bj, be, bc, bu) = (
+    let (bd, bj, be, bc, bf, bu) = (
         body.dispatch,
         body.apply_job,
         body.drain_emits,
         body.clear_emits,
+        body.flush_cmds,
         body.unmount,
     );
     out.dispatch.push(quote! {
@@ -100,6 +101,11 @@ pub(in crate::codegen) fn emit_each_node(
     out.clear_emits.push(quote! {
         for __ui_entry in #state_ts.#each_f.entries_mut() { let __ui_entry_state = &mut __ui_entry.state; #(#bc)* }
     });
+    if !bf.is_empty() {
+        out.flush_cmds.push(quote! {
+            for __ui_entry in #state_ts.#each_f.entries_mut() { let __ui_entry_state = &mut __ui_entry.state; #(#bf)* }
+        });
+    }
     out.unmount.push(quote! {
         #state_ts.#each_f.unmount_all(__tree, |__tree, __ui_entry_state| { #(#bu)* });
     });

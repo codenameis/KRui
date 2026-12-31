@@ -16,6 +16,7 @@ pub(super) struct PointerFocusState {
     pub(super) focus_origin: FocusOrigin,
     pub(super) selection_owner: Option<NodeId>,
     pub(super) tab_anchor_node: Option<NodeId>,
+    pub(super) pending_scroll_into_view: Option<NodeId>,
     pub(super) pointer_capture: Option<NodeId>,
     pub(super) aux_button_capture: Option<(NodeId, PointerButton)>,
     pub(super) pointer_lock: Option<NodeId>,
@@ -36,6 +37,9 @@ impl PointerFocusState {
         }
         if self.tab_anchor_node == Some(id) {
             self.tab_anchor_node = None;
+        }
+        if self.pending_scroll_into_view == Some(id) {
+            self.pending_scroll_into_view = None;
         }
         if self.pointer_capture == Some(id) {
             self.pointer_capture = None;

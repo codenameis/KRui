@@ -16,6 +16,7 @@ pub(crate) enum FieldRole {
     Emit { payload_ty: Type },
     Use { service_ty: Type },
     Job { slot_id: u32 },
+    NodeRef,
     Local,
 }
 
@@ -106,10 +107,14 @@ fn classify_field_type(
         return Ok(FieldRole::Local);
     };
     let name = last.ident.to_string();
-    let is_port_ident = matches!(name.as_str(), "Prop" | "Emit" | "Use" | "Job");
+    let is_port_ident = matches!(name.as_str(), "Prop" | "Emit" | "Use" | "Job" | "NodeRef");
     let is_ui_port_path = match segs.as_slice() {
         [_] => true,
-        [prefix, _] => prefix.ident == "ui" || prefix.ident == "crate",
+        [prefix, _] => {
+            prefix.ident == "ui"
+                || prefix.ident == "crate"
+                || (name == "NodeRef" && prefix.ident == "krui")
+        }
         _ => {
             if is_port_ident {
                 return Err(syn::Error::new(
@@ -154,6 +159,15 @@ fn classify_field_type(
             let slot_id = *next_job_slot;
             *next_job_slot = next_job_slot.saturating_add(1);
             Ok(FieldRole::Job { slot_id })
+        }
+        "NodeRef" => {
+            if !matches!(last.arguments, PathArguments::None) {
+                return Err(syn::Error::new(
+                    span,
+                    "`NodeRef` does not accept generic type arguments",
+                ));
+            }
+            Ok(FieldRole::NodeRef)
         }
         _ => Ok(FieldRole::Local),
     }

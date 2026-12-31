@@ -17,6 +17,7 @@ pub(crate) struct RegisteredListener {
 
 pub(crate) enum ListenerClosure {
     Event(Closure<dyn FnMut(web_sys::Event)>),
+    Mouse(Closure<dyn FnMut(web_sys::MouseEvent)>),
     Pointer(Closure<dyn FnMut(web_sys::PointerEvent)>),
     Wheel(Closure<dyn FnMut(web_sys::WheelEvent)>),
     Keyboard(Closure<dyn FnMut(web_sys::KeyboardEvent)>),
@@ -27,6 +28,7 @@ impl ListenerClosure {
     pub(crate) fn as_js_fn(&self) -> &js_sys::Function {
         match self {
             Self::Event(c) => c.as_ref().unchecked_ref(),
+            Self::Mouse(c) => c.as_ref().unchecked_ref(),
             Self::Pointer(c) => c.as_ref().unchecked_ref(),
             Self::Wheel(c) => c.as_ref().unchecked_ref(),
             Self::Keyboard(c) => c.as_ref().unchecked_ref(),
@@ -85,6 +87,14 @@ pub(crate) fn mods_from_pointer(ev: &web_sys::PointerEvent) -> Mods {
 }
 
 pub(crate) fn mods_from_mouse(ev: &web_sys::MouseEvent) -> Mods {
+    Mods::NONE
+        .with_ctrl(ev.ctrl_key())
+        .with_alt(ev.alt_key())
+        .with_shift(ev.shift_key())
+        .with_super(ev.meta_key())
+}
+
+pub(crate) fn mods_from_keyboard(ev: &web_sys::KeyboardEvent) -> Mods {
     Mods::NONE
         .with_ctrl(ev.ctrl_key())
         .with_alt(ev.alt_key())

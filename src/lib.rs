@@ -23,6 +23,7 @@
 
 /// Declarative `.htmlx` + `Widget`/`View` frontend crate.
 pub use ::ui;
+pub use ::ui::NodeRef;
 #[cfg(feature = "native")]
 pub use krui_host_api::{
     ClipboardRequest, ColdBudget, ColdOutcome, EngineHudExt, FrameCommit, HostEnvPatch,
@@ -79,12 +80,13 @@ pub use krui_ui_types::{
     CanvasStrokePaint, CanvasTextAlign, ColorDepthBits, DamageRect, DamageTrackingMode,
     DecodedImage, DispatchedEvent, DisplayShape, DynamicSlotId, EventKind, EventModifiers,
     EventTargetId, ExternalTextureId, FramePacingMode, GestureConfig, GesturePhase, ImageId,
-    ImageSource, InputKind, KeydownOutcome, LongPressEvent, LongPressHandler, Mods,
-    MultiTouchRecognizer, NodeId, PathSegment, PinchEvent, PinchHandler, PointerButton,
-    PointerEvent, PointerHandler, RecognizedGesture, RedrawToken, RetainedTreeBridge,
-    RootProfileAttrs, Size, SvgColor, SvgVectorOp, SvgVectorTemplate, SwipeDirection, SwipeEvent,
-    SwipeHandler, TaskSpawner, TierProfile, Timestamp, UiDomEventKind, UiWaker, WheelEvent,
-    WheelHandler, apply_color_alpha, prevent_default_key, prevent_default_wheel,
+    ImageSource, InputKind, KeyEvent, KeydownOutcome, LongPressEvent, LongPressHandler, Mods,
+    MultiTouchRecognizer, NodeCommand, NodeId, PathSegment, PinchEvent, PinchHandler,
+    PointerButton, PointerEvent, PointerHandler, RecognizedGesture, RedrawToken,
+    RetainedTreeBridge, RootProfileAttrs, Size, SvgColor, SvgVectorOp, SvgVectorTemplate,
+    SwipeDirection, SwipeEvent, SwipeHandler, TaskSpawner, TierProfile, Timestamp, UiDomEventKind,
+    UiWaker, WheelEvent, WheelHandler, apply_color_alpha, prevent_default_key,
+    prevent_default_wheel,
 };
 
 #[cfg(feature = "native")]

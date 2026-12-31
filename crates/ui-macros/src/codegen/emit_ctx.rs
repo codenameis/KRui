@@ -27,7 +27,9 @@ pub(super) struct GeneratedBlock {
     pub(super) clear_emits: Vec<TokenStream>,
     pub(super) reconcile: Vec<TokenStream>,
     pub(super) unmount: Vec<TokenStream>,
+    pub(super) flush_cmds: Vec<TokenStream>,
     pub(super) root_collect: Vec<TokenStream>,
+    pub(super) slot_lookup: Vec<TokenStream>,
 }
 
 impl GeneratedBlock {
@@ -41,6 +43,8 @@ impl GeneratedBlock {
         self.clear_emits.extend(other.clear_emits);
         self.reconcile.extend(other.reconcile);
         self.unmount.extend(other.unmount);
+        self.flush_cmds.extend(other.flush_cmds);
+        self.slot_lookup.extend(other.slot_lookup);
     }
 }
 
@@ -54,7 +58,9 @@ pub(super) struct RootCodegen {
     pub(super) clear_emits: TokenStream,
     pub(super) reconcile: TokenStream,
     pub(super) unmount: TokenStream,
+    pub(super) flush_cmds: TokenStream,
     pub(super) sync_external_classes: TokenStream,
+    pub(super) slot_lookup: TokenStream,
 }
 
 pub(super) struct CodegenCtx<'a> {

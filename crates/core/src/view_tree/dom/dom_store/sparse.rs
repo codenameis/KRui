@@ -9,7 +9,9 @@ use krui_a11y::SemanticRole;
 use krui_signals::{Effect, Scope};
 use krui_style::CompiledStyle;
 use krui_ui_types::{CanvasCommand, CanvasDraw, CanvasRedrawMode};
-use krui_ui_types::{InputKind, LongPressEvent, PinchEvent, PointerEvent, SwipeEvent, WheelEvent};
+use krui_ui_types::{
+    InputKind, KeyEvent, LongPressEvent, PinchEvent, PointerEvent, SwipeEvent, WheelEvent,
+};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,6 +26,8 @@ pub(crate) struct EventListeners {
     pub(crate) on_pointer_down: Option<Rc<dyn Fn(PointerEvent)>>,
     pub(crate) on_pointer_up: Option<Rc<dyn Fn(PointerEvent)>>,
     pub(crate) on_pointer_move: Option<Rc<dyn Fn(PointerEvent)>>,
+    pub(crate) on_pointer_cancel: Option<Rc<dyn Fn(PointerEvent)>>,
+    pub(crate) on_dblclick: Option<Rc<dyn Fn(PointerEvent)>>,
     pub(crate) on_context_menu: Option<Rc<dyn Fn(PointerEvent)>>,
     pub(crate) on_wheel: Option<Rc<dyn Fn(WheelEvent) -> bool>>,
     pub(crate) on_swipe: Option<Rc<dyn Fn(SwipeEvent) -> bool>>,
@@ -33,6 +37,8 @@ pub(crate) struct EventListeners {
     pub(crate) on_input: Option<Rc<dyn Fn(String)>>,
     pub(crate) on_change: Option<Rc<dyn Fn(String)>>,
     pub(crate) on_keydown: Option<Rc<dyn Fn(String)>>,
+    pub(crate) on_keydown_event: Option<Rc<dyn Fn(KeyEvent)>>,
+    pub(crate) on_keyup: Option<Rc<dyn Fn(KeyEvent)>>,
 }
 
 impl EventListeners {
@@ -44,6 +50,8 @@ impl EventListeners {
             || self.on_pointer_down.is_some()
             || self.on_pointer_up.is_some()
             || self.on_pointer_move.is_some()
+            || self.on_pointer_cancel.is_some()
+            || self.on_dblclick.is_some()
             || self.on_context_menu.is_some()
             || self.on_wheel.is_some()
             || self.on_swipe.is_some()
