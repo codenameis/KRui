@@ -247,7 +247,9 @@ impl LeanQuadInstance {
         let x1 = (rect.x + rect.width) * s + tx;
         let y1 = (rect.y + rect.height) * s + ty;
         let box_rect = [x0, y0, x1, y1];
-        if !quad_visible_in_viewport(box_rect, 1.5, sf.phys_w, sf.phys_h) {
+        if !box_rect.iter().all(|v| v.is_finite())
+            || !quad_visible_in_viewport(box_rect, 1.5, sf.phys_w, sf.phys_h)
+        {
             return LeanEncodeResult::Empty;
         }
         let r4 = normalize_radii_4(

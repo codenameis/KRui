@@ -269,11 +269,12 @@ impl Mat4 {
     }
 
     pub fn rotation_axis(x: f32, y: f32, z: f32, deg: f32) -> Self {
-        let len = (x * x + y * y + z * z).sqrt();
-        if len <= 1e-6 {
+        let (xd, yd, zd) = (f64::from(x), f64::from(y), f64::from(z));
+        let len = (xd * xd + yd * yd + zd * zd).sqrt();
+        if !len.is_finite() || len <= 1e-6 || !deg.is_finite() {
             return Self::IDENTITY;
         }
-        let (nx, ny, nz) = (x / len, y / len, z / len);
+        let (nx, ny, nz) = ((xd / len) as f32, (yd / len) as f32, (zd / len) as f32);
         let (s, c) = fast_sin_cos_deg(deg);
         let oc = 1.0 - c;
         Self([

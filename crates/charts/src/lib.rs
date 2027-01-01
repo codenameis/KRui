@@ -27,7 +27,7 @@ mod chart3d_model;
 mod chart_canvas_widget;
 mod color_pack;
 mod controller;
-mod controller_ops;
+mod controller_runtime;
 mod data;
 mod decimate;
 mod hit_test;

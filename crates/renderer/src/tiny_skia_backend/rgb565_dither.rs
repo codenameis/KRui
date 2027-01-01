@@ -41,7 +41,6 @@ fn encode_rgb565_row(
             let p3 = pack_rgb565_px(src[12], src[13], src[14], b3, true);
             *out = [p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]];
         }
-        let rem_base = src_chunks.len() * 4;
         for (i, (&[r, g, b, _], out)) in src_rem
             .as_chunks::<4>()
             .0
@@ -49,7 +48,7 @@ fn encode_rgb565_row(
             .zip(dst_rem.as_chunks_mut::<2>().0.iter_mut())
             .enumerate()
         {
-            let d16 = u16::from(row_bayer[(x_origin + rem_base + i) & 3]);
+            let d16 = u16::from(row_bayer[(phase + i) & 3]);
             *out = pack_rgb565_px(r, g, b, d16, true);
         }
     } else {
@@ -97,7 +96,7 @@ pub fn convert_packed_rgba8_to_rgb565_le_dithered(
     let src_row_bytes = region.width as usize * 4;
     let dst_row_bytes = region.width as usize * 2;
     for row in 0..region.height {
-        let y = region.y.saturating_add(row) as usize;
+        let y = region.y.wrapping_add(row) as usize;
         let row_bayer = &BAYER_4X4[y & 3];
         let s = row as usize * src_row_bytes;
         let d = row as usize * dst_row_bytes;

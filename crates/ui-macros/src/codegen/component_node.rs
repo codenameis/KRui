@@ -48,7 +48,7 @@ pub(super) fn emit_html_event(
     }
     let ev_f = format_ident!("ev_{}_{}", target.id, target.eidx);
     let el_f = target.el_f;
-    let handler = format_ident!("{}", ev.handler);
+    let handler = super::parse_ident(&ev.handler, target.span)?;
     let stop = ev.stop_propagation;
     let prevent = ev.prevent_default;
     let kind_v = &spec.event_kind_variant;
@@ -221,11 +221,12 @@ pub(super) fn emit_component_node(
         .iter()
         .filter(|(k, _)| k != "class")
         .map(|(k, e)| {
-            let setter = format_ident!("__ui_set_prop_{}", kebab_to_snake(k));
+            let setter_name = format!("__ui_set_prop_{}", kebab_to_snake(k));
+            let setter = super::parse_ident(&setter_name, scope.span)?;
             let val_ts = emit_expr(e, ctx.spec, scope.loop_vars);
-            quote! { #setter(::ui::__private::__port_token(), &(#val_ts)) }
+            Ok(quote! { #setter(::ui::__private::__port_token(), &(#val_ts)) })
         })
-        .collect();
+        .collect::<syn::Result<Vec<_>>>()?;
     let mount_props = prop_calls.iter().map(|c| quote! { let _ = #cf.#c; });
     let rec_props: Vec<TokenStream> = prop_calls
         .iter()
@@ -268,8 +269,9 @@ pub(super) fn emit_component_node(
         ::ui::__private::ComponentInstance::flush_node_commands(&mut #state_ts.#cf, &mut #state_ts.#cs, __tree);
     });
     for ev in &comp.attrs.events {
-        let drainer = format_ident!("__ui_drain_emit_{}", kebab_to_snake(&ev.kebab_name));
-        let handler = format_ident!("{}", ev.handler);
+        let drainer_name = format!("__ui_drain_emit_{}", kebab_to_snake(&ev.kebab_name));
+        let drainer = super::parse_ident(&drainer_name, scope.span)?;
+        let handler = super::parse_ident(&ev.handler, scope.span)?;
         let call = if ev.arg == EventArg::Value {
             quote! { self.#handler(__val); }
         } else {

@@ -106,18 +106,7 @@ impl ShowcaseGpu3dHooks {
 
     fn release_resources(&mut self) {
         self.pipeline = ActiveGpuPipeline::None;
-        self.scratch.wall_verts.clear();
-        self.scratch.wall_verts.shrink_to_fit();
-        self.scratch.wall_indices.clear();
-        self.scratch.wall_indices.shrink_to_fit();
-        self.scratch.floor_verts.clear();
-        self.scratch.floor_verts.shrink_to_fit();
-        self.scratch.floor_indices.clear();
-        self.scratch.floor_indices.shrink_to_fit();
-        self.scratch.opaque_verts.clear();
-        self.scratch.opaque_verts.shrink_to_fit();
-        self.scratch.opaque_indices.clear();
-        self.scratch.opaque_indices.shrink_to_fit();
+        self.scratch = Chart3dMeshScratch::default();
         self.alpha_vbytes.clear();
         self.alpha_vbytes.shrink_to_fit();
         self.alpha_indices.clear();

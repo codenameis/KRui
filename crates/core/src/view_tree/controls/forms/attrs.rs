@@ -145,6 +145,16 @@ impl ViewTree {
             })
             .collect();
         sync_select_selected_option(&mut inner, node_id);
+        let opt_len = inner.control(node_id).map_or(0, |c| c.select_options.len());
+        if let Some(popup) = inner.interaction.select_popup_mut()
+            && popup.select_id == node_id
+        {
+            if opt_len == 0 {
+                let _ = crate::view_tree::select_popup::close_select_popup(&mut inner);
+            } else {
+                popup.highlighted_index = popup.highlighted_index.min(opt_len - 1);
+            }
+        }
         if let Some(node) = inner.node_mut(node_id) {
             node.set_text_dirty(true);
         }

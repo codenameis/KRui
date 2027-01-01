@@ -39,14 +39,27 @@ pub(super) fn fill_radial_gradient_skia(
     if !rg.extra_stops.is_empty() {
         rg.extra_stops.with_stops(|raw| {
             let max_p = if rg.repeating {
-                raw.last().map_or(1.0, |s| s.position).clamp(1e-4, 1.0)
+                raw.last()
+                    .map_or(1.0, |s| {
+                        if s.position.is_finite() {
+                            s.position
+                        } else {
+                            1.0
+                        }
+                    })
+                    .clamp(1e-4, 1.0)
             } else {
                 1.0
             };
             scale_span = max_p;
             for s in raw {
+                let pos = if s.position.is_finite() {
+                    (s.position / max_p).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 stops.push(tiny_skia::GradientStop::new(
-                    (s.position / max_p).clamp(0.0, 1.0),
+                    pos,
                     to_skia_color(s.color, opacity),
                 ));
             }
@@ -54,13 +67,23 @@ pub(super) fn fill_radial_gradient_skia(
     } else {
         let inner_col = to_skia_color(rg.inner_color, opacity);
         let outer_col = to_skia_color(rg.outer_color, opacity);
-        if p0 > 0.0 {
-            stops.push(tiny_skia::GradientStop::new(0.0, inner_col));
-        }
-        stops.push(tiny_skia::GradientStop::new(p0, inner_col));
-        stops.push(tiny_skia::GradientStop::new(p1, outer_col));
-        if p1 < 1.0 {
+        if rg.repeating {
+            scale_span = p1.clamp(1e-4, 1.0);
+            let n0 = (p0 / scale_span).clamp(0.0, 1.0);
+            if n0 > 0.0 {
+                stops.push(tiny_skia::GradientStop::new(0.0, inner_col));
+            }
+            stops.push(tiny_skia::GradientStop::new(n0, inner_col));
             stops.push(tiny_skia::GradientStop::new(1.0, outer_col));
+        } else {
+            if p0 > 0.0 {
+                stops.push(tiny_skia::GradientStop::new(0.0, inner_col));
+            }
+            stops.push(tiny_skia::GradientStop::new(p0, inner_col));
+            stops.push(tiny_skia::GradientStop::new(p1, outer_col));
+            if p1 < 1.0 {
+                stops.push(tiny_skia::GradientStop::new(1.0, outer_col));
+            }
         }
     }
     let unit_origin = tiny_skia::Point::from_xy(0.0, 0.0);

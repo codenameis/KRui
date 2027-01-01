@@ -176,6 +176,15 @@ fn prepare_svg_load(
             );
             return (prev_scope, Some(None), None);
         }
+        if crate::view_tree::media_nodes::is_oversized_data_uri(trimmed) {
+            media.loaded_svg_src_key = None;
+            crate::view_tree::media_nodes::record_media_err(
+                &mut inner,
+                node_id,
+                "SVG data URI exceeds size limit".to_string(),
+            );
+            return (prev_scope, Some(None), None);
+        }
         let cold_key = crate::view_tree::dom::dom_store::components::BytesImageCacheKey::from_bytes(
             trimmed.as_bytes(),
         );

@@ -412,8 +412,17 @@ impl ViewTree {
                 && !inner.dirty.has_ui_scroll_anims()
                 && inner.has_pending_token_canvases()
         };
-        let (did_relayout, layout_us, world_rect_us) =
-            relayout_roots_if_dirty(&mut self.inner.borrow_mut(), viewport_w, viewport_h);
+        let (did_relayout, layout_us, world_rect_us) = {
+            let mut inner = self.inner.borrow_mut();
+            let res = relayout_roots_if_dirty(&mut inner, viewport_w, viewport_h);
+            inner.dirty.set_current_paint_viewport(LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: viewport_w as f32,
+                height: viewport_h as f32,
+            });
+            res
+        };
         if !token_only_redraw || did_relayout {
             crate::hot_path_counters::record_ui_turn();
         }
@@ -492,12 +501,6 @@ fn assemble_scene_damage(
         resolved_clear
     };
     inner.style.set_propagated_canvas_node(prop_node);
-    inner.dirty.set_current_paint_viewport(LayoutRect {
-        x: 0.0,
-        y: 0.0,
-        width: viewport_w as f32,
-        height: viewport_h as f32,
-    });
     let scale = inner.style.scale_factor().clamp(1.0, 4.0);
     let phys_w = ((viewport_w as f32 * scale).round() as u32).max(1);
     let phys_h = ((viewport_h as f32 * scale).round() as u32).max(1);

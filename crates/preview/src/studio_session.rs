@@ -20,7 +20,7 @@ use krui_core::{HoveredCursorKind, ViewTree};
 use krui_scene::PaintScene;
 use krui_style::{ColorScheme, ColorSchemePreference, LayoutRect};
 use krui_text::TextEngine;
-use krui_ui_types::{Mods, NodeId};
+use krui_ui_types::{InputKind, KeyAction, Mods, NodeId};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
@@ -46,6 +46,7 @@ pub enum ReloadOutcome {
 
 struct MountedCache {
     tracked_files: Vec<PathBuf>,
+    mounted_components: Vec<(PathBuf, String)>,
     node_meta: HashMap<NodeId, PreviewNodeMeta>,
     markup_hash: u64,
     style_hash: u64,
@@ -114,6 +115,7 @@ impl StudioSession {
             bind_queue,
             cache: MountedCache {
                 tracked_files: mounted.tracked_files,
+                mounted_components: mounted.mounted_components,
                 node_meta: mounted.node_meta,
                 markup_hash: mounted.markup_hash,
                 style_hash: mounted.style_hash,
@@ -150,6 +152,11 @@ impl StudioSession {
     #[must_use]
     pub fn tracked_files(&self) -> &[PathBuf] {
         &self.cache.tracked_files
+    }
+
+    #[must_use]
+    pub fn active_diagnostic(&self) -> Option<&PreviewDiagnostic> {
+        self.banner.active.as_ref()
     }
 
     #[must_use]
@@ -240,16 +247,11 @@ impl StudioSession {
 
     #[must_use]
     pub fn ime_state(&self) -> StudioImeState {
-        let Some(ime) = self.tree.focused_ime_state() else {
-            return StudioImeState {
-                enabled: false,
-                is_password: false,
-                caret_rect: None,
-            };
-        };
+        let kind = self.tree.focused_input_kind();
+        let is_password = kind == Some(InputKind::Password);
         StudioImeState {
-            enabled: ime.enabled,
-            is_password: false,
+            enabled: kind.is_some() && !is_password,
+            is_password,
             caret_rect: self.tree.focused_ime_cursor_area(),
         }
     }
@@ -289,10 +291,13 @@ impl StudioSession {
         vbufs: &VirtualBufferMap,
     ) -> ReloadOutcome {
         self.target_path = target_htmlx.to_path_buf();
-        self.inspector.selected = None;
-        self.inspector.hovered = None;
-        self.inspector.secondary_matches.clear();
-        self.reload_inner(vbufs, None, true)
+        let outcome = self.reload_inner(vbufs, None, true);
+        if matches!(outcome, ReloadOutcome::Remounted) {
+            self.inspector.selected = None;
+            self.inspector.hovered = None;
+            self.inspector.secondary_matches.clear();
+        }
+        outcome
     }
 
     /// Reloads the active target, fast-patching stylesheets when markup is unchanged.
@@ -436,8 +441,9 @@ impl StudioSession {
     }
 
     pub fn handle_key_down(&mut self, key: &str, mod_bits: u8, repeat: bool) {
-        let (_info, mods) = panel_key_to_key_info(key, mod_bits);
-        let _ = self.tree.dispatch_key_down_with_mods(key, mods, repeat);
+        let (info, mods) = panel_key_to_key_info(key, mod_bits);
+        let action = self.tree.dispatch_routed_key(&info, mods, repeat);
+        apply_studio_key_action(&mut self.tree, action);
         self.counters.dirty = true;
     }
 
@@ -534,6 +540,10 @@ impl StudioSession {
         state_override: Option<&PreviewStateStore>,
         force_remount: bool,
     ) -> ReloadOutcome {
+        let same_target =
+            self.cache.mounted_components.first().is_some_and(|(p, _)| {
+                normalize_path_key(p) == normalize_path_key(&self.target_path)
+            });
         let style_ctx = StyleCollectCtx {
             target_htmlx: &self.target_path,
             vbufs,
@@ -541,18 +551,27 @@ impl StudioSession {
             user_css_paths: &self.cache.user_css_paths,
             extra_stylesheets: &self.view.extra_stylesheets,
             standalone_stage: self.cache.standalone_stage,
+            mounted_components: &self.cache.mounted_components,
             tracked_files: &self.cache.tracked_files,
         };
         if !force_remount
-            && let Ok((next_style_hash, sheets)) = collect_stylesheets_only(&style_ctx)
+            && same_target
             && self.markup_is_unchanged(vbufs)
+            && let Ok(patched) = collect_stylesheets_only(&style_ctx)
         {
-            if next_style_hash == self.cache.style_hash {
-                return ReloadOutcome::Unchanged;
+            if patched.style_hash == self.cache.style_hash {
+                if self.banner.active.is_none() {
+                    return ReloadOutcome::Unchanged;
+                }
+                self.cache.tracked_files = patched.next_tracked_files;
+                self.banner.clear();
+                self.counters.dirty = true;
+                return ReloadOutcome::CssPatched;
             }
-            let refs: Vec<&str> = sheets.iter().map(String::as_str).collect();
+            let refs: Vec<&str> = patched.sheets.iter().map(String::as_str).collect();
             self.tree.replace_author_stylesheets(&refs);
-            self.cache.style_hash = next_style_hash;
+            self.cache.style_hash = patched.style_hash;
+            self.cache.tracked_files = patched.next_tracked_files;
             self.counters.style_patch_count = self.counters.style_patch_count.saturating_add(1);
             self.banner.clear();
             self.counters.dirty = true;
@@ -566,7 +585,7 @@ impl StudioSession {
             theme_choice: self.view.theme_choice,
             dark_mode,
             extra_stylesheets: &self.view.extra_stylesheets,
-            state_override,
+            state_override: same_target.then_some(state_override).flatten(),
         };
         match compile_and_mount(
             &mut next_tree,
@@ -577,10 +596,17 @@ impl StudioSession {
         ) {
             Ok((mounted, next_state)) => {
                 if !force_remount
+                    && same_target
+                    && self.banner.active.is_none()
                     && mounted.markup_hash == self.cache.markup_hash
                     && mounted.style_hash == self.cache.style_hash
                 {
                     return ReloadOutcome::Unchanged;
+                }
+                if !same_target {
+                    self.inspector.selected = None;
+                    self.inspector.hovered = None;
+                    self.inspector.secondary_matches.clear();
                 }
                 next_tree.set_color_scheme_preference(self.view.scheme_pref);
                 sync_dark_mode_class(&mut next_tree, mounted.stage_root);
@@ -588,6 +614,7 @@ impl StudioSession {
                 self.state = next_state;
                 self.cache = MountedCache {
                     tracked_files: mounted.tracked_files,
+                    mounted_components: mounted.mounted_components,
                     node_meta: mounted.node_meta,
                     markup_hash: mounted.markup_hash,
                     style_hash: mounted.style_hash,
@@ -612,7 +639,11 @@ impl StudioSession {
     fn markup_is_unchanged(&self, vbufs: &VirtualBufferMap) -> bool {
         let mut sources = BTreeMap::new();
         for path in &self.cache.tracked_files {
-            if path.extension().and_then(|e| e.to_str()) != Some("htmlx") {
+            if !path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("htmlx"))
+            {
                 continue;
             }
             let Ok(src) = read_with_virtual(path, vbufs) else {
@@ -632,6 +663,44 @@ impl StudioSession {
         }
         h.finish() == self.cache.markup_hash
     }
+}
+
+fn apply_studio_key_action(tree: &mut ViewTree, action: KeyAction) {
+    let _handled = match action {
+        KeyAction::None | KeyAction::Copy | KeyAction::Cut | KeyAction::Paste => false,
+        KeyAction::ClearFocus => tree.clear_focus(),
+        KeyAction::FocusTab { shift } => tree.dispatch_key_tab(shift).is_some(),
+        KeyAction::Backspace => tree.dispatch_backspace(),
+        KeyAction::Delete => tree.dispatch_delete(),
+        KeyAction::DeleteWordBackward => tree.dispatch_delete_word_backward(),
+        KeyAction::DeleteWordForward => tree.dispatch_delete_word_forward(),
+        KeyAction::CursorLeft => tree.dispatch_cursor_left(),
+        KeyAction::CursorRight => tree.dispatch_cursor_right(),
+        KeyAction::CursorUp => tree.dispatch_cursor_up(),
+        KeyAction::CursorDown => tree.dispatch_cursor_down(),
+        KeyAction::CursorHome => tree.dispatch_cursor_home(),
+        KeyAction::CursorEnd => tree.dispatch_cursor_end(),
+        KeyAction::SelectLeft => tree.dispatch_select_left(),
+        KeyAction::SelectRight => tree.dispatch_select_right(),
+        KeyAction::SelectUp => tree.dispatch_select_up(),
+        KeyAction::SelectDown => tree.dispatch_select_down(),
+        KeyAction::SelectHome => tree.dispatch_select_home(),
+        KeyAction::SelectEnd => tree.dispatch_select_end(),
+        KeyAction::WordLeft => tree.dispatch_word_left(),
+        KeyAction::WordRight => tree.dispatch_word_right(),
+        KeyAction::SelectWordLeft => tree.dispatch_select_word_left(),
+        KeyAction::SelectWordRight => tree.dispatch_select_word_right(),
+        KeyAction::Enter => tree.dispatch_key_enter(),
+        KeyAction::Space => tree.dispatch_key_space(),
+        KeyAction::InsertText(txt) => tree.dispatch_text_input(&txt),
+        KeyAction::SelectAll => tree.select_all(),
+        KeyAction::Undo => tree.dispatch_undo(),
+        KeyAction::Redo => tree.dispatch_redo(),
+        KeyAction::PageUp => tree.dispatch_page_up(),
+        KeyAction::PageDown => tree.dispatch_page_down(),
+        KeyAction::ScrollUp => tree.dispatch_scroll_up(),
+        KeyAction::ScrollDown => tree.dispatch_scroll_down(),
+    };
 }
 
 fn sync_dark_mode_class(tree: &mut ViewTree, stage_root: Option<NodeId>) {

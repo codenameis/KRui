@@ -29,10 +29,10 @@ pub(crate) fn build_input_handlers(
 
 fn make_pointer_down_handler(r: InputSignalRefs) -> PointerHandler {
     PointerHandler::new(move |ev: PointerEvent| {
-        let (_, _, sig_vp, _, _) = r.core;
+        let sig_vp = r.core.viewport;
         if ev.click_count >= 2 {
             sig_vp.update(|vp| vp.auto_fit());
-            update_zoom_badge(sig_vp, r.texts.3);
+            update_zoom_badge(sig_vp, r.texts.viewport_status);
             clear_interaction_chrome(r);
             return;
         }
@@ -72,7 +72,7 @@ fn try_minimap_pointer_down(
     let Some(mrect) = layout.minimap_rect else {
         return false;
     };
-    let (_, _, sig_vp, _, _) = r.core;
+    let sig_vp = r.core.viewport;
     let Some(hit) =
         sig_vp.with_untracked(|vp| hit_test_minimap([ev.local_x, ev.local_y], vp, mrect))
     else {
@@ -105,14 +105,14 @@ fn try_minimap_pointer_down(
             moved: true,
         });
     });
-    update_zoom_badge(sig_vp, r.texts.3);
+    update_zoom_badge(sig_vp, r.texts.viewport_status);
     clear_interaction_chrome(r);
     true
 }
 
 fn make_pointer_up_handler(r: InputSignalRefs) -> PointerHandler {
     PointerHandler::new(move |ev: PointerEvent| {
-        let (_, _, sig_vp, _, _) = r.core;
+        let sig_vp = r.core.viewport;
         let was_moved = sig_vp.with_untracked(|vp| vp.drag_anchor.is_some_and(|a| a.moved));
         sig_vp.update(|vp| vp.drag_anchor = None);
         if !was_moved {
@@ -125,7 +125,7 @@ fn make_pointer_up_handler(r: InputSignalRefs) -> PointerHandler {
 fn make_pointer_move_handler(r: InputSignalRefs) -> PointerHandler {
     PointerHandler::new(move |ev: PointerEvent| {
         let size = r.measured.with_untracked(|c| c.get());
-        let (_, _, sig_vp, _, _) = r.core;
+        let sig_vp = r.core.viewport;
         if ev.buttons == 0 && sig_vp.with_untracked(|vp| vp.drag_anchor.is_some()) {
             sig_vp.update(|vp| vp.drag_anchor = None);
         }
@@ -144,7 +144,7 @@ fn make_pointer_move_handler(r: InputSignalRefs) -> PointerHandler {
                 | ViewportDragKind::MinimapResizeRight => {
                     if let Some(mrect) = layout.minimap_rect {
                         sig_vp.update(|vp| vp.apply_minimap_drag(ev.local_x, mrect.x, mrect.width));
-                        update_zoom_badge(sig_vp, r.texts.3);
+                        update_zoom_badge(sig_vp, r.texts.viewport_status);
                         clear_interaction_chrome(r);
                     }
                     return;
@@ -163,7 +163,7 @@ fn make_pointer_move_handler(r: InputSignalRefs) -> PointerHandler {
 }
 
 fn apply_drag_pan(r: InputSignalRefs, axis_px: f32, plot_span: f32) {
-    let (_, _, sig_vp, _, _) = r.core;
+    let sig_vp = r.core.viewport;
     batch(move || {
         sig_vp.update(|vp| {
             if let Some(ref mut anchor) = vp.drag_anchor {
@@ -173,12 +173,12 @@ fn apply_drag_pan(r: InputSignalRefs, axis_px: f32, plot_span: f32) {
         });
         clear_interaction_chrome(r);
     });
-    update_zoom_badge(sig_vp, r.texts.3);
+    update_zoom_badge(sig_vp, r.texts.viewport_status);
 }
 
 fn make_wheel_handler(r: InputSignalRefs) -> WheelHandler {
     WheelHandler::new(move |ev: WheelEvent| {
-        let (sig_spec, sig_data, sig_vp, _, _) = r.core;
+        let (sig_spec, sig_data, sig_vp) = (r.core.spec, r.core.dataset, r.core.viewport);
         if sig_spec.with_untracked(|sp| sig_data.with_untracked(|ds| has_non_cartesian(sp, ds))) {
             return false;
         }
@@ -209,7 +209,7 @@ fn make_wheel_handler(r: InputSignalRefs) -> WheelHandler {
                 };
                 sig_vp.update(|vp| vp.pan_by_fraction(step));
             }
-            update_zoom_badge(sig_vp, r.texts.3);
+            update_zoom_badge(sig_vp, r.texts.viewport_status);
             clear_interaction_chrome(r);
             prevent_default_wheel();
             return true;
@@ -231,7 +231,7 @@ fn make_wheel_handler(r: InputSignalRefs) -> WheelHandler {
         } else {
             return false;
         }
-        update_zoom_badge(sig_vp, r.texts.3);
+        update_zoom_badge(sig_vp, r.texts.viewport_status);
         handle_hover_move([ev.local_x, ev.local_y], size, r);
         prevent_default_wheel();
         true
@@ -239,16 +239,21 @@ fn make_wheel_handler(r: InputSignalRefs) -> WheelHandler {
 }
 
 fn clear_interaction_chrome(r: InputSignalRefs) {
-    let (sig_spec, sig_data, sig_vp, sig_inter, _) = r.core;
+    let (sig_spec, sig_data, sig_vp, sig_inter) = (
+        r.core.spec,
+        r.core.dataset,
+        r.core.viewport,
+        r.core.interaction,
+    );
     let idle = sig_vp.with_untracked(|vp| {
         sig_spec.with_untracked(|sp| sig_data.with_untracked(|ds| format_idle_summary(sp, ds, vp)))
     });
     batch(move || {
         sig_inter.set(InteractionState::default());
-        r.chrome.0.set(false);
-        r.chrome.1.set(0.0);
-        r.cache.0.with_untracked(|c| c.set(None));
-        r.texts.2.set(idle);
+        r.chrome.visible.set(false);
+        r.chrome.opacity.set(0.0);
+        r.cache.key.with_untracked(|c| c.set(None));
+        r.texts.docked_summary.set(idle);
     });
 }
 
@@ -263,10 +268,17 @@ fn handle_hover_move(cursor: [f32; 2], size: Size, r: InputSignalRefs) {
         clear_interaction_chrome(r);
         return;
     }
-    let (sig_spec, sig_data, _, sig_inter, sig_theme) = r.core;
-    let (sig_tt_vis, sig_tt_op, sig_tt_x, sig_tt_y) = r.chrome;
-    let (sig_tt_title, sig_tt_items, sig_docked, _) = r.texts;
-    let (sig_hover_key, sig_hover_rev) = r.cache;
+    let (sig_spec, sig_data, sig_inter, sig_theme) = (
+        r.core.spec,
+        r.core.dataset,
+        r.core.interaction,
+        r.core.theme,
+    );
+    let (sig_tt_vis, sig_tt_op, sig_tt_x, sig_tt_y) =
+        (r.chrome.visible, r.chrome.opacity, r.chrome.x, r.chrome.y);
+    let (sig_tt_title, sig_tt_items, sig_docked) =
+        (r.texts.title, r.texts.items, r.texts.docked_summary);
+    let (sig_hover_key, sig_hover_rev) = (r.cache.key, r.cache.rev);
 
     let (hit, tooltip_mode, data_rev, idle, tooltip_stage) = probe_hover_context(cursor, size, r);
     let show_floating =
@@ -327,7 +339,8 @@ fn probe_hover_context(
     String,
     Size,
 ) {
-    let (sig_spec, sig_data, sig_vp, _, sig_theme) = r.core;
+    let (sig_spec, sig_data, sig_vp, sig_theme) =
+        (r.core.spec, r.core.dataset, r.core.viewport, r.core.theme);
     let vp = sig_vp.get_untracked();
     sig_spec.with_untracked(|spec| {
         sig_data.with_untracked(|dataset| {

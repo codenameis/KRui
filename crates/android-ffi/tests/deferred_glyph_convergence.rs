@@ -148,19 +148,14 @@ fn android_session_drains_deferred_glyph_backlog_on_idle_frames() {
     assert!(session.step_frame(1.0 / 60.0));
     assert!(
         session
-            .renderer
-            .as_ref()
+            .renderer()
             .expect("renderer")
             .last_damage_summary()
             .did_full_redraw,
         "frame 1 must render the full scene"
     );
     assert!(
-        session
-            .renderer
-            .as_ref()
-            .expect("renderer")
-            .pending_glyphs(),
+        session.renderer().expect("renderer").pending_glyphs(),
         "600 unique glyphs must exceed default 256/frame budget on frame 1"
     );
     assert!(
@@ -171,32 +166,18 @@ fn android_session_drains_deferred_glyph_backlog_on_idle_frames() {
     let max_partial_area = u64::from(WIDTH) * u64::from(HEIGHT) * 65 / 100;
     // Idle frames 2 and 3 (scene_unchanged = true, zero input) must converge via partial <65% damage.
     assert!(session.step_frame(1.0 / 60.0));
-    let f2_dmg = session
-        .renderer
-        .as_ref()
-        .expect("renderer")
-        .last_damage_summary();
+    let f2_dmg = session.renderer().expect("renderer").last_damage_summary();
     assert!(
         !f2_dmg.did_full_redraw
             && f2_dmg.rendered_area_px > 0
             && f2_dmg.rendered_area_px < max_partial_area,
         "frame 2 must drain via partial glyph damage (<65%), got {f2_dmg:?}"
     );
-    assert!(
-        session
-            .renderer
-            .as_ref()
-            .expect("renderer")
-            .pending_glyphs()
-    );
+    assert!(session.renderer().expect("renderer").pending_glyphs());
     assert!(session.poll_needs_frame());
 
     assert!(session.step_frame(1.0 / 60.0));
-    let f3_dmg = session
-        .renderer
-        .as_ref()
-        .expect("renderer")
-        .last_damage_summary();
+    let f3_dmg = session.renderer().expect("renderer").last_damage_summary();
     assert!(
         !f3_dmg.did_full_redraw
             && f3_dmg.rendered_area_px > 0
@@ -204,11 +185,7 @@ fn android_session_drains_deferred_glyph_backlog_on_idle_frames() {
         "frame 3 must drain via partial glyph damage (<65%), got {f3_dmg:?}"
     );
     assert!(
-        !session
-            .renderer
-            .as_ref()
-            .expect("renderer")
-            .pending_glyphs(),
+        !session.renderer().expect("renderer").pending_glyphs(),
         "all 600 glyphs must finish rasterizing by frame 3"
     );
     assert!(
@@ -217,8 +194,7 @@ fn android_session_drains_deferred_glyph_backlog_on_idle_frames() {
     );
 
     let actual_fb = session
-        .renderer
-        .as_mut()
+        .renderer_mut()
         .expect("renderer")
         .framebuffer_rgba()
         .expect("rendered fb")
@@ -318,11 +294,7 @@ fn surface_recreate_repaints_blank_surface_and_settled_anims_use_partial_damage(
     assert!(session.step_frame(0.020));
     // Step 3 (52ms): settled anim remains in commit_slot.anims, small dirty rect must take partial damage.
     assert!(session.step_frame(0.016));
-    let f3 = session
-        .renderer
-        .as_ref()
-        .expect("renderer")
-        .last_damage_summary();
+    let f3 = session.renderer().expect("renderer").last_damage_summary();
     assert!(
         !f3.did_full_redraw
             && f3.rendered_area_px > 0
@@ -337,18 +309,13 @@ fn surface_recreate_repaints_blank_surface_and_settled_anims_use_partial_damage(
         "on_surface_created must invalidate app damage"
     );
     assert!(session.step_frame(0.016));
-    let f4 = session
-        .renderer
-        .as_ref()
-        .expect("renderer")
-        .last_damage_summary();
+    let f4 = session.renderer().expect("renderer").last_damage_summary();
     assert!(
         f4.did_full_redraw,
         "recreated blank surface must force full repaint even when scene_unchanged"
     );
     let fb = session
-        .renderer
-        .as_mut()
+        .renderer_mut()
         .expect("renderer")
         .framebuffer_rgba()
         .expect("recreated fb");
@@ -423,11 +390,7 @@ fn clearing_active_anim_forces_full_settle_repaint() {
     );
     assert!(session.step_frame(0.016));
     assert!(session.step_frame(0.016));
-    let f2 = session
-        .renderer
-        .as_ref()
-        .expect("renderer")
-        .last_damage_summary();
+    let f2 = session.renderer().expect("renderer").last_damage_summary();
     assert!(
         f2.did_full_redraw,
         "clearing active anim must force full settle repaint, got {f2:?}"
@@ -695,11 +658,7 @@ fn android_surface_resize_forces_full_repaint_even_when_scene_unchanged() {
     assert!(session.step_frame(0.020));
     assert!(session.on_surface_resized(640, 480, 1.0));
     assert!(session.step_frame(0.016));
-    let dmg = session
-        .renderer
-        .as_ref()
-        .expect("renderer")
-        .last_damage_summary();
+    let dmg = session.renderer().expect("renderer").last_damage_summary();
     assert!(
         dmg.did_full_redraw,
         "surface resize must force full repaint even when scene_unchanged, got {dmg:?}"

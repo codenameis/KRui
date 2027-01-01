@@ -125,6 +125,16 @@ fn extract_fvar_axes(face: &TtfFace<'_>) -> Vec<FvarAxisInfo> {
 const MAX_CUSTOM_FONT_FACES: usize = 256;
 const MAX_FACE_META_CACHE: usize = 512;
 
+pub(crate) fn is_font_face_rule_registered(
+    custom_faces: &[RegisteredFontFace],
+    rule: &FontFaceRule,
+) -> bool {
+    let dedup = hash_font_face_rule(rule);
+    custom_faces
+        .iter()
+        .any(|f| f.dedup_hash == dedup && font_face_rules_eq(&f.dedup_rule, rule))
+}
+
 pub(crate) fn register_font_face_rules(
     font_system: &mut FontSystem,
     face_meta_cache: &mut HashMap<FontId, CachedFaceMeta>,
@@ -282,8 +292,18 @@ fn push_aliased_face(
     })
 }
 
-fn font_face_rules_eq(a: &FontFaceRule, b: &FontFaceRule) -> bool {
-    let opt_bits = |v: Option<f32>| v.map(f32::to_bits);
+fn canonical_f32_bits(v: f32) -> u32 {
+    if v.is_nan() {
+        0x7fc0_0000
+    } else if v == 0.0 {
+        0
+    } else {
+        v.to_bits()
+    }
+}
+
+pub(crate) fn font_face_rules_eq(a: &FontFaceRule, b: &FontFaceRule) -> bool {
+    let opt_bits = |v: Option<f32>| v.map(canonical_f32_bits);
     a.family == b.family
         && a.container_format == b.container_format
         && a.weight_min == b.weight_min
@@ -324,7 +344,10 @@ fn hash_font_face_rule(r: &FontFaceRule) -> u64 {
         r.metrics_override.descent_pct,
         r.metrics_override.line_gap_pct,
     ] {
-        fnv_mix(&mut h, &opt.map_or(u32::MAX, f32::to_bits).to_le_bytes());
+        fnv_mix(
+            &mut h,
+            &opt.map_or(u32::MAX, canonical_f32_bits).to_le_bytes(),
+        );
     }
     fnv_mix(&mut h, &(r.sources.len() as u64).to_le_bytes());
     for s in &r.sources {
@@ -369,24 +392,25 @@ mod tests {
         assert!(font_face_rules_eq(&base, &base));
 
         let mut nan_rule = base.clone();
-        nan_rule.metrics_override.ascent_pct = Some(f32::NAN);
-        assert!(font_face_rules_eq(&nan_rule, &nan_rule));
+        nan_rule.metrics_override.ascent_pct = Some(f32::from_bits(0x7fc0_0001));
+        let mut nan_rule_2 = base.clone();
+        nan_rule_2.metrics_override.ascent_pct = Some(f32::from_bits(0x7fc0_1234));
+        assert!(font_face_rules_eq(&nan_rule, &nan_rule_2));
         assert_eq!(
             hash_font_face_rule(&nan_rule),
-            hash_font_face_rule(&nan_rule)
+            hash_font_face_rule(&nan_rule_2)
         );
     }
 
+    #[cfg(feature = "system-fonts")]
     #[test]
     fn font_face_registry_enforces_max_custom_faces_cap() {
         let mut fs = FontSystem::new();
-        let Some(sample_family) = fs
+        let sample_family = fs
             .db()
             .faces()
             .find_map(|f| f.families.first().map(|(n, _)| n.clone()))
-        else {
-            return;
-        };
+            .expect("expected at least one installed font face");
         let mut meta = HashMap::new();
         let mut custom = Vec::new();
         let rules: Vec<FontFaceRule> = (0..(MAX_CUSTOM_FONT_FACES + 8))

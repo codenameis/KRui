@@ -1,7 +1,6 @@
 //! Public runtime query/pause/cleanup/deferred-drop entrypoints for `runtime`.
 
 use super::session_hub::{self, RUNTIME};
-use super::state::CLEANUP_PRUNE_THRESHOLD;
 use crate::arena::{RuntimeStats, ScopeId};
 use std::rc::Rc;
 
@@ -12,56 +11,14 @@ pub(crate) fn set_scope_paused(scope_id: ScopeId, paused: bool) {
     let Some(sess) = session_hub::session_for_generation(scope_id.generation) else {
         return;
     };
-    if let Ok(mut rt) = sess.inner.runtime.try_borrow_mut() {
-        let updated = if let Some(slot) = rt
+    if let Ok(mut rt) = sess.inner.runtime.try_borrow_mut()
+        && let Some(slot) = rt
             .scopes
             .get_mut(scope_id.index as usize)
             .filter(|s| s.alive && s.generation == scope_id.generation)
-        {
-            slot.paused = paused;
-            true
-        } else {
-            false
-        };
-        if updated {
-            let self_effective = rt.is_scope_paused(scope_id);
-            let children = if let Some(slot) = rt
-                .scopes
-                .get_mut(scope_id.index as usize)
-                .filter(|s| s.alive && s.generation == scope_id.generation)
-            {
-                if let Some(flag) = &slot.paused_flag {
-                    flag.store(self_effective, std::sync::atomic::Ordering::Release);
-                }
-                slot.owned_children.clone()
-            } else {
-                Vec::new()
-            };
-            let mut stack: Vec<(ScopeId, bool)> = children
-                .into_iter()
-                .map(|cid| (cid, self_effective))
-                .collect();
-            let max_visits = rt.scopes.len();
-            for _ in 0..max_visits {
-                let Some((cid, parent_eff)) = stack.pop() else {
-                    break;
-                };
-                if let Some(cslot) = rt
-                    .scopes
-                    .get_mut(cid.index as usize)
-                    .filter(|s| s.alive && s.generation == cid.generation)
-                {
-                    let eff = parent_eff || cslot.paused;
-                    if let Some(flag) = &cslot.paused_flag {
-                        flag.store(eff, std::sync::atomic::Ordering::Release);
-                    }
-                    for &grandchild in &cslot.owned_children {
-                        stack.push((grandchild, eff));
-                    }
-                }
-            }
-        }
-    };
+    {
+        slot.paused = paused;
+    }
 }
 
 /// Returns `true` if `scope_id` or any live ancestor `Scope` is currently paused (Keep-Alive inactive route).
@@ -78,11 +35,7 @@ pub fn is_scope_paused(scope_id: ScopeId) -> bool {
         .is_ok_and(|rt| rt.is_scope_paused(scope_id))
 }
 
-pub(crate) fn register_scope_cleanup(
-    scope_id: ScopeId,
-    active_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    cb: impl Fn() + 'static,
-) {
+pub(crate) fn register_scope_cleanup(scope_id: ScopeId, cb: impl Fn() + 'static) {
     let target_sess = if scope_id == ScopeId::ROOT {
         Some(session_hub::active_session())
     } else {
@@ -99,13 +52,7 @@ pub(crate) fn register_scope_cleanup(
             .get_mut(scope_id.index as usize)
             .filter(|s| s.alive && s.generation == scope_id.generation)
         {
-            if slot.cleanups.len() >= CLEANUP_PRUNE_THRESHOLD {
-                slot.cleanups.retain(|(act, _)| {
-                    act.as_ref()
-                        .is_none_or(|a| a.load(std::sync::atomic::Ordering::Acquire))
-                });
-            }
-            slot.cleanups.push((active_flag, Rc::new(cb)));
+            slot.cleanups.push(Rc::new(cb));
             None
         } else {
             Some(cb)

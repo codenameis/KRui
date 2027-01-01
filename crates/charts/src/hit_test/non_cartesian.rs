@@ -108,8 +108,11 @@ fn hit_test_radar(
         .max(1e-6);
     let (cx, cy) = (size.width * 0.5, size.height * 0.5);
     let radius = (size.width.min(size.height) * 0.35).max(24.0);
+    if !cursor_px[0].is_finite() || !cursor_px[1].is_finite() {
+        return None;
+    }
     let (dx, dy) = (cursor_px[0] - cx, cursor_px[1] - cy);
-    if dx.hypot(dy) > radius * 1.18 {
+    if !dx.hypot(dy).is_finite() || dx.hypot(dy) > radius * 1.18 {
         return None;
     }
     let raw_ang = (dy.atan2(dx) + FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
@@ -135,7 +138,7 @@ fn hit_test_radar(
             y_value: val,
             anchor_px: anchor,
         };
-        if best.as_ref().is_none_or(|(pd, _)| d2 < *pd) {
+        if d2.is_finite() && best.as_ref().is_none_or(|(pd, _)| d2 < *pd) {
             best = Some((d2, cand));
         }
     }

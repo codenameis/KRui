@@ -370,6 +370,16 @@ fn round8_parser_guards_origin_keyframes_property_selector_color_mix_clip() {
     );
     assert!(eng.paint_style(cl).expect("cl").clip_path.is_none());
     assert_eq!(eng.paint_style(div_cls).expect("div_cls").opacity, 1.0);
+    let kfs = eng.keyframes_defs();
+    let kf = kfs
+        .iter()
+        .find(|k| k.name == "kf")
+        .expect("expected @keyframes kf");
+    assert!(
+        kf.stops.iter().all(|s| (0.0..=1.0).contains(&s.offset)),
+        "out-of-range keyframe stops must be rejected: {:?}",
+        kf.stops.iter().map(|s| s.offset).collect::<Vec<_>>()
+    );
 }
 
 #[test]

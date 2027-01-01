@@ -1,19 +1,18 @@
 //! Safe Android lifecycle session (`AndroidSession`) over [`HostedApp`] (zero `unsafe`).
 
-mod ime_ops;
-
 use crate::ime_bridge::{
-    AndroidTextInputHost, input_kind_to_android_code, touch_phase_from_android_action,
+    AndroidTextInputHost, editor_action_from_android_code, input_kind_to_android_code,
+    touch_phase_from_android_action,
 };
 use krui_a11y::AccessTree;
 use krui_host_api::{
-    ColdBudget, FrameCommit, HostEnvPatch, HostInputEvent, HostedApp, ImeOutput, InputOutcome,
-    NextFrame, PlatformOutput, PollOutcome,
+    ColdBudget, FrameCommit, HostEnvPatch, HostImeCommand, HostInputEvent, HostedApp, ImeOutput,
+    InputOutcome, NextFrame, PlatformOutput, PollOutcome,
 };
 use krui_renderer::AdaptiveRenderer;
 use krui_scene::{GpuResourceLimits, RenderBackendPreference};
-use krui_style::{Color, ColorScheme};
-use krui_ui_types::{DamageRect, Size, Timestamp, UiWaker, ViewportInsets};
+use krui_style::{Color, ColorScheme, LayoutRect};
+use krui_ui_types::{DamageRect, EditingState, Size, Timestamp, UiWaker, ViewportInsets};
 use std::sync::Arc;
 
 struct EmptyHostedApp;
@@ -78,8 +77,7 @@ enum AnimComposePhase {
 /// [`AdaptiveRenderer`], and [`AndroidTextInputHost`].
 pub struct AndroidSession {
     app: Box<dyn HostedApp>,
-    /// Surface renderer (`None` between `on_surface_destroyed` and `on_surface_created`).
-    pub renderer: Option<AdaptiveRenderer>,
+    renderer: Option<AdaptiveRenderer>,
     /// Safe state mirror implementing `TextInputHost` for `KruiView.kt`.
     pub ime_host: AndroidTextInputHost,
     prefer_gpu: bool,
@@ -187,7 +185,17 @@ impl AndroidSession {
 
     /// Returns `true` when a surface/renderer backing is currently active.
     pub const fn is_surface_alive(&self) -> bool {
-        self.surface_alive
+        self.surface_alive && self.renderer.is_some()
+    }
+
+    /// Returns a shared reference to the active surface renderer, if attached.
+    pub const fn renderer(&self) -> Option<&AdaptiveRenderer> {
+        self.renderer.as_ref()
+    }
+
+    /// Returns a mutable reference to the active surface renderer, if attached.
+    pub fn renderer_mut(&mut self) -> Option<&mut AdaptiveRenderer> {
+        self.renderer.as_mut()
     }
 
     pub(crate) fn now_ts(&self) -> Timestamp {
@@ -506,6 +514,80 @@ impl AndroidSession {
             scale,
         );
     }
+    /// Dispatches Android `InputConnection.setComposingText(text, newCursorPosition)`.
+    pub fn set_composing_text(&mut self, text: &str, new_cursor_pos: i32) -> bool {
+        self.dispatch_ime_command(HostImeCommand::SetComposingUtf16 {
+            text: text.to_string(),
+            new_cursor_pos,
+        })
+    }
+
+    /// Dispatches Android `InputConnection.commitText(text, newCursorPosition)`.
+    pub fn commit_text(&mut self, text: &str, new_cursor_pos: i32) -> bool {
+        self.dispatch_ime_command(HostImeCommand::CommitUtf16 {
+            text: text.to_string(),
+            new_cursor_pos,
+        })
+    }
+
+    /// Dispatches `InputConnection.deleteSurroundingText` using UTF-16 code-unit lengths.
+    pub fn delete_surrounding_text_utf16(&mut self, before_u16: i32, after_u16: i32) -> bool {
+        self.dispatch_ime_command(HostImeCommand::DeleteSurroundingUtf16 {
+            before_u16,
+            after_u16,
+        })
+    }
+
+    /// Dispatches `InputConnection.setSelection(start, end)` using UTF-16 code-unit offsets.
+    pub fn set_selection_utf16(&mut self, start_u16: i32, end_u16: i32) -> bool {
+        self.dispatch_ime_command(HostImeCommand::SetSelectionUtf16 { start_u16, end_u16 })
+    }
+
+    /// Dispatches Android `InputConnection.finishComposingText`.
+    pub fn finish_composing_text(&mut self) -> bool {
+        self.dispatch_ime_command(HostImeCommand::FinishComposing)
+    }
+
+    /// Dispatches Android `InputConnection.performEditorAction(imeAction)`.
+    pub fn perform_editor_action(&mut self, ime_action: i32) -> bool {
+        self.dispatch_ime_command(HostImeCommand::EditorAction(
+            editor_action_from_android_code(ime_action),
+        ))
+    }
+
+    /// Stores a validated non-empty live-preview endpoint address sent by `TEXT_OP_CONNECT_PREVIEW`.
+    pub fn set_preview_address(&mut self, address: &str) -> bool {
+        let trimmed = address.trim();
+        if trimmed.is_empty() {
+            self.preview_address = None;
+            return false;
+        }
+        self.preview_address = Some(trimmed.to_string());
+        true
+    }
+
+    /// Returns the currently configured preview endpoint address, if any.
+    pub fn preview_address(&self) -> Option<&str> {
+        self.preview_address.as_deref()
+    }
+
+    /// Returns the live focused text [`EditingState`] snapshot for JVM IME readback.
+    pub fn editing_state(&self) -> Option<EditingState> {
+        self.app.ime_output().editing_state
+    }
+
+    /// Synchronizes `ime_host` from live app state and returns the active caret rectangle in logical coordinates.
+    pub fn caret_rect(&mut self) -> Option<LayoutRect> {
+        let ime = self.app.ime_output();
+        self.sync_ime_from_output(&ime);
+        ime.cursor_area
+    }
+
+    fn dispatch_ime_command(&mut self, cmd: HostImeCommand) -> bool {
+        let outcome = self.app.input(crate::input_translate::translate_ime(cmd));
+        self.sync_ime_from_output(&outcome.platform.ime);
+        outcome.handled
+    }
 }
 
 fn sanitize_non_negative_px(v: f32) -> f32 {
@@ -513,8 +595,8 @@ fn sanitize_non_negative_px(v: f32) -> f32 {
 }
 
 fn sanitize_scale(scale_factor: f32) -> f32 {
-    if scale_factor.is_finite() && scale_factor >= 1.0 {
-        scale_factor
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor.clamp(1.0, 4.0)
     } else {
         1.0
     }

@@ -297,16 +297,23 @@ pub fn sample_premul_rgba(stops: &[GradientStop], t: f32) -> [f32; 4] {
     if stops.is_empty() {
         return [0.0; 4];
     }
-    let tc = t.clamp(0.0, 1.0);
-    if tc <= stops[0].position {
+    let tc = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if !stops[0].position.is_finite() || tc <= stops[0].position {
         return to_premul_f32(stops[0].color);
     }
     let last = stops[stops.len() - 1];
-    if tc >= last.position {
+    if !last.position.is_finite() || tc >= last.position {
         return to_premul_f32(last.color);
     }
     for win in stops.windows(2) {
         let (a, b) = (win[0], win[1]);
+        if !a.position.is_finite() || !b.position.is_finite() {
+            return to_premul_f32(a.color);
+        }
         if tc <= b.position {
             let span = (b.position - a.position).max(1e-5);
             let f = ((tc - a.position) / span).clamp(0.0, 1.0);

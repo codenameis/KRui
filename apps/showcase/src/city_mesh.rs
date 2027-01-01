@@ -283,8 +283,19 @@ pub fn resolve_default_city_path(override_path: Option<&str>, preset_filename: &
         })
 }
 
+const MAX_CITY_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Loads an external `.glb` or `.obj` (+ sibling `.mtl`) 3D city model from disk.
 pub fn load_city_file(path: &Path) -> Result<CityMesh, String> {
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("failed to stat `{}`: {e}", path.display()))?;
+    if meta.len() > MAX_CITY_FILE_BYTES {
+        return Err(format!(
+            "3D city file `{}` exceeds {} MiB limit",
+            path.display(),
+            MAX_CITY_FILE_BYTES / (1024 * 1024)
+        ));
+    }
     let bytes =
         std::fs::read(path).map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
     let file_size_kb = bytes.len().div_ceil(1024);
@@ -334,15 +345,27 @@ fn normalize_and_pack_city(raw: RawCityGeometry, path: &Path, file_size_kb: usiz
 
     let mut vbytes = Vec::with_capacity(raw.vertices.len().saturating_mul(40));
     for v in &raw.vertices {
-        let px = ((v.pos[0] - cx) * scale).clamp(-2.0, 2.0);
-        let py = ((v.pos[1] - base_y) * scale).clamp(-0.5, 4.0);
-        let pz = ((v.pos[2] - cz) * scale).clamp(-2.0, 2.0);
+        let safe = |val: f32, lo: f32, hi: f32| {
+            if val.is_finite() {
+                val.clamp(lo, hi)
+            } else {
+                0.0
+            }
+        };
+        let px = safe((v.pos[0] - cx) * scale, -2.0, 2.0);
+        let py = safe((v.pos[1] - base_y) * scale, -0.5, 4.0);
+        let pz = safe((v.pos[2] - cz) * scale, -2.0, 2.0);
         let n = norm3(v.normal);
         push_gpu_vertex(
             &mut vbytes,
             [px, py, pz],
             n,
-            [v.color_lin[0], v.color_lin[1], v.color_lin[2], v.roughness],
+            [
+                safe(v.color_lin[0], 0.0, 1.0),
+                safe(v.color_lin[1], 0.0, 1.0),
+                safe(v.color_lin[2], 0.0, 1.0),
+                safe(v.roughness, 0.08, 1.0),
+            ],
         );
     }
     let (backdrop_bytes, backdrop_indices) = build_sky_and_ground_geometry();
@@ -410,8 +433,18 @@ fn load_sibling_mtl(obj_path: &Path, obj_text: &str) -> HashMap<String, [f32; 3]
     for line in obj_text.lines() {
         let trimmed = line.trim();
         if let Some(mtl_name) = trimmed.strip_prefix("mtllib ") {
-            let mtl_path = dir.join(mtl_name.trim());
-            if let Ok(content) = std::fs::read_to_string(mtl_path) {
+            let candidate = Path::new(mtl_name.trim());
+            let mut comps = candidate.components();
+            let Some(std::path::Component::Normal(file_name)) = comps.next() else {
+                continue;
+            };
+            if comps.next().is_some() {
+                continue;
+            }
+            let mtl_path = dir.join(file_name);
+            if std::fs::metadata(&mtl_path).is_ok_and(|m| m.len() <= MAX_CITY_FILE_BYTES)
+                && let Ok(content) = std::fs::read_to_string(mtl_path)
+            {
                 parse_mtl_colors(&content, &mut map);
             }
         }

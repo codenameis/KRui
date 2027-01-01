@@ -209,13 +209,18 @@ impl Plugin for KruiBevyPlugin {
 }
 
 fn sync_krui_inspectable_world(world: &mut World) {
-    let hud = world.resource_mut::<KruiBevyHudResource>().clone();
+    let Some(hud) = world.get_resource::<KruiBevyHudResource>().cloned() else {
+        return;
+    };
     let drained = match hud.pending_patches.lock() {
         Ok(mut queue) => std::mem::take(&mut *queue),
         Err(poisoned) => {
             hud.failed_patches.fetch_add(1, Ordering::Relaxed);
             let mut queue = poisoned.into_inner();
-            std::mem::take(&mut *queue)
+            let items = std::mem::take(&mut *queue);
+            drop(queue);
+            hud.pending_patches.clear_poison();
+            items
         }
     };
     let mut adapter = BevyWorldAdapter(world);
@@ -234,6 +239,8 @@ fn sync_krui_inspectable_world(world: &mut World) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     *dst = snaps;
+    drop(dst);
+    hud.latest_snapshots.clear_poison();
 }
 
 /// Exposes direct single-call sync between a Bevy [`World`] and [`ReactiveEcsInspector`].

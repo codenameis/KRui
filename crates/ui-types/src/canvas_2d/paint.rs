@@ -222,7 +222,7 @@ pub enum CanvasTextAlign {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct CanvasState {
+pub(super) struct CanvasState {
     pub transform: Affine2,
     pub global_alpha: f32,
     pub line_cap: CanvasLineCap,
@@ -248,7 +248,7 @@ impl Default for CanvasState {
     }
 }
 
-pub(crate) fn scale_color_alpha(color: Color, global_alpha: f32) -> Color {
+pub(super) fn scale_color_alpha(color: Color, global_alpha: f32) -> Color {
     let a = ((color.a as f32 / 255.0) * global_alpha.clamp(0.0, 1.0) * 255.0)
         .round()
         .clamp(0.0, 255.0) as u8;

@@ -21,6 +21,7 @@ pub fn encode_rle_rgba_frame(seq: u32, width: u16, height: u16, rgba: &[u8]) -> 
     out.extend_from_slice(&width.to_le_bytes());
     out.extend_from_slice(&height.to_le_bytes());
     let Some(slice) = rgba.get(..expected_bytes).filter(|_| pixel_count > 0) else {
+        out[8..12].copy_from_slice(&[0, 0, 0, 0]);
         return out;
     };
     let (pixels, _) = slice.as_chunks::<4>();
@@ -61,14 +62,18 @@ pub fn decode_rle_rgba_frame(packet: &[u8]) -> Result<(u32, u16, u16, Vec<u8>), 
     if expected > MAX_DECODED_FRAME_BYTES {
         return Err("KRFR decoded frame exceeds 128 MiB cap".to_string());
     }
+    let payload = packet.get(12..).unwrap_or(&[]);
+    if !payload.len().is_multiple_of(5) {
+        return Err("KRFR payload length is not a multiple of 5-byte RLE runs".to_string());
+    }
     let mut out = Vec::with_capacity(expected);
-    let (runs, _) = packet.get(12..).unwrap_or(&[]).as_chunks::<5>();
-    for run_slice in runs {
+    let (runs, _) = payload.as_chunks::<5>();
+    'runs: for run_slice in runs {
         let count = usize::from(run_slice[0]) + 1;
         let px = [run_slice[1], run_slice[2], run_slice[3], run_slice[4]];
         for _ in 0..count {
             if out.len() >= expected {
-                break;
+                break 'runs;
             }
             out.extend_from_slice(&px);
         }

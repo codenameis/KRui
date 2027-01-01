@@ -106,7 +106,9 @@ impl HttpAssetLoader {
         file.take(max_disk.saturating_add(1))
             .read_to_end(&mut raw)
             .ok()?;
-        decode_verified_cache_entry(&raw, uri, self.max_bytes)
+        let payload = decode_verified_cache_entry(&raw, uri, self.max_bytes)?;
+        self.insert_memory_cache(uri, Arc::from(payload.as_slice()));
+        Some(payload)
     }
 
     fn insert_memory_cache(&self, uri: &str, bytes: Arc<[u8]>) {
@@ -246,6 +248,9 @@ mod tests {
             "http://192.88.99.1/a.svg",
             "http://[::1]/a.svg",
             "http://[fc00::1]/a.svg",
+            "http://[fec0::1]/a.svg",
+            "http://[fe80::1]/a.svg",
+            "http://[4000::1]/a.svg",
             "http://[::ffff:127.0.0.1]/a.svg",
             "http://[::ffff:0:127.0.0.1]/a.svg",
             "http://[::127.0.0.1]/a.svg",

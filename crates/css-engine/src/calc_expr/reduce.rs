@@ -128,14 +128,15 @@ impl DeferredCalc {
 
 pub(super) fn combine_add_sub(a: MathVal, b: MathVal, add: bool) -> Option<MathVal> {
     match (a, b) {
-        (MathVal::Num(x), MathVal::Num(y)) => Some(MathVal::Num(if add { x + y } else { x - y })),
+        (MathVal::Num(x), MathVal::Num(y)) => {
+            let res = if add { x + y } else { x - y };
+            res.is_finite().then_some(MathVal::Num(res))
+        }
         (MathVal::Dim(da), MathVal::Dim(db)) => {
             if let (Some(pa), Some(pb)) = (da.try_fixed_px(), db.try_fixed_px()) {
-                Some(MathVal::Dim(DeferredCalc::Px(if add {
-                    pa + pb
-                } else {
-                    pa - pb
-                })))
+                let res = if add { pa + pb } else { pa - pb };
+                res.is_finite()
+                    .then_some(MathVal::Dim(DeferredCalc::Px(res)))
             } else {
                 let node = if add {
                     DeferredCalc::Add(Box::new(da), Box::new(db))
@@ -151,10 +152,18 @@ pub(super) fn combine_add_sub(a: MathVal, b: MathVal, add: bool) -> Option<MathV
 
 pub(super) fn combine_mul(a: MathVal, b: MathVal) -> Option<MathVal> {
     match (a, b) {
-        (MathVal::Num(x), MathVal::Num(y)) => Some(MathVal::Num(clamp_finite(x * y))),
+        (MathVal::Num(x), MathVal::Num(y)) => {
+            let res = x * y;
+            res.is_finite().then_some(MathVal::Num(clamp_finite(res)))
+        }
         (MathVal::Dim(d), MathVal::Num(s)) | (MathVal::Num(s), MathVal::Dim(d)) => {
+            if !s.is_finite() {
+                return None;
+            }
             if let Some(px) = d.try_fixed_px() {
-                Some(MathVal::Dim(DeferredCalc::Px(clamp_finite(px * s))))
+                let res = px * s;
+                res.is_finite()
+                    .then_some(MathVal::Dim(DeferredCalc::Px(clamp_finite(res))))
             } else {
                 Some(MathVal::Dim(DeferredCalc::Mul(Box::new(d), s)))
             }
@@ -167,16 +176,23 @@ pub(super) fn combine_div(a: MathVal, b: MathVal) -> Option<MathVal> {
     let MathVal::Num(s) = b else {
         return None;
     };
-    if s == 0.0 {
+    if !s.is_finite() || s == 0.0 {
         return None;
     }
     match a {
-        MathVal::Num(x) => Some(MathVal::Num(clamp_finite(x / s))),
+        MathVal::Num(x) => {
+            let res = x / s;
+            res.is_finite().then_some(MathVal::Num(clamp_finite(res)))
+        }
         MathVal::Dim(d) => {
             if let Some(px) = d.try_fixed_px() {
-                Some(MathVal::Dim(DeferredCalc::Px(clamp_finite(px / s))))
+                let res = px / s;
+                res.is_finite()
+                    .then_some(MathVal::Dim(DeferredCalc::Px(clamp_finite(res))))
             } else {
-                Some(MathVal::Dim(DeferredCalc::Mul(Box::new(d), 1.0 / s)))
+                let inv = 1.0 / s;
+                inv.is_finite()
+                    .then_some(MathVal::Dim(DeferredCalc::Mul(Box::new(d), inv)))
             }
         }
     }

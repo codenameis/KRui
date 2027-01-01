@@ -201,11 +201,15 @@ pub(crate) fn build_scatter_into(
 ) {
     let (x0, x1) = slice_bounds_f64(sc.xs());
     let (z0, z1) = slice_bounds_f64(sc.zs());
-    let (xs, zs, span) = (
-        (x1 - x0).max(1e-9),
-        (z1 - z0).max(1e-9),
-        (v_max - v_min).max(1e-9),
-    );
+    let norm_axis = |v: f64, lo: f64, hi: f64| -> f64 {
+        let diff = hi - lo;
+        let t = if diff.is_finite() {
+            (v - lo) / diff.max(1e-9)
+        } else {
+            (v * 0.5 - lo * 0.5) / (hi * 0.5 - lo * 0.5).max(1e-9)
+        };
+        if t.is_finite() { t } else { 0.0 }
+    };
     let (ico_v, ico_i) = ICOSPHERE_TEMPLATE.get_or_init(build_unit_icosphere_template);
     let n = sc.len();
     let sphere_r = 0.023_f32;
@@ -213,17 +217,17 @@ pub(crate) fn build_scatter_into(
     for i in 0..n {
         let (rx, ry, rz) = (sc.xs()[i], sc.ys()[i], sc.zs()[i]);
         let nx = if rx.is_finite() {
-            ((rx - x0) / xs - 0.5) as f32
+            (norm_axis(rx, x0, x1) - 0.5) as f32
         } else {
             0.0
         };
         let nz = if rz.is_finite() {
-            ((rz - z0) / zs - 0.5) as f32
+            (norm_axis(rz, z0, z1) - 0.5) as f32
         } else {
             0.0
         };
         let t = if ry.is_finite() {
-            ((ry - v_min) / span).clamp(0.0, 1.0) as f32
+            norm_axis(ry, v_min, v_max).clamp(0.0, 1.0) as f32
         } else {
             0.0
         };

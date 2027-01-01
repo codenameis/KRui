@@ -343,6 +343,26 @@ pub(crate) fn refresh_node_visual_bounds_upward(inner: &mut ViewTreeInner, node_
             union_rect_opt(&mut bounds_opt, cb);
         }
     }
+    let (unbounded, node_aff) = inner.node(node_id).map_or((false, None), |n| {
+        let aff =
+            (!n.has_unbounded_visual() && n.style.paint.has_non_identity_transform()).then(|| {
+                n.style
+                    .paint
+                    .effective_affine_for_rect(world.x, world.y, world.width, world.height)
+            });
+        (n.has_unbounded_visual(), aff)
+    });
+    if !unbounded
+        && let Some(aff) = node_aff
+        && aff.a.is_finite()
+        && aff.b.is_finite()
+        && aff.c.is_finite()
+        && aff.d.is_finite()
+        && aff.tx.is_finite()
+        && aff.ty.is_finite()
+    {
+        bounds_opt = bounds_opt.map(|b| crate::view_tree::clip_shape::transform_rect_aabb(aff, b));
+    }
     let next_bounds = bounds_opt.unwrap_or(LayoutRect {
         x: world.x,
         y: world.y,
@@ -355,14 +375,40 @@ pub(crate) fn refresh_node_visual_bounds_upward(inner: &mut ViewTreeInner, node_
         .is_some_and(|n| n.has_fixed_or_top_layer_descendant());
     let mut grow = next_bounds;
     while let Some(pid) = cur_parent {
-        let Some((parent_clips, next_parent)) = inner
-            .node(pid)
-            .map(|p| (p.style.layout.clips_overflow(), p.parent))
-        else {
+        let Some((parent_clips, next_parent, p_aff, p_unbounded)) = inner.node(pid).map(|p| {
+            let aff = (!p.has_unbounded_visual() && p.style.paint.has_non_identity_transform())
+                .then(|| {
+                    p.style.paint.effective_affine_for_rect(
+                        p.world_rect.x,
+                        p.world_rect.y,
+                        p.world_rect.width,
+                        p.world_rect.height,
+                    )
+                });
+            (
+                p.style.layout.clips_overflow(),
+                p.parent,
+                aff,
+                p.has_unbounded_visual(),
+            )
+        }) else {
             break;
         };
         if parent_clips && !grow_escapes_clip {
             break;
+        }
+        if !p_unbounded && let Some(aff) = p_aff {
+            if aff.a.is_finite()
+                && aff.b.is_finite()
+                && aff.c.is_finite()
+                && aff.d.is_finite()
+                && aff.tx.is_finite()
+                && aff.ty.is_finite()
+            {
+                grow = crate::view_tree::clip_shape::transform_rect_aabb(aff, grow);
+            } else {
+                break;
+            }
         }
         let pb = inner.subtree_visual_bounds(pid);
         let mut merged = (pb.width > 0.0 || pb.height > 0.0).then_some(pb);

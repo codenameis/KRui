@@ -1,13 +1,15 @@
 //! Deterministic BI Pivot aggregation, sorting, normalization, and chart projection engine.
 
-mod view_styles;
-
-use self::view_styles::series_style_for_pivot_view;
 use crate::data::{ChartDataset, HeatmapGrid, PieSlice, SeriesData, XyColumns};
-use crate::ids::{AxisId, AxisSide, PaneId, ScaleKind, SeriesId, TooltipTrigger, VisibilityMode};
+use crate::ids::{
+    AxisId, AxisSide, BarMode, MarkerShape, MarkerVisibility, PaneId, ScaleKind, SeriesId,
+    StrokeColor, TooltipTrigger, VisibilityMode,
+};
 use crate::pane::{ChartPaneSpec, ChartSpec, YAxisSpec};
 use crate::pivot_model::{AggFn, NormalizeMode, PivotChartView, PivotSpec, PivotTable, SortOrder};
-use crate::style::{HeatmapStyle, PieStyle, SeriesSpec, SeriesStyle};
+use crate::style::{
+    AreaStyle, BarStyle, HeatmapStyle, LineStyle, PieStyle, PointMarker, SeriesSpec, SeriesStyle,
+};
 use crate::theme::{ChartTheme, rgba};
 use krui_style::Color;
 use std::collections::HashMap;
@@ -465,5 +467,48 @@ impl PivotResult {
             ..ChartSpec::default()
         };
         (spec, std::mem::take(dataset))
+    }
+}
+
+fn series_style_for_pivot_view(view: PivotChartView, c_idx: usize) -> SeriesStyle {
+    match view {
+        PivotChartView::GroupedBar => SeriesStyle::Bar(BarStyle {
+            color: StrokeColor::ThemePalette(c_idx),
+            mode: BarMode::Grouped,
+            ..BarStyle::default()
+        }),
+        PivotChartView::StackedBar => SeriesStyle::Bar(BarStyle {
+            color: StrokeColor::ThemePalette(c_idx),
+            mode: BarMode::Stacked,
+            ..BarStyle::default()
+        }),
+        PivotChartView::Stacked100Bar => SeriesStyle::Bar(BarStyle {
+            color: StrokeColor::ThemePalette(c_idx),
+            mode: BarMode::Stacked100Pct,
+            ..BarStyle::default()
+        }),
+        PivotChartView::Line => SeriesStyle::Line(LineStyle {
+            color: StrokeColor::ThemePalette(c_idx),
+            marker: PointMarker {
+                shape: MarkerShape::Circle,
+                radius: 4.0,
+                visibility: MarkerVisibility::Always,
+                ..PointMarker::default()
+            },
+            ..LineStyle::default()
+        }),
+        PivotChartView::Area | PivotChartView::Heatmap | PivotChartView::Pie => {
+            SeriesStyle::Area(AreaStyle {
+                color: StrokeColor::ThemePalette(c_idx),
+                fill_alpha: 0.24,
+                marker: PointMarker {
+                    shape: MarkerShape::Circle,
+                    radius: 3.5,
+                    visibility: MarkerVisibility::Always,
+                    ..PointMarker::default()
+                },
+                ..AreaStyle::default()
+            })
+        }
     }
 }

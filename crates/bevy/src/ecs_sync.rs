@@ -10,7 +10,7 @@ pub const MAX_INSPECTOR_PENDING_PATCHES: usize = 4_096;
 pub struct EntityHandle(pub u64);
 
 /// TRS transform snapshot shared between ECS components and KRui editor inspectors.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct TransformSnapshot {
     /// World/local translation `[x, y, z]`.
     pub translation: [f32; 3],
@@ -18,6 +18,33 @@ pub struct TransformSnapshot {
     pub rotation_deg: [f32; 3],
     /// Non-uniform scale `[x, y, z]`.
     pub scale: [f32; 3],
+}
+
+#[inline]
+fn f32_canonical_eq(a: f32, b: f32) -> bool {
+    let norm = |v: f32| {
+        if v == 0.0 {
+            0.0_f32.to_bits()
+        } else if v.is_nan() {
+            f32::NAN.to_bits()
+        } else {
+            v.to_bits()
+        }
+    };
+    norm(a) == norm(b)
+}
+
+#[inline]
+fn vec3_canonical_eq(a: [f32; 3], b: [f32; 3]) -> bool {
+    f32_canonical_eq(a[0], b[0]) && f32_canonical_eq(a[1], b[1]) && f32_canonical_eq(a[2], b[2])
+}
+
+impl PartialEq for TransformSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        vec3_canonical_eq(self.translation, other.translation)
+            && vec3_canonical_eq(self.rotation_deg, other.rotation_deg)
+            && vec3_canonical_eq(self.scale, other.scale)
+    }
 }
 
 impl TransformSnapshot {

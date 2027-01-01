@@ -217,7 +217,17 @@ fn emit_interleaved_canvas_cmd(
                 scene,
             );
         }
-        vector_cmd => {
+        vector_cmd @ (CanvasCommand::FillRect { .. }
+        | CanvasCommand::StrokeRect { .. }
+        | CanvasCommand::FillCircle { .. }
+        | CanvasCommand::StrokeLine { .. }
+        | CanvasCommand::FillPath { .. }
+        | CanvasCommand::StrokePath { .. }
+        | CanvasCommand::FillGradient { .. }
+        | CanvasCommand::FillRectsBatch { .. }
+        | CanvasCommand::StrokePolyline { .. }
+        | CanvasCommand::StrokeSegmentsBatch { .. }
+        | CanvasCommand::DrawMarkersBatch { .. }) => {
             state.seed_if_needed();
             state.pending.push(vector_cmd.clone());
         }

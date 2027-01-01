@@ -7,7 +7,16 @@ use krui_scene::{
     PositionedGlyph, ScrollShiftHint,
 };
 
-const fn assert_send_sync<T: Send + Sync>() {}
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<PaintScene>();
+    assert_send_sync::<DrawPrimitive>();
+    assert_send_sync::<FrameDamageOutput>();
+    assert_send_sync::<ScrollShiftHint>();
+    assert_send_sync::<DecodedGlyphBitmap>();
+    assert_send_sync::<PositionedGlyph>();
+    assert_send_sync::<PaintScenePool>();
+};
 
 #[test]
 fn scene_commit_types_are_send_and_sync() {
@@ -16,13 +25,6 @@ fn scene_commit_types_are_send_and_sync() {
         "DrawPrimitive exceeded 96B budget: {} B",
         std::mem::size_of::<DrawPrimitive>()
     );
-    assert_send_sync::<PaintScene>();
-    assert_send_sync::<DrawPrimitive>();
-    assert_send_sync::<FrameDamageOutput>();
-    assert_send_sync::<ScrollShiftHint>();
-    assert_send_sync::<DecodedGlyphBitmap>();
-    assert_send_sync::<PositionedGlyph>();
-    assert_send_sync::<PaintScenePool>();
 
     // Confirm a populated PaintScene can actually move across a thread boundary.
     let scene = PaintScene::new(64, 32, krui_style::Color::BLACK);

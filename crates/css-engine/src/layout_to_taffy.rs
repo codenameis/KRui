@@ -13,6 +13,16 @@ use taffy::CheapCloneStr;
 use taffy::prelude::*;
 use taffy::style::TrackSizingFunction;
 
+#[inline]
+fn san_f32(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+#[inline]
+fn san_nonneg(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
 /// Converts a KRui [`LayoutStyle`] into a generic Taffy 0.15 [`Style<S>`].
 #[must_use]
 pub(crate) fn layout_style_to_taffy<S: CheapCloneStr>(s: &LayoutStyle) -> Style<S> {
@@ -28,7 +38,7 @@ pub(crate) fn layout_style_to_taffy<S: CheapCloneStr>(s: &LayoutStyle) -> Style<
             x: to_taffy_overflow(s.effective_overflow_x()),
             y: to_taffy_overflow(s.effective_overflow_y()),
         },
-        aspect_ratio: s.aspect_ratio,
+        aspect_ratio: s.aspect_ratio.filter(|v| v.is_finite() && *v > 0.0),
         flex_direction: match s.effective_flex_direction() {
             FlexDirection::Row => taffy::FlexDirection::Row,
             FlexDirection::Column => taffy::FlexDirection::Column,
@@ -70,11 +80,11 @@ pub(crate) fn layout_style_to_taffy<S: CheapCloneStr>(s: &LayoutStyle) -> Style<
             },
         ),
         gap: Size {
-            width: length(s.effective_column_gap()),
-            height: length(s.effective_row_gap()),
+            width: length(san_nonneg(s.effective_column_gap())),
+            height: length(san_nonneg(s.effective_row_gap())),
         },
-        flex_grow: s.flex_grow,
-        flex_shrink: s.flex_shrink,
+        flex_grow: san_nonneg(s.flex_grow),
+        flex_shrink: san_nonneg(s.flex_shrink),
         grid_template_columns: resolve_taffy_grid_tracks(
             &s.grid_template_columns,
             s.grid_columns,
@@ -160,23 +170,23 @@ fn to_taffy_align(ai: AlignItems) -> taffy::AlignItems {
 fn to_taffy_dim(dim: Dimension) -> taffy::Dimension {
     match dim {
         Dimension::Auto => auto(),
-        Dimension::Px(v) => length(v),
-        Dimension::Percent(p) => percent(p / 100.0),
+        Dimension::Px(v) => length(san_f32(v)),
+        Dimension::Percent(p) => percent(san_f32(p) / 100.0),
     }
 }
 
 fn to_taffy_lpa(dim: Dimension) -> LengthPercentageAuto {
     match dim {
         Dimension::Auto => auto(),
-        Dimension::Px(v) => length(v),
-        Dimension::Percent(p) => percent(p / 100.0),
+        Dimension::Px(v) => length(san_f32(v)),
+        Dimension::Percent(p) => percent(san_f32(p) / 100.0),
     }
 }
 
 fn to_taffy_lp_dim(dim: Dimension) -> LengthPercentage {
     match dim {
-        Dimension::Px(v) => length(v),
-        Dimension::Percent(p) => percent(p / 100.0),
+        Dimension::Px(v) => length(san_nonneg(v)),
+        Dimension::Percent(p) => percent(san_nonneg(p) / 100.0),
         Dimension::Auto => length(0.0_f32),
     }
 }
@@ -201,10 +211,10 @@ fn to_taffy_rect_lp_dims(e: InsetEdges) -> Rect<LengthPercentage> {
 
 fn to_taffy_rect_lp(e: Edges) -> Rect<LengthPercentage> {
     Rect {
-        top: length(e.top),
-        right: length(e.right),
-        bottom: length(e.bottom),
-        left: length(e.left),
+        top: length(san_nonneg(e.top)),
+        right: length(san_nonneg(e.right)),
+        bottom: length(san_nonneg(e.bottom)),
+        left: length(san_nonneg(e.left)),
     }
 }
 
@@ -227,8 +237,8 @@ fn to_min_sizing(min: GridMinTrack) -> MinTrackSizingFunction {
         GridMinTrack::Auto => auto(),
         GridMinTrack::MinContent => min_content(),
         GridMinTrack::MaxContent => max_content(),
-        GridMinTrack::Px(v) => length(v),
-        GridMinTrack::Percent(p) => percent(p / 100.0),
+        GridMinTrack::Px(v) => length(san_nonneg(v)),
+        GridMinTrack::Percent(p) => percent(san_nonneg(p) / 100.0),
     }
 }
 
@@ -237,9 +247,9 @@ fn to_max_sizing(max: GridMaxTrack) -> MaxTrackSizingFunction {
         GridMaxTrack::Auto => auto(),
         GridMaxTrack::MinContent => min_content(),
         GridMaxTrack::MaxContent => max_content(),
-        GridMaxTrack::Px(v) => length(v),
-        GridMaxTrack::Percent(p) => percent(p / 100.0),
-        GridMaxTrack::Fr(v) => fr(v),
+        GridMaxTrack::Px(v) => length(san_nonneg(v)),
+        GridMaxTrack::Percent(p) => percent(san_nonneg(p) / 100.0),
+        GridMaxTrack::Fr(v) => fr(san_nonneg(v)),
     }
 }
 
@@ -252,14 +262,19 @@ fn to_taffy_track<S: CheapCloneStr>(track: GridTrack) -> taffy::GridTemplateComp
         GridTrack::MaxContent => {
             taffy::GridTemplateComponent::from(TrackSizingFunction::MAX_CONTENT)
         }
-        GridTrack::Px(v) => taffy::GridTemplateComponent::from(TrackSizingFunction::from_length(v)),
-        GridTrack::Percent(p) => {
-            taffy::GridTemplateComponent::from(TrackSizingFunction::from_percent(p / 100.0))
+        GridTrack::Px(v) => {
+            taffy::GridTemplateComponent::from(TrackSizingFunction::from_length(san_nonneg(v)))
         }
-        GridTrack::Fr(v) => taffy::GridTemplateComponent::Single(minmax(length(0.0_f32), fr(v))),
-        GridTrack::MinMaxPxFr { min_px, max_fr } => {
-            taffy::GridTemplateComponent::Single(minmax(length(min_px), fr(max_fr)))
+        GridTrack::Percent(p) => taffy::GridTemplateComponent::from(
+            TrackSizingFunction::from_percent(san_nonneg(p) / 100.0),
+        ),
+        GridTrack::Fr(v) => {
+            taffy::GridTemplateComponent::Single(minmax(length(0.0_f32), fr(san_nonneg(v))))
         }
+        GridTrack::MinMaxPxFr { min_px, max_fr } => taffy::GridTemplateComponent::Single(minmax(
+            length(san_nonneg(min_px)),
+            fr(san_nonneg(max_fr)),
+        )),
         GridTrack::MinMax { min, max } => {
             taffy::GridTemplateComponent::Single(minmax(to_min_sizing(min), to_max_sizing(max)))
         }

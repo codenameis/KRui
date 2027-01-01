@@ -53,8 +53,8 @@ pub(super) fn matches_container_stack(
             let (w, h) = dom.slot_container_size(anc_idx);
             let is_container = (w.is_some() || h.is_some())
                 || anc_style.is_some_and(|st| st.container.inline_size || st.container.block_size);
-            if name_ok && is_container && cq.matches(w, h) {
-                matched = true;
+            if name_ok && is_container {
+                matched = cq.matches(w, h);
                 break;
             }
             cur = slot.parent();

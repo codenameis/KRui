@@ -38,9 +38,11 @@ fn next_fallback_gen() -> Option<u32> {
 
 pub(crate) fn set_global_fallback_waker(next: Option<WakeCallback>) {
     let lock = GLOBAL_FALLBACK_WAKER.get_or_init(|| RwLock::new(None));
-    if let Ok(mut guard) = lock.write() {
-        *guard = next;
-    }
+    let prev = lock
+        .write()
+        .ok()
+        .and_then(|mut guard| std::mem::replace(&mut *guard, next));
+    drop(prev);
 }
 
 pub(crate) fn wake_global_fallback_waker() {
@@ -106,11 +108,13 @@ impl SessionWakerState {
     }
 
     pub(crate) fn set_waker(&self, next: Option<WakeCallback>) {
-        let wake_now = {
+        let (prev, wake_now) = {
             let mut ch = self.lock_channel();
-            ch.waker = next.clone();
-            if ch.ui_tasks.is_empty() { None } else { next }
+            let prev = std::mem::replace(&mut ch.waker, next.clone());
+            let wake_now = if ch.ui_tasks.is_empty() { None } else { next };
+            (prev, wake_now)
         };
+        drop(prev);
         if let Some(waker) = wake_now {
             waker();
         }
@@ -125,7 +129,8 @@ impl SessionWakerState {
     }
 
     pub(crate) fn clear_tasks(&self) {
-        self.lock_channel().ui_tasks.clear();
+        let drained = std::mem::take(&mut self.lock_channel().ui_tasks);
+        drop(drained);
     }
 }
 
@@ -385,10 +390,11 @@ impl ReactiveSession {
         self.inner
             .reset_epoch
             .set(self.inner.reset_epoch.get().wrapping_add(1));
-        self.inner.pending_disposals.borrow_mut().clear();
-        self.inner.pending_effect_disposals.borrow_mut().clear();
-        self.inner.async_pollers.borrow_mut().clear();
-        self.inner.frame_callbacks.borrow_mut().clear();
+        let pd = std::mem::take(&mut *self.inner.pending_disposals.borrow_mut());
+        let ped = std::mem::take(&mut *self.inner.pending_effect_disposals.borrow_mut());
+        let pollers = std::mem::take(&mut *self.inner.async_pollers.borrow_mut());
+        let frame_cbs = std::mem::take(&mut *self.inner.frame_callbacks.borrow_mut());
+        drop((pd, ped, pollers, frame_cbs));
         self.inner.waker_state.clear_tasks();
         let (old_rt, cleanups) = self.inner.runtime.borrow_mut().reset_in_place();
         drop(old_rt);
@@ -579,12 +585,24 @@ pub(crate) fn is_scope_alive_raw(scope_id: ScopeId) -> bool {
 pub(crate) fn register_session_async_poller(poll: impl Fn() -> (bool, bool) + 'static) {
     let sess = active_session();
     let scope_id = sess.inner.runtime.borrow_mut().active_scope_id_mut();
-    let mut list = sess.inner.async_pollers.borrow_mut();
-    list.retain(|entry| is_scope_alive_raw(entry.scope_id));
-    list.push(ScopedAsyncPoller {
-        scope_id,
-        poll: Box::new(poll),
-    });
+    let dead = {
+        let mut list = sess.inner.async_pollers.borrow_mut();
+        let mut dead = Vec::new();
+        let mut idx = 0_usize;
+        while idx < list.len() {
+            if is_scope_alive_raw(list[idx].scope_id) {
+                idx += 1;
+            } else {
+                dead.push(list.swap_remove(idx));
+            }
+        }
+        list.push(ScopedAsyncPoller {
+            scope_id,
+            poll: Box::new(poll),
+        });
+        dead
+    };
+    drop(dead);
 }
 
 pub(crate) fn live_async_poller_count() -> usize {

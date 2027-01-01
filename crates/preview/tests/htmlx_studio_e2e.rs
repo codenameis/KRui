@@ -321,3 +321,356 @@ fn crate_user_css_via_include_str_is_auto_discovered_and_hot_patched() -> Result
     drop(fs::remove_dir_all(&tmp));
     Ok(())
 }
+
+#[test]
+fn newly_created_and_deleted_sibling_css_hot_patches_without_restart() -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("krui_sibling_css_e2e_{}", std::process::id()));
+    drop(fs::remove_dir_all(&tmp));
+    fs::create_dir_all(&tmp).map_err(|e| format!("mkdir failed: {e}"))?;
+    let htmlx_path = tmp.join("fresh_widget.htmlx");
+    let rs_path = tmp.join("fresh_widget.rs");
+    let css_path = tmp.join("fresh_widget.css");
+    fs::write(&rs_path, "pub struct FreshWidget;\n")
+        .map_err(|e| format!("write rs failed: {e}"))?;
+    fs::write(&htmlx_path, r#"<div class="box">Fresh</div>"#)
+        .map_err(|e| format!("write htmlx failed: {e}"))?;
+
+    let mut vbufs = VirtualBufferMap::new();
+    let mut session = StudioSession::start(
+        &htmlx_path,
+        ArtboardPreset::Desktop1280x800,
+        PreviewThemeChoice::None,
+        &vbufs,
+    )
+    .map_err(|d| format!("start failed: {d:?}"))?;
+    assert!(
+        !session
+            .tracked_files()
+            .iter()
+            .any(|p| p.ends_with("fresh_widget.css")),
+        "missing sibling css must not start tracked"
+    );
+    assert_eq!(session.reload_count(), 0);
+    assert_eq!(session.snapshot().style_patch_count, 0);
+    let r0 = select_node_rect(&mut session, "root", &vbufs)?;
+    assert!((r0.width - 120.0).abs() > 1.0 || (r0.height - 60.0).abs() > 1.0);
+
+    let css_key = normalize_path_key(&css_path);
+    vbufs.insert(
+        css_key.clone(),
+        ".box { width: 120px; height: 60px; background-color: #2563eb; }".to_string(),
+    );
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::CssPatched);
+    assert_eq!(session.reload_count(), 0);
+    assert_eq!(session.snapshot().style_patch_count, 1);
+    assert!(
+        session
+            .tracked_files()
+            .iter()
+            .any(|p| p.ends_with("fresh_widget.css")),
+        "virtual sibling css must join tracked_files"
+    );
+    let r1 = select_node_rect(&mut session, "root", &vbufs)?;
+    assert_rect_approx(r1, 120.0, 60.0, "virtual css create");
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::Unchanged);
+
+    fs::write(
+        &css_path,
+        ".box { width: 180px; height: 80px; background-color: #059669; }",
+    )
+    .map_err(|e| format!("write css failed: {e}"))?;
+    vbufs.remove(&css_key);
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::CssPatched);
+    assert_eq!(session.reload_count(), 0);
+    assert_eq!(session.snapshot().style_patch_count, 2);
+    let r2 = select_node_rect(&mut session, "root", &vbufs)?;
+    assert_rect_approx(r2, 180.0, 80.0, "disk css write");
+
+    fs::remove_file(&css_path).map_err(|e| format!("remove css failed: {e}"))?;
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::CssPatched);
+    assert_eq!(session.reload_count(), 0);
+    assert_eq!(session.snapshot().style_patch_count, 3);
+    assert!(session.active_diagnostic().is_none());
+    assert!(
+        !session
+            .tracked_files()
+            .iter()
+            .any(|p| p.ends_with("fresh_widget.css")),
+        "deleted sibling css must leave tracked_files cleanly"
+    );
+    let r3 = select_node_rect(&mut session, "root", &vbufs)?;
+    assert_rect_not_approx(r3, 180.0, 80.0, "unstyled after css delete");
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::Unchanged);
+
+    drop(fs::remove_dir_all(&tmp));
+    Ok(())
+}
+
+#[test]
+fn invalid_sibling_css_recovery_and_uppercase_htmlx_hot_patch() -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("krui_upper_css_e2e_{}", std::process::id()));
+    drop(fs::remove_dir_all(&tmp));
+    fs::create_dir_all(&tmp).map_err(|e| format!("mkdir failed: {e}"))?;
+    let htmlx_path = tmp.join("fresh_widget.htmlx");
+    let css_path = tmp.join("fresh_widget.css");
+    fs::write(&htmlx_path, r#"<div class="box">Fresh</div>"#)
+        .map_err(|e| format!("write htmlx failed: {e}"))?;
+
+    let vbufs = VirtualBufferMap::new();
+    let mut session = StudioSession::start(
+        &htmlx_path,
+        ArtboardPreset::Desktop1280x800,
+        PreviewThemeChoice::None,
+        &vbufs,
+    )
+    .map_err(|d| format!("start failed: {d:?}"))?;
+
+    // Invalid UTF-8 sibling CSS sets diagnostic; deleting it must clear the stuck banner.
+    fs::write(&css_path, [0xff_u8, 0xfe, 0xfd])
+        .map_err(|e| format!("write invalid css failed: {e}"))?;
+    assert!(matches!(session.reload(&vbufs), ReloadOutcome::Failed(_)));
+    assert!(session.active_diagnostic().is_some());
+    fs::remove_file(&css_path).map_err(|e| format!("remove invalid css failed: {e}"))?;
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::CssPatched);
+    assert!(
+        session.active_diagnostic().is_none(),
+        "deleting invalid sibling css must clear diagnostic banner"
+    );
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::Unchanged);
+
+    // Uppercase `.HTMLX` extension must still support sibling `.css` CSS-only hot-patching.
+    let upper_htmlx = tmp.join("UpperCard.HTMLX");
+    let upper_css = tmp.join("UpperCard.css");
+    fs::write(&upper_htmlx, r#"<div class="upper">Upper</div>"#)
+        .map_err(|e| format!("write upper htmlx failed: {e}"))?;
+    let mut upper_vbufs = VirtualBufferMap::new();
+    let mut upper = StudioSession::start(
+        &upper_htmlx,
+        ArtboardPreset::Desktop1280x800,
+        PreviewThemeChoice::None,
+        &upper_vbufs,
+    )
+    .map_err(|d| format!("upper start failed: {d:?}"))?;
+    upper_vbufs.insert(
+        normalize_path_key(&upper_css),
+        ".upper { width: 150px; height: 45px; }".to_string(),
+    );
+    assert_eq!(upper.reload(&upper_vbufs), ReloadOutcome::CssPatched);
+    assert_eq!(upper.reload_count(), 0);
+    let ru = select_node_rect(&mut upper, "root", &upper_vbufs)?;
+    assert!(
+        (ru.width - 150.0).abs() < 0.5 && (ru.height - 45.0).abs() < 0.5,
+        "expected 150x45 for uppercase .HTMLX sibling css, got {ru:?}"
+    );
+
+    drop(fs::remove_dir_all(&tmp));
+    Ok(())
+}
+
+#[test]
+fn multi_component_cascade_order_and_ghost_extra_css_stay_consistent() -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("krui_cascade_order_e2e_{}", std::process::id()));
+    drop(fs::remove_dir_all(&tmp));
+    fs::create_dir_all(&tmp).map_err(|e| format!("mkdir failed: {e}"))?;
+    let z_htmlx = tmp.join("z_page.htmlx");
+    let z_css = tmp.join("z_page.css");
+    let a_htmlx = tmp.join("a_card.htmlx");
+    let a_css = tmp.join("a_card.css");
+    let extra_css = tmp.join("extra.css");
+
+    fs::write(&a_htmlx, r#"<div class="card-box">Child</div>"#)
+        .map_err(|e| format!("write a_card.htmlx: {e}"))?;
+    fs::write(&a_css, ".card-box { width: 110px; height: 40px; }")
+        .map_err(|e| format!("write a_card.css: {e}"))?;
+    fs::write(&z_htmlx, r#"<div class="box"><a-card /></div>"#)
+        .map_err(|e| format!("write z_page.htmlx: {e}"))?;
+    fs::write(&z_css, ".box { width: 140px; height: 50px; }")
+        .map_err(|e| format!("write z_page.css: {e}"))?;
+    fs::write(&extra_css, ".box { min-width: 260px; min-height: 90px; }")
+        .map_err(|e| format!("write extra.css: {e}"))?;
+
+    let mut vbufs = VirtualBufferMap::new();
+    let mut session = StudioSession::start(
+        &z_htmlx,
+        ArtboardPreset::Desktop1280x800,
+        PreviewThemeChoice::None,
+        &vbufs,
+    )
+    .map_err(|d| format!("start z_page failed: {d:?}"))?;
+    assert_eq!(
+        session.reload(&vbufs),
+        ReloadOutcome::Unchanged,
+        "DFS mount order must match hot-patch hash order even when child sorts before parent"
+    );
+
+    let main_path = repo_root().join("apps/showcase/src/ui/pages/main_page.htmlx");
+    let mut main_session = StudioSession::start(
+        &main_path,
+        ArtboardPreset::Desktop1280x800,
+        PreviewThemeChoice::Auto,
+        &vbufs,
+    )
+    .map_err(|d| format!("main_page start: {d:?}"))?;
+    assert_eq!(main_session.reload(&vbufs), ReloadOutcome::Unchanged);
+
+    vbufs.insert(
+        normalize_path_key(&a_css),
+        ".card-box { width: 220px; height: 44px; }".to_string(),
+    );
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::CssPatched);
+    assert_eq!(session.reload_count(), 0);
+    let rc = select_node_rect(&mut session, "root/0:a-card", &vbufs)?;
+    assert!(
+        (rc.width - 220.0).abs() < 0.5 && (rc.height - 44.0).abs() < 0.5,
+        "expected child 220x44 after hot-patch, got {rc:?}"
+    );
+
+    // Removed extra CSS must not be promoted into scoped sheets after a failed remount.
+    session.set_extra_stylesheets(vec![extra_css], &vbufs);
+    let re = select_node_rect(&mut session, "root", &vbufs)?;
+    assert!(
+        (re.width - 260.0).abs() < 0.5,
+        "expected extra.css width 260, got {re:?}"
+    );
+    let z_key = normalize_path_key(&z_htmlx);
+    vbufs.insert(z_key.clone(), "<div><span>bad</div>".to_string());
+    session.set_extra_stylesheets(Vec::new(), &vbufs);
+    assert!(session.active_diagnostic().is_some());
+    vbufs.remove(&z_key);
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::CssPatched);
+    assert!(session.active_diagnostic().is_none());
+    assert!(
+        !session
+            .tracked_files()
+            .iter()
+            .any(|p| p.ends_with("extra.css")),
+        "removed extra.css must be dropped from tracked_files"
+    );
+    let restored = select_node_rect(&mut session, "root", &vbufs)?;
+    assert!(
+        (restored.width - 140.0).abs() < 0.5,
+        "expected z_page.css width 140 after extra.css removal, got {restored:?}"
+    );
+
+    drop(fs::remove_dir_all(&tmp));
+    Ok(())
+}
+
+#[test]
+fn failed_switch_target_preserves_selection_and_recovers_on_reload() -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("krui_switch_recover_e2e_{}", std::process::id()));
+    drop(fs::remove_dir_all(&tmp));
+    fs::create_dir_all(&tmp).map_err(|e| format!("mkdir failed: {e}"))?;
+    let good_htmlx = tmp.join("good.htmlx");
+    let good_rs = tmp.join("good.rs");
+    let broken_htmlx = tmp.join("broken.htmlx");
+    let broken_rs = tmp.join("broken.rs");
+    fs::write(
+        &good_rs,
+        "#[derive(View)]\npub struct GoodView {\n    title: String,\n}\nimpl Default for GoodView {\n    fn default() -> Self {\n        Self {\n            title: \"Good\".to_string(),\n        }\n    }\n}\n",
+    )
+    .map_err(|e| format!("write good.rs: {e}"))?;
+    fs::write(&good_htmlx, r#"<div class="box">{{ title }}</div>"#)
+        .map_err(|e| format!("write good.htmlx: {e}"))?;
+    fs::write(
+        &broken_rs,
+        "#[derive(View)]\npub struct BrokenView {\n    title: String,\n}\nimpl Default for BrokenView {\n    fn default() -> Self {\n        Self {\n            title: \"Broken\".to_string(),\n        }\n    }\n}\n",
+    )
+    .map_err(|e| format!("write broken.rs: {e}"))?;
+    fs::write(&broken_htmlx, "<div><span>unclosed</div>")
+        .map_err(|e| format!("write broken.htmlx: {e}"))?;
+
+    let mut vbufs = VirtualBufferMap::new();
+    let mut session = StudioSession::start(
+        &good_htmlx,
+        ArtboardPreset::Desktop1280x800,
+        PreviewThemeChoice::None,
+        &vbufs,
+    )
+    .map_err(|d| format!("start good.htmlx failed: {d:?}"))?;
+    assert!(
+        session
+            .snapshot()
+            .fields
+            .iter()
+            .any(|f| f.name == "title" && f.value == "Good"),
+        "expected initial title=Good, got {:?}",
+        session.snapshot().fields
+    );
+
+    assert!(session.apply_command(
+        StudioCommand::SelectNode {
+            path_key: "root".to_string(),
+        },
+        &vbufs
+    ));
+    drop(session.build_paint_scene(0));
+    assert!(session.snapshot().selected.is_some());
+    assert!(matches!(
+        session.switch_target(&broken_htmlx, &vbufs),
+        ReloadOutcome::Failed(_)
+    ));
+    assert!(session.active_diagnostic().is_some());
+    assert!(session.snapshot().selected.is_some());
+
+    vbufs.insert(
+        normalize_path_key(&broken_htmlx),
+        r#"<div class="fixed">{{ title }}</div>"#.to_string(),
+    );
+    assert_eq!(session.reload(&vbufs), ReloadOutcome::Remounted);
+    assert!(session.active_diagnostic().is_none());
+    assert!(session.snapshot().selected.is_none());
+    assert!(
+        session
+            .snapshot()
+            .fields
+            .iter()
+            .any(|f| f.name == "title" && f.value == "Broken"),
+        "recovered target must seed broken.rs defaults instead of stale good.rs state: {:?}",
+        session.snapshot().fields
+    );
+    assert!(
+        session
+            .snapshot()
+            .visual_tree
+            .iter()
+            .any(|row| row.source_file.ends_with("broken.htmlx")),
+        "expected visual tree from recovered broken.htmlx"
+    );
+
+    drop(fs::remove_dir_all(&tmp));
+    Ok(())
+}
+
+fn assert_rect_approx(rect: krui_style::LayoutRect, w: f32, h: f32, label: &str) {
+    assert!(
+        (rect.width - w).abs() < 0.5 && (rect.height - h).abs() < 0.5,
+        "expected {w}x{h} for {label}, got {rect:?}"
+    );
+}
+
+fn assert_rect_not_approx(rect: krui_style::LayoutRect, w: f32, h: f32, label: &str) {
+    assert!(
+        (rect.width - w).abs() > 1.0 && (rect.height - h).abs() > 1.0,
+        "expected geometry != {w}x{h} for {label}, got {rect:?}"
+    );
+}
+
+fn select_node_rect(
+    session: &mut StudioSession,
+    path_key: &str,
+    vbufs: &VirtualBufferMap,
+) -> Result<krui_style::LayoutRect, String> {
+    assert!(session.apply_command(
+        StudioCommand::SelectNode {
+            path_key: path_key.to_string(),
+        },
+        vbufs
+    ));
+    drop(session.build_paint_scene(0));
+    session
+        .snapshot()
+        .selected
+        .map(|s| s.box_model.border_rect)
+        .ok_or_else(|| format!("node `{path_key}` not found in snapshot"))
+}

@@ -192,6 +192,7 @@ fn classify_field_type(
                     "`#[derive(Widget)]` cannot declare `Job<Self>` fields; use `#[derive(View)]` instead",
                 ));
             }
+            drop(extract_single_type_arg(last, "Job", span)?);
             let slot_id = *next_job_slot;
             *next_job_slot = next_job_slot.saturating_add(1);
             Ok(FieldRole::Job { slot_id })

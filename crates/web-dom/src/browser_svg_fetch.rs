@@ -116,6 +116,14 @@ impl SvgFetchState {
         self.req_seq.remove(&id);
         self.detach_waiters(id);
     }
+
+    pub(super) fn abort_all(&mut self) {
+        for (_, (_, ctrl)) in self.abort_controllers.drain() {
+            ctrl.abort();
+        }
+        self.in_flight.clear();
+        self.req_seq.clear();
+    }
 }
 
 pub(super) fn load_svg_src(

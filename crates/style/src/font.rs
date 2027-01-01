@@ -4,7 +4,11 @@ use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
 /// Maximum number of distinct custom font family stacks interned in a process.
-const MAX_CUSTOM_FONT_STACKS: usize = u16::MAX as usize;
+const MAX_CUSTOM_FONT_STACKS: usize = 4_096;
+/// Maximum number of families retained in one custom CSS `font-family` stack.
+const MAX_FAMILIES_PER_STACK: usize = 16;
+/// Maximum byte length retained for one custom CSS font family name.
+const MAX_FAMILY_NAME_LEN: usize = 128;
 
 /// Multilingual font family stack matched to KRui design systems or interned custom CSS font lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -63,7 +67,11 @@ impl FontFamilyStack {
             .iter()
             .map(|s| clean_family_token(s.as_ref()))
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+            .take(MAX_FAMILIES_PER_STACK)
+            .map(|s| {
+                let end = s.floor_char_boundary(s.len().min(MAX_FAMILY_NAME_LEN));
+                s[..end].to_owned()
+            })
             .collect();
         if cleaned.is_empty() {
             return Self::FluentUI;
@@ -73,9 +81,9 @@ impl FontFamilyStack {
         {
             return Self::Custom(id);
         }
-        let Ok(mut guard) = font_interner().write() else {
-            return Self::FluentUI;
-        };
+        let mut guard = font_interner()
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(&id) = guard.lookup.get(&cleaned) {
             return Self::Custom(id);
         }
@@ -98,7 +106,9 @@ impl FontFamilyStack {
         let Self::Custom(id) = self else {
             return None;
         };
-        let guard = font_interner().read().ok()?;
+        let guard = font_interner()
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.entries.get(id as usize).copied()
     }
 

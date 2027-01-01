@@ -1,7 +1,6 @@
 //! Declarative runtime-managed stylesheet slot for `#[derive(View)]` components.
 
 use krui_ui_types::RetainedTreeBridge;
-use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 /// Supplies an optional initial `(slot_key, css)` stylesheet installed when a `View` mounts.
@@ -23,7 +22,7 @@ impl DefaultStylesheet for NoDefaultStylesheet {}
 /// active stylesheet automatically when the owning `View` unmounts.
 pub struct StylesheetSlot<D: DefaultStylesheet = NoDefaultStylesheet> {
     desired: Option<(&'static str, &'static str)>,
-    mounted: Option<(&'static str, u64)>,
+    mounted: Option<(&'static str, &'static str)>,
     _default: PhantomData<fn() -> D>,
 }
 
@@ -71,8 +70,9 @@ impl<D: DefaultStylesheet> StylesheetSlot<D> {
     pub fn __flush(&mut self, tree: &mut dyn RetainedTreeBridge) {
         match (self.desired, self.mounted) {
             (Some((slot_key, css)), prev) => {
-                let next_hash = hash_css(css);
-                if prev == Some((slot_key, next_hash)) {
+                if prev.is_some_and(|(old_slot, old_css)| {
+                    old_slot == slot_key && (std::ptr::eq(old_css, css) || old_css == css)
+                }) {
                     return;
                 }
                 if let Some((old_slot, _)) = prev
@@ -81,7 +81,7 @@ impl<D: DefaultStylesheet> StylesheetSlot<D> {
                     tree.remove_managed_stylesheet(old_slot);
                 }
                 tree.set_managed_stylesheet(slot_key, css);
-                self.mounted = Some((slot_key, next_hash));
+                self.mounted = Some((slot_key, css));
             }
             (None, Some((old_slot, _))) => {
                 tree.remove_managed_stylesheet(old_slot);
@@ -99,11 +99,4 @@ impl<D: DefaultStylesheet> StylesheetSlot<D> {
         }
         self.desired = None;
     }
-}
-
-fn hash_css(css: &str) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    css.len().hash(&mut hasher);
-    css.hash(&mut hasher);
-    hasher.finish()
 }

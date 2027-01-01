@@ -1,6 +1,6 @@
 //! Encapsulated dirty flags, damage tracker, retained subtree cache, paint slots, and compositor anim state.
 
-mod ops;
+mod slots;
 
 use crate::view_tree::NodeId;
 pub(crate) use crate::view_tree::dom::dom_store::components::StackingCounterDelta;

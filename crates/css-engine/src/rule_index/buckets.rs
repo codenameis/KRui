@@ -190,6 +190,11 @@ impl RuleIndex {
             *source_order = source_order.saturating_add(1);
             let shared_block = Arc::new(block);
             record_scope_deps(&shared_block.scopes, atoms, &mut self.selector_deps);
+            for decl in &shared_block.decls {
+                if decl.name == "content" || decl.name == "all" {
+                    record_content_attr_deps(&decl.value, atoms, &mut self.selector_deps);
+                }
+            }
 
             for sel in selectors {
                 if sel.pseudo_never_matches {
@@ -342,6 +347,39 @@ impl RuleIndex {
             }
         }
         false
+    }
+}
+
+fn record_content_attr_deps(raw: &str, atoms: &AtomPool, deps: &mut SelectorDeps) {
+    let bytes = raw.as_bytes();
+    if bytes.windows(4).any(|w| w.eq_ignore_ascii_case(b"var(")) {
+        deps.mark_any_attr();
+        return;
+    }
+    let mut i = 0_usize;
+    while i + 5 <= bytes.len() {
+        if bytes[i..i + 5].eq_ignore_ascii_case(b"attr(") {
+            let start = i + 5;
+            let Some(rel_end) = raw[start..].find(')') else {
+                deps.mark_any_attr();
+                return;
+            };
+            let ident = raw[start..start + rel_end]
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            if !ident.is_empty() {
+                if let Some(atom) = atoms.lookup(&ident.to_ascii_lowercase()) {
+                    deps.attrs.insert(atom);
+                } else {
+                    deps.mark_any_attr();
+                    return;
+                }
+            }
+            i = start + rel_end + 1;
+            continue;
+        }
+        i += 1;
     }
 }
 

@@ -53,6 +53,7 @@ fn apply_bound_text_update(
             if node.is_checked() != next_checked {
                 node.set_checked(next_checked);
                 node.text = new_text.clone();
+                node.set_text_dirty(true);
                 true
             } else {
                 false
@@ -75,6 +76,9 @@ fn apply_bound_text_update(
         node.set_text_dirty(true);
     }
     if role.is_text_editable() {
+        crate::view_tree::style_bridge::semantic_visibility::refresh_control_validity_if_needed(
+            inner, node_id,
+        );
         crate::view_tree::sync::notify_selector_state_change(inner, node_id);
     }
     true

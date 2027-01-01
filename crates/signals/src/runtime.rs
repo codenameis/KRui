@@ -33,7 +33,7 @@ mod tests {
         scope.dispose();
         let created = std::rc::Rc::new(std::cell::Cell::new(None));
         let created_c = std::rc::Rc::clone(&created);
-        register_scope_cleanup(disposed_id, None, move || {
+        register_scope_cleanup(disposed_id, move || {
             let sig = Signal::new(42_i32);
             created_c.set(Some(sig.get()));
         });

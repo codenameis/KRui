@@ -482,3 +482,129 @@ fn cow_signal_update_panic_unwind_clears_overridden_during_update() {
     sig.update(|v| *v += 5);
     assert_eq!(sig.get(), 15);
 }
+
+#[test]
+fn borrow_scoped_signal_set_invalidates_computed_without_stale_glitch() {
+    reset_reactive_runtime();
+    let sig = Signal::new(1_i32);
+    let doubled = Computed::new(move || sig.get() * 2);
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let obs_c = Rc::clone(&observed);
+    let _eff = Effect::new(move || {
+        obs_c.borrow_mut().push(doubled.get());
+    });
+    assert_eq!(*observed.borrow(), vec![2]);
+
+    sig.with(|_| {
+        sig.set(2);
+        assert_eq!(
+            doubled.get(),
+            4,
+            "Computed read inside sig.with() after sig.set() must not return stale value"
+        );
+        assert_eq!(
+            *observed.borrow(),
+            vec![2],
+            "Subscriber flush must remain deferred until outer borrow exits"
+        );
+    });
+    assert_eq!(*observed.borrow(), vec![2, 4]);
+}
+
+#[test]
+fn effect_teardown_panic_unwind_keeps_tracking_clean() {
+    reset_reactive_runtime();
+    let trigger = Signal::new(0_i32);
+    let should_panic = Rc::new(Cell::new(false));
+    let runs = Rc::new(Cell::new(0_usize));
+    let sp_c = Rc::clone(&should_panic);
+    let runs_c = Rc::clone(&runs);
+    let _eff = Effect::new(move || {
+        let _v = trigger.get();
+        runs_c.set(runs_c.get() + 1);
+        let flag = Rc::clone(&sp_c);
+        Scope::current().on_cleanup(move || {
+            if flag.get() {
+                panic!("teardown boom");
+            }
+        });
+    });
+    assert_eq!(runs.get(), 1);
+
+    should_panic.set(true);
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        trigger.set(1);
+    }));
+    assert!(res.is_err());
+
+    let probe = Signal::new(10_i32);
+    let probe_seen = Rc::new(Cell::new(0_i32));
+    let ps_c = Rc::clone(&probe_seen);
+    let _after = Effect::new(move || {
+        ps_c.set(probe.get());
+    });
+    assert_eq!(probe_seen.get(), 10);
+    probe.set(25);
+    assert_eq!(probe_seen.get(), 25);
+}
+
+#[test]
+fn acyclic_fan_out_above_ten_thousand_flushes_every_subscriber() {
+    reset_reactive_runtime();
+    let src = Signal::new(1_i32);
+    let total = Rc::new(Cell::new(0_usize));
+    let mut effects = Vec::with_capacity(10_050);
+    for _ in 0..10_050 {
+        let t = Rc::clone(&total);
+        effects.push(Effect::new(move || {
+            if src.get() == 2 {
+                t.set(t.get() + 1);
+            }
+        }));
+    }
+    assert_eq!(total.get(), 0);
+    src.set(2);
+    assert_eq!(total.get(), 10_050);
+    drop(effects);
+}
+
+#[test]
+fn session_wake_handle_drop_task_calls_wake_without_deadlock() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct WakeOnDrop {
+        handle: SessionWakeHandle,
+        drops: Arc<AtomicUsize>,
+    }
+
+    impl Drop for WakeOnDrop {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.handle.wake();
+            self.handle.post_to_ui(|| {});
+        }
+    }
+
+    let sess = ReactiveSession::new();
+    let handle = sess.wake_handle();
+    let drops = Arc::new(AtomicUsize::new(0));
+    let guard = WakeOnDrop {
+        handle: handle.clone(),
+        drops: Arc::clone(&drops),
+    };
+    handle.post_to_ui(move || {
+        let _keep = guard;
+    });
+    sess.reset();
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+    let guard2 = WakeOnDrop {
+        handle: handle.clone(),
+        drops: Arc::clone(&drops),
+    };
+    handle.post_to_ui(move || {
+        let _keep = guard2;
+    });
+    drop(sess);
+    assert_eq!(drops.load(Ordering::SeqCst), 2);
+}

@@ -122,19 +122,47 @@ pub(super) fn parse_filter(v: &str, ctx: CalcEvalCtx) -> Option<CssFilterEffect>
     if v.eq_ignore_ascii_case("none") {
         return Some(CssFilterEffect::IDENTITY);
     }
+    let toks = split_top_level_ws(v);
+    if toks.is_empty() {
+        return None;
+    }
     let mut fx = CssFilterEffect::IDENTITY;
-    for tok in split_top_level_ws(v) {
+    for tok in toks {
         let (fname, inner) = split_fn(tok)?;
         let val = inner.trim();
         match fname.to_ascii_lowercase().as_str() {
             "blur" => fx.blur_px = fx.blur_px.max(parse_length_px(val, ctx)?.max(0.0)),
-            "brightness" => fx.brightness *= parse_scale_val(val, ctx)?.max(0.0),
-            "contrast" => fx.contrast *= parse_scale_val(val, ctx)?.max(0.0),
-            "saturate" => fx.saturate *= parse_scale_val(val, ctx)?.max(0.0),
+            "brightness" => {
+                let next = fx.brightness * parse_scale_val(val, ctx)?.max(0.0);
+                if !next.is_finite() {
+                    return None;
+                }
+                fx.brightness = next;
+            }
+            "contrast" => {
+                let next = fx.contrast * parse_scale_val(val, ctx)?.max(0.0);
+                if !next.is_finite() {
+                    return None;
+                }
+                fx.contrast = next;
+            }
+            "saturate" => {
+                let next = fx.saturate * parse_scale_val(val, ctx)?.max(0.0);
+                if !next.is_finite() {
+                    return None;
+                }
+                fx.saturate = next;
+            }
             "grayscale" => fx.grayscale = parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
             "invert" => fx.invert = parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
             "sepia" => fx.sepia = parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
-            "opacity" => fx.opacity *= parse_scale_val(val, ctx)?.clamp(0.0, 1.0),
+            "opacity" => {
+                let next = fx.opacity * parse_scale_val(val, ctx)?.clamp(0.0, 1.0);
+                if !next.is_finite() {
+                    return None;
+                }
+                fx.opacity = next;
+            }
             _ => return None,
         }
     }
@@ -188,7 +216,7 @@ fn parse_clip_circle(inner: &str, ctx: CalcEvalCtx) -> Option<ClipShape> {
     } else {
         parse_clip_radius(pre, ctx)?
     };
-    let (cx, cy) = parse_clip_center(at_part, ctx);
+    let (cx, cy) = parse_clip_center(at_part, ctx)?;
     Some(ClipShape::Circle { cx, cy, radius })
 }
 
@@ -200,7 +228,7 @@ fn parse_clip_ellipse(inner: &str, ctx: CalcEvalCtx) -> Option<ClipShape> {
         [a, b] => (parse_clip_radius(a, ctx)?, parse_clip_radius(b, ctx)?),
         _ => return None,
     };
-    let (cx, cy) = parse_clip_center(at_part, ctx);
+    let (cx, cy) = parse_clip_center(at_part, ctx)?;
     Some(ClipShape::Ellipse { cx, cy, rx, ry })
 }
 

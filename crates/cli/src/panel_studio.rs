@@ -5,8 +5,9 @@ use crate::panel_bridge::PanelBridgeServer;
 use crate::panel_codec::PanelEditorCmd;
 use crate::panel_studio_json::parse_studio_cmd_json;
 use krui_preview::{
-    ArtboardPreset, DeviceFramePreset, PanelFrameState, PreviewOverlayKind, ReloadOutcome,
-    StudioCommand, StudioSession, VirtualBufferMap, encode_rle_rgba_frame, normalize_path_key,
+    ArtboardPreset, DeviceFramePreset, PanelFrameState, PreviewDiagnostic, PreviewOverlayKind,
+    ReloadOutcome, StudioCommand, StudioSession, VirtualBufferMap, encode_rle_rgba_frame,
+    normalize_path_key,
 };
 use krui_renderer::AdaptiveRenderer;
 use krui_scene::{ActiveBackendKind, GpuResourceLimits};
@@ -14,12 +15,14 @@ use krui_style::ColorSchemePreference;
 use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const VIRTUAL_DEBOUNCE: Duration = Duration::from_millis(16);
 const DISK_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const LOOP_IDLE_WAIT: Duration = Duration::from_millis(8);
+const MAX_VIRTUAL_BUFFERS: usize = 256;
+const MAX_VIRTUAL_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 
 struct ReloadWatchState {
     vbufs: VirtualBufferMap,
@@ -65,7 +68,7 @@ impl StandalonePanelStudioHost {
             args.backend,
             GpuResourceLimits::default(),
         )?;
-        let disk_meta = snapshot_disk_meta(session.tracked_files());
+        let disk_meta = snapshot_session_disk_meta(&session);
         Ok(Self {
             session,
             renderer,
@@ -111,10 +114,15 @@ impl StandalonePanelStudioHost {
 
         if self.watch.last_disk_poll.elapsed() >= DISK_POLL_INTERVAL {
             self.watch.last_disk_poll = Instant::now();
-            let current = snapshot_disk_meta(self.session.tracked_files());
+            let current = snapshot_session_disk_meta(&self.session);
             if current != self.watch.disk_meta {
+                let rs_changed = any_changed_path_has_ext(&self.watch.disk_meta, &current, "rs");
                 self.watch.disk_meta = current;
-                let outcome = self.session.reload(&self.watch.vbufs);
+                let outcome = if rs_changed {
+                    self.session.restart(&self.watch.vbufs)
+                } else {
+                    self.session.reload(&self.watch.vbufs)
+                };
                 self.handle_reload_outcome(outcome, bridge);
             }
         }
@@ -208,19 +216,21 @@ impl StandalonePanelStudioHost {
                 self.emit.force_emit = true;
             }
             PanelEditorCmd::BufferUpdate { file_path, content } => {
-                let key = normalize_path_key(&PathBuf::from(&file_path));
-                self.watch.vbufs.insert(key, content);
-                self.watch.pending_reload_since = Some(Instant::now());
+                self.store_virtual_buffer(&file_path, content, bridge);
             }
             PanelEditorCmd::BufferSaved { file_path } => {
                 let p = PathBuf::from(&file_path);
                 self.watch.vbufs.remove(&normalize_path_key(&p));
-                let outcome = if p.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let outcome = if p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("rs"))
+                {
                     self.session.restart(&self.watch.vbufs)
                 } else {
                     self.session.reload(&self.watch.vbufs)
                 };
-                self.watch.disk_meta = snapshot_disk_meta(self.session.tracked_files());
+                self.watch.disk_meta = snapshot_session_disk_meta(&self.session);
                 self.handle_reload_outcome(outcome, bridge);
             }
             PanelEditorCmd::StudioJson(raw) => {
@@ -233,18 +243,58 @@ impl StandalonePanelStudioHost {
             PanelEditorCmd::SwitchTarget(target) => {
                 let path = PathBuf::from(target);
                 let outcome = self.session.switch_target(&path, &self.watch.vbufs);
-                self.watch.disk_meta = snapshot_disk_meta(self.session.tracked_files());
+                self.watch.disk_meta = snapshot_session_disk_meta(&self.session);
                 self.handle_reload_outcome(outcome, bridge);
             }
             PanelEditorCmd::Shutdown => self.emit.shutdown = true,
         }
     }
 
+    fn store_virtual_buffer(
+        &mut self,
+        file_path: &str,
+        content: String,
+        bridge: &mut PanelBridgeServer,
+    ) {
+        let key = normalize_path_key(&PathBuf::from(file_path));
+        let total_bytes: usize = self
+            .watch
+            .vbufs
+            .iter()
+            .filter(|(k, _)| *k != &key)
+            .map(|(_, v)| v.len())
+            .sum();
+        let within_count =
+            self.watch.vbufs.contains_key(&key) || self.watch.vbufs.len() < MAX_VIRTUAL_BUFFERS;
+        if !within_count {
+            bridge.broadcast_compile_error(&PreviewDiagnostic {
+                file: file_path.to_string(),
+                line: 1,
+                column: 1,
+                message: format!("virtual buffer limit exceeded (max {MAX_VIRTUAL_BUFFERS} files)"),
+            });
+            return;
+        }
+        if total_bytes.saturating_add(content.len()) > MAX_VIRTUAL_BUFFER_BYTES {
+            bridge.broadcast_compile_error(&PreviewDiagnostic {
+                file: file_path.to_string(),
+                line: 1,
+                column: 1,
+                message: format!(
+                    "virtual buffer byte limit exceeded (max {MAX_VIRTUAL_BUFFER_BYTES} bytes)"
+                ),
+            });
+            return;
+        }
+        self.watch.vbufs.insert(key, content);
+        self.watch.pending_reload_since = Some(Instant::now());
+    }
+
     fn handle_reload_outcome(&mut self, outcome: ReloadOutcome, bridge: &mut PanelBridgeServer) {
         match outcome {
             ReloadOutcome::Unchanged => {}
             ReloadOutcome::CssPatched | ReloadOutcome::Remounted => {
-                self.watch.disk_meta = snapshot_disk_meta(self.session.tracked_files());
+                self.watch.disk_meta = snapshot_session_disk_meta(&self.session);
                 let file = self.session.target_path().to_string_lossy().to_string();
                 let bytes = fs::metadata(self.session.target_path())
                     .map(|m| m.len() as usize)
@@ -253,6 +303,7 @@ impl StandalonePanelStudioHost {
                 self.emit.force_emit = true;
             }
             ReloadOutcome::Failed(diag) => {
+                self.watch.disk_meta = snapshot_session_disk_meta(&self.session);
                 bridge.broadcast_compile_error(&diag);
                 self.emit.force_emit = true;
             }
@@ -343,6 +394,23 @@ pub fn run_panel_studio_loop(args: &ServeArgs) -> Result<(), String> {
     Ok(())
 }
 
+fn any_changed_path_has_ext(
+    prev: &HashMap<PathBuf, (Option<SystemTime>, u64)>,
+    next: &HashMap<PathBuf, (Option<SystemTime>, u64)>,
+    ext: &str,
+) -> bool {
+    let has_ext = |p: &Path| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    };
+    prev.iter()
+        .any(|(p, meta)| has_ext(p) && next.get(p) != Some(meta))
+        || next
+            .iter()
+            .any(|(p, meta)| has_ext(p) && prev.get(p) != Some(meta))
+}
+
 fn parse_color_scheme(slug: &str) -> ColorSchemePreference {
     match slug.trim().to_ascii_lowercase().as_str() {
         "light" => ColorSchemePreference::Light,
@@ -351,13 +419,114 @@ fn parse_color_scheme(slug: &str) -> ColorSchemePreference {
     }
 }
 
-fn snapshot_disk_meta(paths: &[PathBuf]) -> HashMap<PathBuf, (Option<SystemTime>, u64)> {
-    let mut map = HashMap::with_capacity(paths.len());
+fn snapshot_session_disk_meta(
+    session: &StudioSession,
+) -> HashMap<PathBuf, (Option<SystemTime>, u64)> {
+    let diag_file = session
+        .active_diagnostic()
+        .map(|d| Path::new(&d.file))
+        .filter(|p| !p.as_os_str().is_empty());
+    snapshot_disk_meta(session.target_path(), session.tracked_files(), diag_file)
+}
+
+fn snapshot_disk_meta(
+    target_path: &Path,
+    paths: &[PathBuf],
+    diagnostic_file: Option<&Path>,
+) -> HashMap<PathBuf, (Option<SystemTime>, u64)> {
+    let mut map = HashMap::with_capacity(paths.len().saturating_mul(2).saturating_add(4));
+    record_disk_stat(&mut map, target_path);
+    record_disk_stat(&mut map, &target_path.with_extension("css"));
+    if let Some(diag_path) = diagnostic_file {
+        record_disk_stat(&mut map, diag_path);
+    }
+    if target_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| !s.eq_ignore_ascii_case("main_page"))
+        && let Some(dir) = target_path.parent()
+    {
+        record_disk_stat(&mut map, &dir.join("main_page.css"));
+    }
     for path in paths {
-        let meta = fs::metadata(path).ok();
-        let mtime = meta.as_ref().and_then(|m| m.modified().ok());
-        let len = meta.map_or(0, |m| m.len());
-        map.insert(path.clone(), (mtime, len));
+        record_disk_stat(&mut map, path);
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("htmlx"))
+        {
+            record_disk_stat(&mut map, &path.with_extension("css"));
+        }
     }
     map
+}
+
+fn record_disk_stat(map: &mut HashMap<PathBuf, (Option<SystemTime>, u64)>, path: &Path) {
+    if map.contains_key(path) {
+        return;
+    }
+    let meta = fs::metadata(path).ok();
+    let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+    let len = meta.map_or(0, |m| m.len());
+    map.insert(path.to_path_buf(), (mtime, len));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snapshot_disk_meta;
+    use std::fs;
+
+    #[test]
+    fn snapshot_disk_meta_tracks_untracked_and_uppercase_sibling_css() -> Result<(), String> {
+        let tmp = std::env::temp_dir().join(format!("krui_panel_disk_meta_{}", std::process::id()));
+        drop(fs::remove_dir_all(&tmp));
+        fs::create_dir_all(&tmp).map_err(|e| format!("mkdir failed: {e}"))?;
+        let htmlx = tmp.join("UpperCard.HTMLX");
+        let css = tmp.join("UpperCard.css");
+        let diag_css = tmp.join("diag_err.css");
+        fs::write(&htmlx, "<div>Card</div>").map_err(|e| format!("write htmlx: {e}"))?;
+
+        let tracked = vec![htmlx.clone()];
+        let initial = snapshot_disk_meta(&htmlx, &tracked, None);
+
+        fs::write(&css, ".a{}").map_err(|e| format!("create css: {e}"))?;
+        let created = snapshot_disk_meta(&htmlx, &tracked, None);
+        assert_ne!(
+            initial, created,
+            "creating sibling css must change snapshot"
+        );
+
+        fs::write(&css, ".a { width: 120px; }").map_err(|e| format!("modify css: {e}"))?;
+        let modified = snapshot_disk_meta(&htmlx, &tracked, None);
+        assert_ne!(
+            created, modified,
+            "modifying sibling css must change snapshot"
+        );
+
+        fs::remove_file(&css).map_err(|e| format!("delete css: {e}"))?;
+        let deleted = snapshot_disk_meta(&htmlx, &tracked, None);
+        assert_ne!(
+            modified, deleted,
+            "deleting sibling css must change snapshot"
+        );
+
+        fs::write(&css, ".a { width: 90px; }").map_err(|e| format!("recreate css: {e}"))?;
+        let recreated = snapshot_disk_meta(&htmlx, &tracked, None);
+        assert_ne!(
+            deleted, recreated,
+            "recreating sibling css must change snapshot"
+        );
+
+        fs::write(&diag_css, [0xff_u8, 0xfe]).map_err(|e| format!("write diag css: {e}"))?;
+        let diag_before = snapshot_disk_meta(&htmlx, &tracked, Some(&diag_css));
+        fs::write(&diag_css, ".ok { width: 10px; }").map_err(|e| format!("fix diag css: {e}"))?;
+        let diag_after = snapshot_disk_meta(&htmlx, &tracked, Some(&diag_css));
+        assert_ne!(
+            diag_before, diag_after,
+            "fixing untracked diagnostic file on disk must change snapshot"
+        );
+
+        drop(fs::remove_dir_all(&tmp));
+        Ok(())
+    }
 }

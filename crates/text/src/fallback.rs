@@ -1,7 +1,7 @@
 //! Fallback `.notdef` box synthesis and fontless measurement for `krui-text`.
 
 use crate::font_stacks::is_cjk_or_hangul;
-use crate::line_layout::ShapedRunsOutput;
+use crate::line_layout::{MAX_NOTDEF_MASK_DIM, ShapedRunsOutput};
 use crate::{
     FALLBACK_CJK_ADVANCE_MULTIPLIER, FALLBACK_LATIN_ADVANCE_RATIO, RasterizedGlyph,
     TextLineMetrics, build_hollow_notdef_mask, record_notdef_glyph_warning,
@@ -62,8 +62,8 @@ pub(crate) fn build_cosmic_notdef_glyph(
     glyph_key: u64,
     meta: NotdefGlyphMeta,
 ) -> RasterizedGlyph {
-    let w = ((geom.width * geom.scale).round() as u32).max(6);
-    let h = ((geom.font_size * 0.75 * geom.scale).round() as u32).max(8);
+    let w = ((geom.width * geom.scale).round() as u32).clamp(6, MAX_NOTDEF_MASK_DIM);
+    let h = ((geom.font_size * 0.75 * geom.scale).round() as u32).clamp(8, MAX_NOTDEF_MASK_DIM);
     let gx_phys = (geom.x * geom.scale).round();
     RasterizedGlyph {
         x: gx_phys / geom.scale,
@@ -117,8 +117,8 @@ pub(crate) fn populate_fallback_glyphs(
         max_width,
     } = opts;
     let adv = safe_font_size * FALLBACK_LATIN_ADVANCE_RATIO;
-    let gw = ((safe_font_size * 0.5 * scale).round() as u32).max(4);
-    let gh = ((safe_font_size * 0.75 * scale).round() as u32).max(6);
+    let gw = ((safe_font_size * 0.5 * scale).round() as u32).clamp(4, MAX_NOTDEF_MASK_DIM);
+    let gh = ((safe_font_size * 0.75 * scale).round() as u32).clamp(6, MAX_NOTDEF_MASK_DIM);
     let wrap_limit = max_width.filter(|&w| w > 0.0);
     let (mut cx, mut line_idx, mut line_start) = (0.0_f32, 0_usize, 0_usize);
     out.lines.clear();
@@ -136,9 +136,9 @@ pub(crate) fn populate_fallback_glyphs(
                 out,
                 line_idx,
                 safe_font_size,
-                line_height_px,
-                cx,
+                (line_height_px, cx),
                 (line_start, idx),
+                has_rtl,
             );
             (line_idx, line_start, cx) = (line_idx + 1, idx + 1, 0.0);
             (out.char_x_offsets[idx + 1], out.char_line_indices[idx + 1]) = (0.0, line_idx);
@@ -149,16 +149,20 @@ pub(crate) fn populate_fallback_glyphs(
                 out,
                 line_idx,
                 safe_font_size,
-                line_height_px,
-                cx,
+                (line_height_px, cx),
                 (line_start, idx),
+                has_rtl,
             );
             (line_idx, line_start, cx) = (line_idx + 1, idx, 0.0);
         }
         (out.char_x_offsets[idx], out.char_line_indices[idx]) = (cx, line_idx);
         if !g.is_whitespace() {
             record_notdef_glyph_warning(font_family, g);
-            let w = if wide { gw * 2 } else { gw };
+            let w = if wide {
+                gw.saturating_mul(2).min(MAX_NOTDEF_MASK_DIM)
+            } else {
+                gw
+            };
             out.glyphs.push(build_fallback_notdef_glyph(
                 cx,
                 line_idx,
@@ -239,9 +243,9 @@ fn finalize_fallback_runs(out: &mut ShapedRunsOutput, st: FinalizeFallbackState)
         out,
         line_idx,
         safe_font_size,
-        line_height_px,
-        cx,
+        (line_height_px, cx),
         (line_start, total_chars),
+        has_rtl,
     );
     if has_rtl {
         mirror_rtl_fallback_lines(
@@ -286,9 +290,9 @@ fn push_fallback_line(
     out: &mut ShapedRunsOutput,
     line_idx: usize,
     safe_font_size: f32,
-    line_height_px: f32,
-    cx: f32,
+    (line_height_px, cx): (f32, f32),
     (start_char, end_char): (usize, usize),
+    is_rtl: bool,
 ) {
     let ascent = safe_font_size * 0.80;
     let descent = safe_font_size * 0.20;
@@ -304,6 +308,7 @@ fn push_fallback_line(
         line_width: cx,
         start_char,
         end_char,
+        is_rtl,
     });
     out.measured_width = out.measured_width.max(cx);
 }
@@ -326,6 +331,7 @@ pub(crate) fn populate_fallback_unwrapped_metrics(
         char_line_indices: Vec::new(),
         lines: Vec::new(),
         glyphs: Vec::new(),
+        cluster_spans: Vec::new(),
         measured_width: 0.0,
         measured_height: 0.0,
     };
@@ -340,9 +346,9 @@ pub(crate) fn populate_fallback_unwrapped_metrics(
                 &mut dummy,
                 line_idx,
                 safe_font_size,
-                line_height_px,
-                cx,
+                (line_height_px, cx),
                 (line_start, idx),
+                has_rtl,
             );
             max_w = max_w.max(cx);
             (char_x_offsets[idx], char_x_offsets[idx + 1]) = (cx, 0.0);
@@ -357,9 +363,9 @@ pub(crate) fn populate_fallback_unwrapped_metrics(
         &mut dummy,
         line_idx,
         safe_font_size,
-        line_height_px,
-        cx,
+        (line_height_px, cx),
         (line_start, total_chars),
+        has_rtl,
     );
     max_w = max_w.max(cx);
     if has_rtl {

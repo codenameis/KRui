@@ -303,7 +303,7 @@ pub(super) fn finish_replace_author_stylesheets(inner: &mut ViewTreeInner) {
         }
     }
     inner.style.content_visibility_mut().clear();
-    inner.dom.clear_transitions();
+    crate::view_tree::transitions::restore_and_clear_transitions(inner);
     inner.dirty.clear_paint_slots();
     let (vw, vh) = inner.style.last_viewport();
     let _ = sync_viewport_and_flush_restyle(inner, vw, vh);

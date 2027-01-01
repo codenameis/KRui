@@ -64,16 +64,19 @@ fn compute_chart_layout_inner(
     let avail_h = (h - top_pad - bottom_pad).max(40.0);
     let pane_count = spec.panes.len().max(1);
     let usable_h = (avail_h - pane_gap * (pane_count.saturating_sub(1) as f32)).max(30.0);
+    let safe_weight = |w: f32| if w.is_finite() { w.max(0.1) } else { 1.0 };
     let total_weight: f32 = spec
         .panes
         .iter()
-        .map(|p| p.weight.max(0.1))
+        .map(|p| safe_weight(p.weight))
         .sum::<f32>()
         .max(0.1);
     let first_h = spec
         .panes
         .first()
-        .map_or(usable_h, |p| usable_h * (p.weight.max(0.1) / total_weight))
+        .map_or(usable_h, |p| {
+            usable_h * (safe_weight(p.weight) / total_weight)
+        })
         .max(20.0);
     let x_range = if spec.orientation.is_horizontal() {
         PixelRange {
@@ -120,8 +123,9 @@ fn build_pane_rects_list(
 ) -> Vec<PaneRects> {
     let mut panes_out = Vec::with_capacity(spec.panes.len());
     let mut cur_y = top_pad;
+    let safe_weight = |w: f32| if w.is_finite() { w.max(0.1) } else { 1.0 };
     for pane in &spec.panes {
-        let ph = usable_h * (pane.weight.max(0.1) / total_weight);
+        let ph = usable_h * (safe_weight(pane.weight) / total_weight);
         let plot_rect = LayoutRect {
             x: plot_x,
             y: cur_y,
@@ -340,7 +344,11 @@ fn expand_bounds_with_reference_zones(
         if rz.pane != pane_id || rz.y_axis != axis_id {
             continue;
         }
-        for bound in [rz.y_min, rz.y_max].into_iter().flatten() {
+        for bound in [rz.y_min, rz.y_max]
+            .into_iter()
+            .flatten()
+            .filter(|v| v.is_finite())
+        {
             *lo = lo.min(bound);
             *hi = hi.max(bound);
         }

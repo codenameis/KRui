@@ -75,6 +75,14 @@ impl GrowableGpuBuffer {
         }
     }
 
+    fn needs_upload(&self, bytes_len: usize, count: u32, force_write: bool) -> bool {
+        if bytes_len == 0 || count == 0 {
+            return false;
+        }
+        let needed = bytes_len as u64;
+        self.buffer.is_none() || needed > self.capacity || force_write || self.count != count
+    }
+
     fn upload_bytes(
         &mut self,
         device: &wgpu::Device,
@@ -83,7 +91,7 @@ impl GrowableGpuBuffer {
         count: u32,
         force_write: bool,
     ) {
-        if bytes.is_empty() || count == 0 {
+        if bytes.is_empty() || count == 0 || !bytes.len().is_multiple_of(4) {
             self.count = 0;
             return;
         }
@@ -152,7 +160,11 @@ impl GpuMesh3dViewport {
     /// Creates a [`GpuMesh3dViewport`] directly on a shared [`GpuContext`].
     #[must_use]
     pub fn new(gpu: Arc<GpuContext>, config: GpuMesh3dConfig<'_>) -> Option<Self> {
-        if config.vertex_stride < MIN_VERTEX_STRIDE || config.uniform_bytes < MIN_UNIFORM_BYTES {
+        if config.vertex_stride < MIN_VERTEX_STRIDE
+            || !config.vertex_stride.is_multiple_of(4)
+            || config.uniform_bytes < MIN_UNIFORM_BYTES
+            || !config.uniform_bytes.is_multiple_of(4)
+        {
             return None;
         }
         let vp_cfg = ExternalViewportConfig {
@@ -253,37 +265,57 @@ impl GpuMesh3dViewport {
         let queue = self.viewport.gpu_context().queue().clone();
         let stride = self.vertex_stride as usize;
         let alpha_vcount = (frame.alpha.verts.len() / stride) as u32;
+        let alpha_vbytes = (alpha_vcount as usize) * stride;
         self.alpha_vbuf.upload_bytes(
             &device,
             &queue,
-            frame.alpha.verts,
+            &frame.alpha.verts[..alpha_vbytes],
             alpha_vcount,
             frame.alpha.verts_dirty,
         );
-        encode_u32_indices(&mut self.index_bytes, frame.alpha.indices);
-        self.alpha_ibuf.upload_bytes(
-            &device,
-            &queue,
-            &self.index_bytes,
-            frame.alpha.indices.len() as u32,
+        let alpha_icount = frame.alpha.indices.len() as u32;
+        if self.alpha_ibuf.needs_upload(
+            frame.alpha.indices.len() * 4,
+            alpha_icount,
             frame.alpha.indices_dirty,
-        );
+        ) {
+            encode_u32_indices(&mut self.index_bytes, frame.alpha.indices);
+            self.alpha_ibuf.upload_bytes(
+                &device,
+                &queue,
+                &self.index_bytes,
+                alpha_icount,
+                frame.alpha.indices_dirty,
+            );
+        } else if alpha_icount == 0 {
+            self.alpha_ibuf.count = 0;
+        }
         let opaque_vcount = (frame.opaque.verts.len() / stride) as u32;
+        let opaque_vbytes = (opaque_vcount as usize) * stride;
         self.opaque_vbuf.upload_bytes(
             &device,
             &queue,
-            frame.opaque.verts,
+            &frame.opaque.verts[..opaque_vbytes],
             opaque_vcount,
             frame.opaque.verts_dirty,
         );
-        encode_u32_indices(&mut self.index_bytes, frame.opaque.indices);
-        self.opaque_ibuf.upload_bytes(
-            &device,
-            &queue,
-            &self.index_bytes,
-            frame.opaque.indices.len() as u32,
+        let opaque_icount = frame.opaque.indices.len() as u32;
+        if self.opaque_ibuf.needs_upload(
+            frame.opaque.indices.len() * 4,
+            opaque_icount,
             frame.opaque.indices_dirty,
-        );
+        ) {
+            encode_u32_indices(&mut self.index_bytes, frame.opaque.indices);
+            self.opaque_ibuf.upload_bytes(
+                &device,
+                &queue,
+                &self.index_bytes,
+                opaque_icount,
+                frame.opaque.indices_dirty,
+            );
+        } else if opaque_icount == 0 {
+            self.opaque_ibuf.count = 0;
+        }
         if frame.scene_uniform.len() as u64 == self.uniform_bytes {
             queue.write_buffer(&self.scene_ubo, 0, frame.scene_uniform);
         }
@@ -302,9 +334,11 @@ impl GpuMesh3dViewport {
             scene_bg: &self.scene_bind_group,
             floor_bg: &self.floor_bind_group,
             alpha_vbuf: self.alpha_vbuf.buffer.as_ref(),
+            alpha_vcount: self.alpha_vbuf.count,
             alpha_ibuf: self.alpha_ibuf.buffer.as_ref(),
             alpha_icount: self.alpha_ibuf.count,
             opaque_vbuf: self.opaque_vbuf.buffer.as_ref(),
+            opaque_vcount: self.opaque_vbuf.count,
             opaque_ibuf: self.opaque_ibuf.buffer.as_ref(),
             opaque_icount: self.opaque_ibuf.count,
             draw_floor,
@@ -323,9 +357,11 @@ struct PassDrawBuffers<'a> {
     scene_bg: &'a wgpu::BindGroup,
     floor_bg: &'a wgpu::BindGroup,
     alpha_vbuf: Option<&'a wgpu::Buffer>,
+    alpha_vcount: u32,
     alpha_ibuf: Option<&'a wgpu::Buffer>,
     alpha_icount: u32,
     opaque_vbuf: Option<&'a wgpu::Buffer>,
+    opaque_vcount: u32,
     opaque_ibuf: Option<&'a wgpu::Buffer>,
     opaque_icount: u32,
     draw_floor: bool,
@@ -368,6 +404,7 @@ fn record_mesh_pass(
         multiview_mask: None,
     });
     if let (Some(vb), Some(ib)) = (b.alpha_vbuf, b.alpha_ibuf)
+        && b.alpha_vcount > 0
         && b.alpha_icount > 0
     {
         pass.set_pipeline(b.alpha_pipeline);
@@ -378,6 +415,7 @@ fn record_mesh_pass(
     }
     if b.draw_floor
         && let (Some(vb), Some(ib)) = (b.opaque_vbuf, b.opaque_ibuf)
+        && b.opaque_vcount > 0
         && b.opaque_icount > 0
     {
         pass.set_pipeline(b.floor_pipeline);
@@ -387,6 +425,7 @@ fn record_mesh_pass(
         pass.draw_indexed(0..b.opaque_icount, 0, 0..1);
     }
     if let (Some(vb), Some(ib)) = (b.opaque_vbuf, b.opaque_ibuf)
+        && b.opaque_vcount > 0
         && b.opaque_icount > 0
     {
         pass.set_pipeline(b.opaque_pipeline);

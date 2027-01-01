@@ -215,11 +215,6 @@ impl SkiaGlyphCache {
         false
     }
 
-    #[cfg(test)]
-    pub(super) fn entry_count(&self) -> usize {
-        self.index.len()
-    }
-
     pub(super) fn get_or_insert(
         &mut self,
         glyph_idx: usize,
@@ -772,4 +767,11 @@ pub(super) fn blend_premul_swar(dst: &mut [u8; 4], src_r: u32, src_g: u32, src_b
         (out >> 32) as u8,
         (out >> 48) as u8,
     ];
+}
+
+#[cfg(test)]
+impl SkiaGlyphCache {
+    pub(super) fn entry_count(&self) -> usize {
+        self.index.len()
+    }
 }

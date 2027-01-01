@@ -113,8 +113,9 @@ impl<'a> HtmlxReader<'a> {
         let name = self.read_name()?;
         self.skip_ws();
         if !self.rest().starts_with('>') {
+            let end = self.pos + self.rest().chars().next().map_or(0, char::len_utf8);
             return Err(HtmlxError::new(
-                self.point_span(self.pos, self.pos + 1),
+                self.point_span(self.pos, end),
                 "expected `>` after closing tag name",
             ));
         }
@@ -173,8 +174,9 @@ impl<'a> HtmlxReader<'a> {
         }
         self.pos = end;
         if self.pos == start {
+            let end = start + self.rest().chars().next().map_or(0, char::len_utf8);
             return Err(HtmlxError::new(
-                self.point_span(start, start + 1),
+                self.point_span(start, end),
                 "expected tag or attribute name in `.htmlx`",
             ));
         }

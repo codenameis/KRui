@@ -17,7 +17,7 @@ use crate::custom_props::{
 };
 use crate::prop_layout::apply_layout_prop;
 use crate::prop_paint::apply_paint_prop;
-use crate::prop_text::apply_text_prop;
+use crate::prop_text::{FontInheritCtx, apply_text_prop};
 use krui_style::DisplayMode;
 use smallvec::SmallVec;
 use std::rc::Rc;
@@ -260,10 +260,11 @@ fn apply_standard_decl(
         effective_val
     };
 
+    let parent_font_weight = ctx.parent_style.map_or(400, |p| p.text.font_weight);
     let applied = apply_text_prop(
         name,
         final_val,
-        ctx.parent_font_sz,
+        FontInheritCtx::new(ctx.parent_font_sz, parent_font_weight),
         ctx.calc_ctx,
         ctx.color_ctx,
         style,

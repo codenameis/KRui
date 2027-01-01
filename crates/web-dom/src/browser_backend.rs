@@ -14,6 +14,8 @@ use wasm_bindgen::JsCast;
 
 struct LiveNodeEntry {
     node: web_sys::Node,
+    parent: Option<DomNodeId>,
+    children: Vec<DomNodeId>,
     is_svg: bool,
     last_text: Option<String>,
     ime: Option<ImeNodeState>,
@@ -72,6 +74,7 @@ pub struct BrowserDomBackend {
 
 impl Drop for BrowserDomBackend {
     fn drop(&mut self) {
+        self.svg_fetch.borrow_mut().abort_all();
         self.nodes.clear();
         if let Ok(mut pause_slot) = self.anim_pause_style.try_borrow_mut()
             && let Some(pause_el) = pause_slot.take()
@@ -150,6 +153,8 @@ impl BrowserDomBackend {
             id,
             LiveNodeEntry {
                 node,
+                parent: None,
+                children: Vec::new(),
                 is_svg,
                 last_text: None,
                 ime: None,
@@ -185,4 +190,4 @@ pub(super) fn create_blob_url(mime: &str, bytes: &[u8]) -> Option<String> {
     web_sys::Url::create_object_url_with_blob(&blob).ok()
 }
 
-mod dom_impl;
+mod dom_mutation;

@@ -115,11 +115,7 @@ fn is_single_root_selector(sel: &ComplexSelector, html_atom: Option<AtomId>) -> 
     {
         return false;
     }
-    let matches_tag = html_atom.is_some_and(|h| comp.tag == Some(h));
-    let is_root_pseudo = comp.tag.is_none_or(|t| html_atom == Some(t))
-        && comp.pseudos.as_slice() == [PseudoClass::Root];
-    let bare_html = matches_tag && comp.pseudos.is_empty();
-    is_root_pseudo || bare_html
+    comp.tag.is_none_or(|t| html_atom == Some(t)) && comp.pseudos.as_slice() == [PseudoClass::Root]
 }
 
 fn non_custom_decls_equal(old: &[RawDeclaration], new: &[RawDeclaration]) -> bool {

@@ -511,9 +511,6 @@ fn resolve_sc_reverse_hit(
             prep.world_rect,
             &prep.eff_paint,
         );
-    if inside_self && node_matches_role(inner, n, node_id, filter, prep.self_behavior.is_scroll) {
-        return Some(PointerHit::Matched(node_id));
-    }
     if let Some(occ) = inflow_occ {
         return Some(PointerHit::Occluded(occ));
     }
@@ -526,6 +523,9 @@ fn resolve_sc_reverse_hit(
                 return Some(h);
             }
         }
+    }
+    if inside_self && node_matches_role(inner, n, node_id, filter, prep.self_behavior.is_scroll) {
+        return Some(PointerHit::Matched(node_id));
     }
     (inside_self && prep.self_behavior.is_shielding).then_some(PointerHit::Occluded(node_id))
 }

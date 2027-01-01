@@ -18,6 +18,19 @@ pub(super) fn sync_img_src_attr(
     if let Some(src) = value.map(str::trim).filter(|s| !s.is_empty()) {
         if krui_ui_types::is_data_uri(src) {
             let prev = crate::view_tree::media_nodes::cancel_img_load(inner, node_id);
+            if crate::view_tree::media_nodes::is_oversized_data_uri(src) {
+                crate::view_tree::media_nodes::clear_media_visuals(inner, node_id);
+                crate::view_tree::media_nodes::record_media_err(
+                    inner,
+                    node_id,
+                    "Data URI exceeds size limit".to_string(),
+                );
+                inner.mark_node_structure_dirty(node_id);
+                return prev.map_or(
+                    AttrDeferredCallbacks::None,
+                    AttrDeferredCallbacks::DisposeScope,
+                );
+            }
             let media = inner.ensure_media(node_id);
             media.loaded_src_key = Some(src.to_owned());
             let req_seq = media.load_request_seq;

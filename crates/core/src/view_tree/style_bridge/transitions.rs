@@ -463,7 +463,7 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         if inner.style.set_animations_paused(paused) {
             if paused {
-                inner.dom.clear_transitions();
+                restore_and_clear_transitions(&mut inner);
             }
             inner.mark_dirty();
         }
@@ -472,6 +472,27 @@ impl ViewTree {
     /// Returns whether CSS transitions and `@keyframes` are globally paused.
     pub fn animations_paused(&self) -> bool {
         self.inner.borrow().style.animations_paused()
+    }
+}
+
+pub(crate) fn restore_and_clear_transitions(inner: &mut ViewTreeInner) {
+    let layout_targets: Vec<(NodeId, krui_style::LayoutStyle, f32)> = inner
+        .dom
+        .sparse()
+        .active_layout_transitions
+        .iter()
+        .map(|(&id, tr)| (id, tr.latest_target.0, tr.latest_target.1))
+        .collect();
+    inner.dom.clear_transitions();
+    for (id, latest_layout, latest_fs) in layout_targets {
+        if inner.node(id).is_some_and(|n| n.alive() && !n.is_anchor()) {
+            crate::view_tree::transitions_layout::apply_effective_node_layout_to_taffy(
+                inner,
+                id,
+                latest_layout,
+                latest_fs,
+            );
+        }
     }
 }
 

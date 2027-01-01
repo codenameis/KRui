@@ -190,6 +190,9 @@ fn format_x_title(spec: &ChartSpec, dataset: &ChartDataset, hit: &HoverHit) -> S
             .unwrap_or_else(|| format!("R{r}"));
         return format!("{col_lbl} · {row_lbl}");
     }
+    if !hit.x_value.is_finite() {
+        return "—".to_string();
+    }
     let idx = hit.x_value.round() as isize;
     if idx >= 0
         && let Some(lbl) = spec.x_categories.get(idx as usize)

@@ -1,10 +1,13 @@
 //! Length-prefixed TCP packet codec matching `editors/vscode-krui/src/panel_protocol.js` 1-to-1.
 
+use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 
 /// Maximum permitted `[u32 LE body_len]` packet size across the IDE panel TCP bridge (32 MiB).
 pub const MAX_PANEL_PACKET_BYTES: usize = 32 * 1024 * 1024;
+const MAX_RX_BUFFER_BYTES: usize = MAX_PANEL_PACKET_BYTES + 4;
+const MAX_TX_BACKLOG_BYTES: usize = 4 * MAX_PANEL_PACKET_BYTES;
 /// Server -> Editor opcode carrying raw `"KRFR"` binary RLE framebuffer bytes.
 pub const OP_SERVER_KRFR: u8 = 0x01;
 /// Server -> Editor opcode carrying UTF-8 JSON control/state/diagnostic messages.
@@ -119,6 +122,7 @@ pub fn encode_json_packet(json: &str) -> Vec<u8> {
 pub struct PanelSocketConn {
     stream: TcpStream,
     rx_buf: Vec<u8>,
+    tx_queue: VecDeque<u8>,
     closed: bool,
 }
 
@@ -129,6 +133,7 @@ impl PanelSocketConn {
         Ok(Self {
             stream,
             rx_buf: Vec::new(),
+            tx_queue: VecDeque::new(),
             closed: false,
         })
     }
@@ -138,30 +143,30 @@ impl PanelSocketConn {
         self.closed
     }
 
-    pub fn write_packet(&mut self, packet: &[u8]) -> bool {
+    pub fn flush_tx(&mut self) -> bool {
         if self.closed {
             return false;
         }
-        let mut written = 0_usize;
-        while written < packet.len() {
-            match self.stream.write(&packet[written..]) {
+        while !self.tx_queue.is_empty() {
+            let (front, _) = self.tx_queue.as_slices();
+            let chunk = if front.is_empty() {
+                self.tx_queue.as_slices().1
+            } else {
+                front
+            };
+            match self.stream.write(chunk) {
                 Ok(0) => {
                     self.closed = true;
+                    self.tx_queue.clear();
                     return false;
                 }
-                Ok(n) => written += n,
-                Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                    let (_tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
-                    if matches!(
-                        rx.recv_timeout(std::time::Duration::from_millis(1)),
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-                    ) {
-                        self.closed = true;
-                        return false;
-                    }
+                Ok(n) => {
+                    self.tx_queue.drain(..n);
                 }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => return true,
                 Err(_) => {
                     self.closed = true;
+                    self.tx_queue.clear();
                     return false;
                 }
             }
@@ -169,10 +174,27 @@ impl PanelSocketConn {
         true
     }
 
+    pub fn write_packet(&mut self, packet: &[u8]) -> bool {
+        if self.closed {
+            return false;
+        }
+        if self.tx_queue.len().saturating_add(packet.len()) > MAX_TX_BACKLOG_BYTES {
+            self.closed = true;
+            self.tx_queue.clear();
+            return false;
+        }
+        self.tx_queue.extend(packet.iter().copied());
+        self.flush_tx()
+    }
+
     pub fn drain_commands(&mut self) -> Vec<PanelEditorCmd> {
         let mut tmp = [0_u8; 8192];
         loop {
-            match self.stream.read(&mut tmp) {
+            if self.rx_buf.len() >= MAX_RX_BUFFER_BYTES {
+                break;
+            }
+            let max_read = (MAX_RX_BUFFER_BYTES - self.rx_buf.len()).min(tmp.len());
+            match self.stream.read(&mut tmp[..max_read]) {
                 Ok(0) => {
                     self.closed = true;
                     break;
@@ -186,27 +208,31 @@ impl PanelSocketConn {
             }
         }
         let mut out = Vec::new();
-        while self.rx_buf.len() >= 4 {
-            let body_len = u32::from_le_bytes([
-                self.rx_buf[0],
-                self.rx_buf[1],
-                self.rx_buf[2],
-                self.rx_buf[3],
-            ]) as usize;
+        let mut cursor = 0_usize;
+        while self.rx_buf.len().saturating_sub(cursor) >= 4 {
+            let hdr = &self.rx_buf[cursor..cursor + 4];
+            let body_len = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
             if !(1..=MAX_PANEL_PACKET_BYTES).contains(&body_len) {
                 self.closed = true;
                 self.rx_buf.clear();
+                return out;
+            }
+            let frame_len = 4 + body_len;
+            if self.rx_buf.len().saturating_sub(cursor) < frame_len {
                 break;
             }
-            if self.rx_buf.len() < 4 + body_len {
-                break;
-            }
-            let opcode = self.rx_buf[4];
-            let payload = self.rx_buf[5..4 + body_len].to_vec();
-            self.rx_buf.drain(..4 + body_len);
-            if let Some(cmd) = decode_editor_cmd(opcode, &payload) {
+            let opcode = self.rx_buf[cursor + 4];
+            let payload = &self.rx_buf[cursor + 5..cursor + frame_len];
+            if let Some(cmd) = decode_editor_cmd(opcode, payload) {
                 out.push(cmd);
             }
+            cursor += frame_len;
+        }
+        if cursor > 0 {
+            self.rx_buf.drain(..cursor);
+        } else if self.rx_buf.len() >= MAX_RX_BUFFER_BYTES {
+            self.closed = true;
+            self.rx_buf.clear();
         }
         out
     }
@@ -243,27 +269,35 @@ fn decode_editor_cmd(opcode: u8, payload: &[u8]) -> Option<PanelEditorCmd> {
             width: read_u16_le(payload, 0),
             height: read_u16_le(payload, 2),
         }),
-        OP_CMD_POINTER_DOWN if payload.len() >= 18 => Some(PanelEditorCmd::PointerDown {
-            x: read_f32_le(payload, 0),
-            y: read_f32_le(payload, 4),
-            button: payload[8],
-            mods: payload[9],
-            time_ms: read_u64_le(payload, 10),
-        }),
-        OP_CMD_POINTER_MOVE if payload.len() >= 8 => Some(PanelEditorCmd::PointerMove {
-            x: read_f32_le(payload, 0),
-            y: read_f32_le(payload, 4),
-        }),
-        OP_CMD_POINTER_UP if payload.len() >= 8 => Some(PanelEditorCmd::PointerUp {
-            x: read_f32_le(payload, 0),
-            y: read_f32_le(payload, 4),
-        }),
+        OP_CMD_POINTER_DOWN if payload.len() >= 18 => {
+            let x = read_f32_le(payload, 0);
+            let y = read_f32_le(payload, 4);
+            (x.is_finite() && y.is_finite()).then_some(PanelEditorCmd::PointerDown {
+                x,
+                y,
+                button: payload[8],
+                mods: payload[9],
+                time_ms: read_u64_le(payload, 10),
+            })
+        }
+        OP_CMD_POINTER_MOVE if payload.len() >= 8 => {
+            let x = read_f32_le(payload, 0);
+            let y = read_f32_le(payload, 4);
+            (x.is_finite() && y.is_finite()).then_some(PanelEditorCmd::PointerMove { x, y })
+        }
+        OP_CMD_POINTER_UP if payload.len() >= 8 => {
+            let x = read_f32_le(payload, 0);
+            let y = read_f32_le(payload, 4);
+            (x.is_finite() && y.is_finite()).then_some(PanelEditorCmd::PointerUp { x, y })
+        }
         OP_CMD_POINTER_LEAVE => Some(PanelEditorCmd::PointerLeave),
-        OP_CMD_WHEEL if payload.len() >= 12 => Some(PanelEditorCmd::Wheel {
-            x: read_f32_le(payload, 0),
-            y: read_f32_le(payload, 4),
-            delta_y: read_f32_le(payload, 8),
-        }),
+        OP_CMD_WHEEL if payload.len() >= 12 => {
+            let x = read_f32_le(payload, 0);
+            let y = read_f32_le(payload, 4);
+            let delta_y = read_f32_le(payload, 8);
+            (x.is_finite() && y.is_finite() && delta_y.is_finite())
+                .then_some(PanelEditorCmd::Wheel { x, y, delta_y })
+        }
         OP_CMD_KEY_DOWN if !payload.is_empty() => Some(PanelEditorCmd::KeyDown {
             mods: payload[0],
             key: String::from_utf8_lossy(&payload[1..]).into_owned(),
@@ -287,10 +321,11 @@ fn decode_editor_cmd(opcode: u8, payload: &[u8]) -> Option<PanelEditorCmd> {
             slug: String::from_utf8_lossy(&payload[1..]).into_owned(),
         }),
         OP_CMD_RESTART => Some(PanelEditorCmd::Restart),
-        OP_CMD_INSPECT_CLICK if payload.len() >= 8 => Some(PanelEditorCmd::InspectClick {
-            x: read_f32_le(payload, 0),
-            y: read_f32_le(payload, 4),
-        }),
+        OP_CMD_INSPECT_CLICK if payload.len() >= 8 => {
+            let x = read_f32_le(payload, 0);
+            let y = read_f32_le(payload, 4);
+            (x.is_finite() && y.is_finite()).then_some(PanelEditorCmd::InspectClick { x, y })
+        }
         OP_CMD_BUFFER_UPDATE if payload.len() >= 4 => {
             let path_len = read_u32_le(payload, 0) as usize;
             let rest = payload.get(4..)?;

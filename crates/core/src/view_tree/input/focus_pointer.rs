@@ -65,6 +65,9 @@ pub(crate) fn apply_pointer_down_at_opts(
     Option<PointerCallback>,
     bool,
 ) {
+    if !(x.is_finite() && y.is_finite()) {
+        return (FocusTransitionCallbacks::default(), None, None, false);
+    }
     inner.interaction.set_last_pointer_pos(Some((x, y)));
     if inner.style.is_stylo_dirty() {
         crate::view_tree::sync::flush_pending_restyle(inner);

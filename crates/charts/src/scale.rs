@@ -36,9 +36,11 @@ impl Domain {
         let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
         if (hi - lo).abs() <= 1e-12 {
             let pad = lo.abs().max(1.0) * 0.05;
+            let nlo = lo - pad;
+            let nhi = hi + pad;
             Self {
-                min: lo - pad,
-                max: hi + pad,
+                min: if nlo.is_finite() { nlo } else { f64::MIN },
+                max: if nhi.is_finite() { nhi } else { f64::MAX },
             }
         } else {
             Self { min: lo, max: hi }
@@ -137,12 +139,16 @@ impl Scale {
                 }
             }
             Self::Log(d) => {
-                let lo = d.min.max(1e-9).log10();
-                let hi = d.max.max(d.min * 1.000_001).log10();
+                let min_pos = d.min.max(1e-9);
+                let lo = min_pos.log10();
+                let hi = d.max.max(min_pos * 1.000_001).log10();
                 let v = raw_value.max(1e-9).log10();
                 (v - lo) / (hi - lo).max(1e-9)
             }
             Self::Percent { domain, anchor } => {
+                if !anchor.is_finite() || anchor.abs() <= 1e-12 {
+                    return f32::NAN;
+                }
                 let pct = (raw_value / anchor - 1.0) * 100.0;
                 (pct - domain.min) / domain.span()
             }
@@ -164,11 +170,15 @@ impl Scale {
         match self {
             Self::Linear(d) => d.min + t * d.span(),
             Self::Log(d) => {
-                let lo = d.min.max(1e-9).log10();
-                let hi = d.max.max(d.min * 1.000_001).log10();
+                let min_pos = d.min.max(1e-9);
+                let lo = min_pos.log10();
+                let hi = d.max.max(min_pos * 1.000_001).log10();
                 10.0_f64.powf(lo + t * (hi - lo))
             }
             Self::Percent { domain, anchor } => {
+                if !anchor.is_finite() || anchor.abs() <= 1e-12 {
+                    return f64::NAN;
+                }
                 let pct = domain.min + t * domain.span();
                 anchor * (1.0 + pct / 100.0)
             }

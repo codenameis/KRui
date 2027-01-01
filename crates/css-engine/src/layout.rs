@@ -18,8 +18,8 @@ use host::{
 };
 use krui_style::LayoutRect;
 use krui_style::LayoutStyle;
-pub use measure::MIN_MEASURED_FONT_SIZE_PX;
-pub use quarantine::{QuarantineInvalidation, TextContext};
+pub use measure::{MIN_MEASURED_FONT_SIZE_PX, TextContext};
+pub use quarantine::QuarantineInvalidation;
 use quarantine::{
     content_size_in_slot, detach_child_from_parent_in_slots, evict_subtree_caches_in_slots,
     mark_dirty_in_slots, resolved_border_in_slot, resolved_padding_in_slot,

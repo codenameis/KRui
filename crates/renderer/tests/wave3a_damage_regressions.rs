@@ -9,7 +9,7 @@ use krui_style::{Affine2, BoxShadow, Color};
 use krui_ui_types::DamageRect;
 
 fn shadow_scene(bg: Color) -> PaintScene {
-    let mut scene = PaintScene::new(160, 120, Color::rgba(240, 240, 240, 255));
+    let mut scene = PaintScene::new(320, 240, Color::rgba(240, 240, 240, 255));
     scene.primitives.push(DrawPrimitive::StyledBox {
         rect: LayoutRect {
             x: 40.0,
@@ -44,12 +44,16 @@ fn tiny_skia_damaged_redraw_with_box_shadow_matches_full_render() {
     let initial = shadow_scene(Color::rgb(20, 90, 200));
     let updated = shadow_scene(Color::rgb(220, 60, 40));
 
-    let mut damaged = TinySkiaRenderer::new(160, 120, GpuResourceLimits::default());
+    let mut damaged = TinySkiaRenderer::new(320, 240, GpuResourceLimits::default());
     let _ = damaged.render_scene(&initial);
     let _ = damaged.render_scene_damaged(&updated, &[DamageRect::new(45, 35, 30, 20)]);
+    assert!(
+        !damaged.last_damage_summary().did_full_redraw,
+        "shadow damage must exercise partial redraw path"
+    );
     let damaged_px = damaged.framebuffer_rgba().expect("damaged rgba").to_vec();
 
-    let mut full = TinySkiaRenderer::new(160, 120, GpuResourceLimits::default());
+    let mut full = TinySkiaRenderer::new(320, 240, GpuResourceLimits::default());
     let _ = full.render_scene(&updated);
     let full_px = full.framebuffer_rgba().expect("full rgba").to_vec();
 

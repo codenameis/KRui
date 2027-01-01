@@ -326,6 +326,15 @@ fn verify_external_texture_and_cpu_noop() {
     let scene = make_external_texture_scene(ext_id);
     let mut cpu = TinySkiaRenderer::new(64, 64, GpuResourceLimits::default());
     cpu.render_scene(&scene);
+    assert!(
+        cpu.framebuffer_rgba()
+            .expect("cpu fb")
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p == &[0, 0, 0, 255]),
+        "TinySkia must no-op ExternalTexture over opaque black clear"
+    );
 
     let _guard = GPU_MEDIA_TEST_LOCK
         .lock()

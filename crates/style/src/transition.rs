@@ -1,7 +1,11 @@
 //! Compositor-level CSS `transition` parsing and non-layout paint interpolation.
 
 mod clauses;
+mod parse;
 pub use self::clauses::{TransitionExtraClauses, parse_transition_property_list};
+pub(crate) use self::parse::split_top_level_commas;
+pub use self::parse::{paint_property_bit, parse_transition_delay_ms, parse_transition_time_ms};
+use self::parse::{parse_single_transition_clause, property_bit};
 use crate::easing::TransitionCurve;
 use crate::transition_layout::LayoutTransitionMask;
 
@@ -53,11 +57,18 @@ impl TransitionMask {
 
     /// Parses a comma-separated CSS `transition-property` list.
     pub fn parse_css_list(raw: &str) -> Option<Self> {
+        let parts: Vec<&str> = split_top_level_commas(raw).into_iter().collect();
+        if parts.is_empty() {
+            return None;
+        }
+        if parts.len() == 1 && parts[0].trim().eq_ignore_ascii_case("none") {
+            return Some(Self::NONE);
+        }
         let mut mask = 0_u16;
-        for part in split_top_level_commas(raw) {
+        for part in parts {
             let p = part.trim().to_ascii_lowercase();
             if p == "none" {
-                return Some(Self::NONE);
+                return None;
             }
             mask |= property_bit(&p)?;
         }
@@ -217,15 +228,6 @@ impl TransitionSpec {
 
     /// Appends one timing clause into this spec, interning overflow beyond 4 clauses cleanly.
     pub fn push_clause(&mut self, cl: TransitionClause) {
-        self.mask.0 |= cl.mask.0;
-        self.layout_mask.0 |= cl.layout_mask.0;
-        self.duration_ms = self.duration_ms.max(cl.duration_ms);
-        self.delay_ms = if self.clause_count == 0 {
-            cl.delay_ms
-        } else {
-            self.delay_ms.max(cl.delay_ms)
-        };
-        self.curve = cl.curve;
         let idx = self.clause_count as usize;
         if idx < MAX_TRANSITION_CLAUSES {
             self.clauses[idx] = cl;
@@ -233,10 +235,23 @@ impl TransitionSpec {
         } else {
             let mut extra_vec = self.extra.with_extra(|s| s.to_vec());
             extra_vec.push(cl);
-            self.extra = TransitionExtraClauses::from_vec(extra_vec);
+            let next_extra = TransitionExtraClauses::from_vec(extra_vec);
+            if next_extra.is_empty() {
+                return;
+            }
+            self.extra = next_extra;
             self.clause_count = (MAX_TRANSITION_CLAUSES + self.extra.with_extra(|s| s.len()))
                 .min(u8::MAX as usize) as u8;
         }
+        self.mask.0 |= cl.mask.0;
+        self.layout_mask.0 |= cl.layout_mask.0;
+        self.duration_ms = self.duration_ms.max(cl.duration_ms);
+        self.delay_ms = if idx == 0 {
+            cl.delay_ms
+        } else {
+            self.delay_ms.max(cl.delay_ms)
+        };
+        self.curve = cl.curve;
     }
 
     /// Returns `true` when at least one Tier-1 or Tier-2 clause has non-zero duration.
@@ -323,11 +338,6 @@ impl TransitionSpec {
         Some(Self::from_clauses(&clauses))
     }
 }
-
-mod parse;
-pub(crate) use self::parse::split_top_level_commas;
-pub use self::parse::{paint_property_bit, parse_transition_delay_ms, parse_transition_time_ms};
-use self::parse::{parse_single_transition_clause, property_bit};
 
 #[cfg(test)]
 mod tests {

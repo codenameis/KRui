@@ -108,7 +108,9 @@ fn apply_control_color_prop(
         "accent-color" => {
             if v.eq_ignore_ascii_case("auto") {
                 style.paint.accent_color = None;
+                style.paint.flags.set_author_accent_color(false);
                 style.inherited.text.accent_color = Some(None);
+                style.inherited.text.author_accent_color = Some(false);
                 true
             } else if let Some(c) = parse_color_with_ctx(v, color_ctx) {
                 style.paint.accent_color = Some(c);

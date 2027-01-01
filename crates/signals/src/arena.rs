@@ -259,22 +259,17 @@ impl CallbackSlot {
     }
 }
 
-pub(crate) type ScopeSlotCleanup = (
-    Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    Rc<dyn Fn()>,
-);
+pub(crate) type ScopeSlotCleanup = Rc<dyn Fn()>;
 
 pub(crate) struct ScopeSlot {
     pub(crate) generation: u32,
     pub(crate) alive: bool,
     pub(crate) paused: bool,
-    pub(crate) paused_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) parent: Option<ScopeId>,
     pub(crate) owned_signals: Vec<SignalId>,
     pub(crate) owned_subscribers: Vec<SubscriberId>,
     pub(crate) owned_callbacks: Vec<CallbackId>,
     pub(crate) owned_children: Vec<ScopeId>,
-    pub(crate) contexts: Vec<(std::any::TypeId, Rc<dyn Any>)>,
     pub(crate) cleanups: Vec<ScopeSlotCleanup>,
 }
 
@@ -284,13 +279,11 @@ impl ScopeSlot {
             generation,
             alive: true,
             paused: false,
-            paused_flag: None,
             parent,
             owned_signals: Vec::new(),
             owned_subscribers: Vec::new(),
             owned_callbacks: Vec::new(),
             owned_children: Vec::new(),
-            contexts: Vec::new(),
             cleanups: Vec::new(),
         }
     }

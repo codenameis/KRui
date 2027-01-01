@@ -212,7 +212,7 @@ pub(crate) fn resolve_self_or_occluded_hit(
         return child_occluded.map(PointerHit::Occluded);
     };
     let (lx, ly) = inv.transform_point(x, y);
-    let corners = eff_paint.effective_corner_radii().to_array();
+    let corners = eff_paint.resolve_corner_radii(world_rect.width, world_rect.height);
     if !point_inside_rounded_rect(lx, ly, world_rect, corners) {
         return child_occluded.map(PointerHit::Occluded);
     }

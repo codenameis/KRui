@@ -56,6 +56,7 @@ pub struct MountedPreview {
     pub markup_hash: u64,
     pub style_hash: u64,
     pub tracked_files: Vec<PathBuf>,
+    pub mounted_components: Vec<(PathBuf, String)>,
     pub node_meta: HashMap<NodeId, PreviewNodeMeta>,
     pub resolved_theme: Option<BuiltInTheme>,
     pub stage_root: Option<NodeId>,
@@ -100,21 +101,15 @@ struct MountCursor<'a> {
     is_root: bool,
 }
 
-type CachedTemplate = (
-    ParsedTemplate,
-    SiblingRsMeta,
-    PathBuf,
-    String,
-    Option<PathBuf>,
-);
+type CachedTemplate = (ParsedTemplate, SiblingRsMeta, PathBuf, String);
 
 struct MountEnv<'a> {
     workspace_root: &'a Path,
     vbufs: &'a VirtualBufferMap,
     store: &'a PreviewStateStore,
     bind_queue: &'a Rc<RefCell<Vec<PendingBindMutation>>>,
-    scoped_css_files: Vec<(PathBuf, String)>,
-    scoped_keys: HashSet<String>,
+    mounted_components: Vec<(PathBuf, String)>,
+    component_keys: HashSet<String>,
     tracked_files: BTreeSet<PathBuf>,
     node_meta: HashMap<NodeId, PreviewNodeMeta>,
     template_cache: HashMap<String, CachedTemplate>,
@@ -123,12 +118,11 @@ struct MountEnv<'a> {
 }
 
 impl MountEnv<'_> {
-    fn record_scoped_css(&mut self, css_path: &Path, scope_tag: &str) {
-        let key = format!("{}::{scope_tag}", normalize_path_key(css_path));
-        if self.scoped_keys.insert(key) {
-            self.tracked_files.insert(css_path.to_path_buf());
-            self.scoped_css_files
-                .push((css_path.to_path_buf(), scope_tag.to_string()));
+    fn record_mounted_component(&mut self, htmlx_path: &Path, scope_tag: &str) {
+        let key = format!("{}::{scope_tag}", normalize_path_key(htmlx_path));
+        if self.component_keys.insert(key) {
+            self.mounted_components
+                .push((htmlx_path.to_path_buf(), scope_tag.to_string()));
         }
     }
 }
@@ -136,7 +130,6 @@ impl MountEnv<'_> {
 struct RootMountInputs {
     workspace_root: PathBuf,
     htmlx_path: PathBuf,
-    css_path: Option<PathBuf>,
     rs_path: Option<PathBuf>,
     scope_tag: String,
     htmlx_src: String,
@@ -179,7 +172,6 @@ fn load_root_inputs(
     Ok(RootMountInputs {
         workspace_root,
         htmlx_path: root_files.htmlx_path,
-        css_path: root_files.css_path,
         rs_path: root_files.rs_path,
         scope_tag: root_files.scope_tag,
         htmlx_src,
@@ -205,8 +197,8 @@ pub fn compile_and_mount(
         vbufs,
         store: &store,
         bind_queue,
-        scoped_css_files: Vec::new(),
-        scoped_keys: HashSet::new(),
+        mounted_components: Vec::new(),
+        component_keys: HashSet::new(),
         tracked_files: BTreeSet::new(),
         node_meta: HashMap::new(),
         template_cache: HashMap::new(),
@@ -221,9 +213,7 @@ pub fn compile_and_mount(
     for scanned_rs in &input.crate_disc.scanned_rs_paths {
         env.tracked_files.insert(scanned_rs.clone());
     }
-    if let Some(root_css) = &input.css_path {
-        env.record_scoped_css(root_css, &input.scope_tag);
-    }
+    env.record_mounted_component(&input.htmlx_path, &input.scope_tag);
 
     let root_htmlx_path = input.htmlx_path.clone();
     let rs_detected = input.rs_meta.detected_theme;
@@ -270,7 +260,7 @@ pub fn compile_and_mount(
         &parsed.root,
         mount_parent,
         cursor,
-    );
+    )?;
 
     let detected_theme = resolve_auto_theme(
         &root_htmlx_path,
@@ -295,12 +285,12 @@ pub fn compile_and_mount(
         user_css_paths: &user_css_paths,
         extra_stylesheets: opts.extra_stylesheets,
         standalone_stage,
+        mounted_components: &env.mounted_components,
         tracked_files: &[],
     };
     // [Domain Why]: Apply author stylesheets once after recursive mount completes so every
     // descendant component's scoped CSS and inherited theme hint take effect.
-    let (style_hash, sheets) =
-        finalize_stylesheets(&style_ctx, &env.scoped_css_files, &mut env.tracked_files)?;
+    let (style_hash, sheets) = finalize_stylesheets(&style_ctx, &mut env.tracked_files)?;
     let sheet_refs: Vec<&str> = sheets.iter().map(String::as_str).collect();
     stage_tree.replace_author_stylesheets(&sheet_refs);
 
@@ -310,6 +300,7 @@ pub fn compile_and_mount(
             markup_hash: finalize_markup_hash(&env.markup_sources),
             style_hash,
             tracked_files: env.tracked_files.into_iter().collect(),
+            mounted_components: env.mounted_components,
             node_meta: env.node_meta,
             resolved_theme,
             stage_root,
@@ -326,7 +317,7 @@ fn mount_element(
     el: &ElementIr,
     parent: Option<NodeId>,
     cursor: MountCursor<'_>,
-) -> NodeId {
+) -> Result<NodeId, PreviewDiagnostic> {
     let frame = cursor.frame;
     let node_id = tree.create_html_element(parent, static_html_tag(&el.tag));
     tree.set_node_attr(node_id, "data-c", &frame.scope_tag);
@@ -366,9 +357,9 @@ fn mount_element(
             is_root: false,
             ..cursor
         };
-        mount_children(env, tree, &el.children, Some(node_id), child_cursor);
+        mount_children(env, tree, &el.children, Some(node_id), child_cursor)?;
     }
-    node_id
+    Ok(node_id)
 }
 
 fn apply_element_attrs_and_binds(
@@ -494,7 +485,7 @@ fn mount_children(
     nodes: &[TemplateNode],
     parent: Option<NodeId>,
     cursor: MountCursor<'_>,
-) {
+) -> Result<(), PreviewDiagnostic> {
     for (idx, node) in nodes.iter().enumerate() {
         let child_key = format!("{}/{idx}", cursor.path);
         match node {
@@ -505,7 +496,7 @@ fn mount_children(
                     is_root: false,
                     ..cursor
                 };
-                let _ = mount_element(env, tree, el, parent, next);
+                let _ = mount_element(env, tree, el, parent, next)?;
             }
             TemplateNode::Component(comp) => {
                 let next = MountCursor {
@@ -513,7 +504,7 @@ fn mount_children(
                     is_root: false,
                     ..cursor
                 };
-                mount_component(env, tree, comp, parent, next);
+                mount_component(env, tree, comp, parent, next)?;
             }
             TemplateNode::Slot { name, .. } => {
                 if let Some(slot_content) = cursor.frame.slots.get(name) {
@@ -525,7 +516,7 @@ fn mount_children(
                         depth: cursor.depth,
                         is_root: false,
                     };
-                    mount_children(env, tree, &slot_content.nodes, parent, slot_cursor);
+                    mount_children(env, tree, &slot_content.nodes, parent, slot_cursor)?;
                 } else if cursor.depth == 0
                     && let Some(pid) = parent
                 {
@@ -557,7 +548,7 @@ fn mount_children(
                     is_root: false,
                     ..cursor
                 };
-                mount_children(env, tree, branch, parent, next);
+                mount_children(env, tree, branch, parent, next)?;
             }
             TemplateNode::Each {
                 item_var,
@@ -590,7 +581,7 @@ fn mount_children(
                         is_root: false,
                         ..cursor
                     };
-                    mount_children(env, tree, children, parent, next);
+                    mount_children(env, tree, children, parent, next)?;
                 }
             }
             TemplateNode::Text(parts, _) => {
@@ -606,6 +597,7 @@ fn mount_children(
             }
         }
     }
+    Ok(())
 }
 
 fn mount_component(
@@ -614,17 +606,18 @@ fn mount_component(
     comp: &ComponentIr,
     parent: Option<NodeId>,
     cursor: MountCursor<'_>,
-) {
+) -> Result<(), PreviewDiagnostic> {
     let caller_frame = cursor.frame;
     if cursor.depth >= MAX_COMPONENT_DEPTH {
-        return;
+        return Ok(());
     }
-    let Some((parsed, rs_meta, htmlx_path, scope_tag, css_path)) = load_cached_component(
+    let Some((parsed, rs_meta, htmlx_path, scope_tag)) = load_cached_component(
         env,
         &caller_frame.file,
         &comp.kebab_tag,
         &caller_frame.rs_meta,
-    ) else {
+    )?
+    else {
         let placeholder = tree.create_html_element(parent, "div");
         tree.set_static_text(placeholder, &format!("<{}>", comp.kebab_tag));
         env.node_meta.insert(
@@ -639,14 +632,12 @@ fn mount_component(
                 bindings: Vec::new(),
             },
         );
-        return;
+        return Ok(());
     };
     if env.child_detected_theme.is_none() {
         env.child_detected_theme = rs_meta.detected_theme;
     }
-    if let Some(css_p) = &css_path {
-        env.record_scoped_css(css_p, &scope_tag);
-    }
+    env.record_mounted_component(&htmlx_path, &scope_tag);
 
     let mut props = BTreeMap::new();
     let mut external_classes = Vec::new();
@@ -713,7 +704,8 @@ fn mount_component(
         depth: cursor.depth + 1,
         is_root: true,
     };
-    let _ = mount_element(env, tree, &parsed.root, parent, next);
+    let _ = mount_element(env, tree, &parsed.root, parent, next)?;
+    Ok(())
 }
 
 fn seed_missing_defaults(props: &mut BTreeMap<String, PreviewValue>, rs_meta: &SiblingRsMeta) {
@@ -755,38 +747,46 @@ fn load_cached_component(
     caller_file: &Path,
     kebab_tag: &str,
     caller_meta: &SiblingRsMeta,
-) -> Option<CachedTemplate> {
+) -> Result<Option<CachedTemplate>, PreviewDiagnostic> {
     let cache_key = format!("{}::{kebab_tag}", normalize_path_key(caller_file));
     if let Some(cached) = env.template_cache.get(&cache_key) {
-        return Some(cached.clone());
+        return Ok(Some(cached.clone()));
     }
-    let files = resolve_component_template(
+    let Some(files) = resolve_component_template(
         caller_file,
         kebab_tag,
         env.workspace_root,
         caller_meta,
         env.vbufs,
-    )?;
-    let src = read_with_virtual(&files.htmlx_path, env.vbufs).ok()?;
-    let parsed = parse_htmlx_standalone(&src).ok()?;
+    ) else {
+        return Ok(None);
+    };
+    env.tracked_files.insert(files.htmlx_path.clone());
+    if let Some(rs_p) = &files.rs_path {
+        env.tracked_files.insert(rs_p.clone());
+    }
+    let file_str = files.htmlx_path.to_string_lossy().to_string();
+    let src =
+        read_with_virtual(&files.htmlx_path, env.vbufs).map_err(|message| PreviewDiagnostic {
+            file: file_str.clone(),
+            line: 1,
+            column: 1,
+            message,
+        })?;
+    let parsed = parse_htmlx_standalone(&src).map_err(|err| PreviewDiagnostic {
+        file: file_str,
+        line: err.span.line,
+        column: err.span.column,
+        message: err.message,
+    })?;
     let rs_meta = files
         .rs_path
         .as_deref()
         .and_then(|p| read_with_virtual(p, env.vbufs).ok())
         .map(|s| parse_sibling_rs_meta(&s))
         .unwrap_or_default();
-    env.tracked_files.insert(files.htmlx_path.clone());
     record_markup_hash(&mut env.markup_sources, &files.htmlx_path, &src);
-    if let Some(rs_p) = &files.rs_path {
-        env.tracked_files.insert(rs_p.clone());
-    }
-    let entry = (
-        parsed,
-        rs_meta,
-        files.htmlx_path,
-        files.scope_tag,
-        files.css_path,
-    );
+    let entry = (parsed, rs_meta, files.htmlx_path, files.scope_tag);
     env.template_cache.insert(cache_key, entry.clone());
-    Some(entry)
+    Ok(Some(entry))
 }

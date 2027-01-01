@@ -199,7 +199,10 @@ impl JsonVal {
 
     fn as_f32(&self) -> Option<f32> {
         match self {
-            Self::Num(n) if n.is_finite() => Some(*n as f32),
+            Self::Num(n) if n.is_finite() => {
+                let f = *n as f32;
+                f.is_finite().then_some(f)
+            }
             Self::Str(s) => s.trim().parse::<f32>().ok().filter(|v| v.is_finite()),
             _ => None,
         }
@@ -349,16 +352,30 @@ fn parse_json_str(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Optio
                 '"' => out.push('"'),
                 '\\' => out.push('\\'),
                 '/' => out.push('/'),
+                'b' => out.push('\u{0008}'),
+                'f' => out.push('\u{000C}'),
                 'n' => out.push('\n'),
                 'r' => out.push('\r'),
                 't' => out.push('\t'),
                 'u' => {
-                    let mut hex = String::with_capacity(4);
-                    for _ in 0..4 {
-                        hex.push(chars.next()?);
+                    let code = parse_hex_u16(chars)?;
+                    if (0xD800..=0xDBFF).contains(&code) {
+                        if chars.next()? != '\\' || chars.next()? != 'u' {
+                            return None;
+                        }
+                        let low = parse_hex_u16(chars)?;
+                        if !(0xDC00..=0xDFFF).contains(&low) {
+                            return None;
+                        }
+                        let scalar = 0x1_0000
+                            + ((u32::from(code) - 0xD800) << 10)
+                            + (u32::from(low) - 0xDC00);
+                        out.push(char::from_u32(scalar)?);
+                    } else if (0xDC00..=0xDFFF).contains(&code) {
+                        return None;
+                    } else {
+                        out.push(char::from_u32(u32::from(code))?);
                     }
-                    let code = u32::from_str_radix(&hex, 16).ok()?;
-                    out.push(char::from_u32(code)?);
                 }
                 _ => return None,
             },
@@ -366,6 +383,14 @@ fn parse_json_str(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Optio
         }
     }
     None
+}
+
+fn parse_hex_u16(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<u16> {
+    let mut hex = String::with_capacity(4);
+    for _ in 0..4 {
+        hex.push(chars.next()?);
+    }
+    u16::from_str_radix(&hex, 16).ok()
 }
 
 fn parse_json_val(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<JsonVal> {

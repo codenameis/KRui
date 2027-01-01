@@ -1,8 +1,8 @@
 //! Primitive emission helpers (`StyledBox`, `TextGlyphs`, `CanvasBatch`) for `WgpuFrameResources`.
 
-mod layer_ops;
-pub(crate) use self::layer_ops::WgpuPrimBudgetState;
-use self::layer_ops::{
+mod layer_stack;
+pub(crate) use self::layer_stack::WgpuPrimBudgetState;
+use self::layer_stack::{
     LayerRecordState, active_offscreen_tid, flush_remaining_layers, handle_layer_op,
     has_stacked_gradients, plan_box_backdrop_blur_in_segment, step_layer_op_budgeted,
     styled_box_quad_count,

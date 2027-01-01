@@ -126,7 +126,9 @@ pub(super) fn resolve_length_unit(val: f32, unit: &str, ctx: CalcEvalCtx) -> Opt
 
 #[inline]
 pub(super) fn clamp_finite(v: f32) -> f32 {
-    if v.is_finite() {
+    if v.is_nan() {
+        0.0
+    } else if v.is_finite() {
         v.clamp(-FINITE_INFINITY_PX, FINITE_INFINITY_PX)
     } else if v.is_sign_positive() {
         FINITE_INFINITY_PX

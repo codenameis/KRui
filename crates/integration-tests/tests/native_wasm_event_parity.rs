@@ -471,16 +471,28 @@ fn w2_w3_thousand_row_lis_minimal_move_and_dirty_pruning() {
     s.flush_both();
     assert_eq!(s.web_text("blur-out"), "11");
 
-    // W3: mutating 100 of 1001 rows keeps `turn_diff_visits` O(changed) (`<= 110`).
+    // W3: mutating 100 of 1001 rows keeps `turn_diff_visits` O(changed) (`100..=110`).
     let w_mut = s.web_by_class("mutate-btn")[0];
     s.with_mock(|m| m.dispatch_click(w_mut));
     reset_turn_diff_visits();
     let mut w_bridge = WebDomTreeBridge::new(&mut s.web_tree, s.web_driver.event_queue());
-    let _ = s.web_driver.flush_turn_with_bridge(&mut w_bridge, &());
+    assert!(
+        s.web_driver.flush_turn_with_bridge(&mut w_bridge, &()),
+        "mutating 100 rows must flush a dirty turn"
+    );
     let visits = turn_diff_visits();
     assert!(
-        visits <= 110,
-        "expected O(changed) turn_diff_visits <= 110 for 100/1001 changed rows, got {visits}"
+        (100..=110).contains(&visits),
+        "expected O(changed) turn_diff_visits in 100..=110 for 100/1001 changed rows, got {visits}"
+    );
+    let row_inputs = s.web_by_class("row-input");
+    assert_eq!(
+        s.with_mock(|m| m.node(row_inputs[0]).map(|n| n.value.clone())),
+        Some("mut-1".to_string())
+    );
+    assert_eq!(
+        s.with_mock(|m| m.node(row_inputs[1]).map(|n| n.value.clone())),
+        Some("row-2".to_string())
     );
 }
 

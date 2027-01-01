@@ -5,7 +5,7 @@ use super::primitives::PathSegment;
 const CURVE_FLATTEN_STEPS: usize = 16;
 const MAX_DASH_STEPS_PER_SEGMENT: usize = 8_192;
 
-pub(crate) fn dash_path_segments(
+pub(super) fn dash_path_segments(
     segments: &[PathSegment],
     dash: &[f32],
     offset: f32,

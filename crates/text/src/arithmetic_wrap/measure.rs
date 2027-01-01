@@ -10,10 +10,17 @@ use crate::{RasterizedGlyph, ShapedTextLayout, TextLineMetrics};
 use krui_style::{TextAlign, TextStyle};
 use std::sync::Arc;
 
+#[derive(Clone, Copy)]
+pub(crate) enum ClusterSpans<'a> {
+    Glyphs(&'a [RasterizedGlyph]),
+    Spans(&'a [(u32, u32)]),
+}
+
 fn collect_wrapped_slices(
     sanitized_text: &str,
     lines: &[TextLineMetrics],
     char_x_offsets: &[f32],
+    clusters: ClusterSpans<'_>,
     max_w: f32,
     style: &TextStyle,
 ) -> Vec<VisualSlice> {
@@ -21,9 +28,12 @@ fn collect_wrapped_slices(
     let mut slices = Vec::new();
     for hl_idx in 0..lines.len() {
         slices.extend(split_hard_line_slices(
-            lines,
-            char_x_offsets,
-            &chars,
+            super::HardLineSliceInput {
+                lines,
+                char_x_offsets,
+                chars: &chars,
+                clusters,
+            },
             hl_idx,
             max_w,
             style,
@@ -61,6 +71,7 @@ pub(crate) fn wrap_cached_paragraph(
         &un.sanitized_text,
         &un.lines,
         &un.char_x_offsets,
+        ClusterSpans::Glyphs(&un.glyphs),
         max_w,
         style,
     );
@@ -122,6 +133,7 @@ pub(crate) struct ParagraphMeasureInput<'a> {
     pub(crate) sanitized_text: &'a str,
     pub(crate) lines: &'a [TextLineMetrics],
     pub(crate) char_x_offsets: &'a [f32],
+    pub(crate) clusters: ClusterSpans<'a>,
     pub(crate) unwrapped_dims: (f32, f32),
     pub(crate) strut_meta: &'a CachedFaceMeta,
     pub(crate) line_meta: &'a CachedFaceMeta,
@@ -135,6 +147,7 @@ pub(crate) fn measure_paragraph_metrics(input: ParagraphMeasureInput<'_>) -> ((f
         sanitized_text,
         lines,
         char_x_offsets,
+        clusters,
         unwrapped_dims: (unwrapped_w, unwrapped_h),
         strut_meta,
         line_meta,
@@ -152,7 +165,14 @@ pub(crate) fn measure_paragraph_metrics(input: ParagraphMeasureInput<'_>) -> ((f
         return ((unwrapped_w, unwrapped_h), true);
     }
     let max_w = max_width.unwrap_or(f32::INFINITY).max(0.0);
-    let slices = collect_wrapped_slices(sanitized_text, lines, char_x_offsets, max_w, style);
+    let slices = collect_wrapped_slices(
+        sanitized_text,
+        lines,
+        char_x_offsets,
+        clusters,
+        max_w,
+        style,
+    );
     if slices.is_empty() {
         return ((unwrapped_w, unwrapped_h), false);
     }

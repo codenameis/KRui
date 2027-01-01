@@ -62,12 +62,12 @@ pub fn shake_transform(
             }
             let progress = 1.0 - (remaining / dur);
             let decay = (1.0 - progress).powi(2);
-            let cycles = (f64::from(progress) * f64::from(dur) * f64::from(freq)).fract();
-            let phase = (cycles * std::f64::consts::TAU) as f32;
-            let raw_dx = phase.sin() * amp * decay;
-            let raw_dy = (phase * SHAKE_VERTICAL_FREQ_RATIO).cos()
-                * (amp * SHAKE_VERTICAL_AMP_RATIO)
-                * decay;
+            let elapsed_cycles = f64::from(progress) * f64::from(dur) * f64::from(freq);
+            let phase_x = (elapsed_cycles.fract() * std::f64::consts::TAU) as f32;
+            let phase_y = ((elapsed_cycles * f64::from(SHAKE_VERTICAL_FREQ_RATIO)).fract()
+                * std::f64::consts::TAU) as f32;
+            let raw_dx = phase_x.sin() * amp * decay;
+            let raw_dy = phase_y.cos() * (amp * SHAKE_VERTICAL_AMP_RATIO) * decay;
             let (dx, dy) = if raw_dx.is_finite() && raw_dy.is_finite() {
                 (raw_dx, raw_dy)
             } else {

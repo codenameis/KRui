@@ -194,7 +194,8 @@ fn parse_matrix_array<const N: usize>(args: &[&str], ctx: CalcEvalCtx) -> Option
 fn parse_matrix_perspective_op(name: &str, args: &[&str], ctx: CalcEvalCtx) -> Option<TransformOp> {
     match (name, args) {
         ("perspective", [d]) if !d.eq_ignore_ascii_case("none") => {
-            Some(TransformOp::Perspective(parse_length_px(d, ctx)?))
+            let p = parse_length_px(d, ctx)?;
+            (p.is_finite() && p > 0.0).then_some(TransformOp::Perspective(p))
         }
         ("matrix", _) => parse_matrix_array::<6>(args, ctx).map(TransformOp::Matrix2d),
         ("matrix3d", _) => parse_matrix_array::<16>(args, ctx).map(TransformOp::Matrix3d),

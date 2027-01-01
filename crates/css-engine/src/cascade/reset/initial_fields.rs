@@ -2,12 +2,12 @@
 
 use crate::computed_style::ComputedNodeStyle;
 use krui_style::{
-    AlignItems, AnimationListRef, BoxSizing, Color, ColorScheme, ContainIntrinsicAxis,
-    ContainIntrinsicSize, ContentVisibility, CssFilterEffect, CursorStyle, DisplayMode,
-    FlexDirection, FontFamilyStack, FontVariationList, GridAutoFlow, GridLinePair, GridTrackList,
-    JustifyContent, LineHeight, ObjectFit, OverflowMode, OverflowWrapMode, PositionMode,
-    ScrollbarWidth, ShadowStack, TextAlign, TextAlignOrigin, TextBoxEdge, TextBoxTrim,
-    TextDirection, TransformListRef, TransitionSpec, UserSelect, WhiteSpaceMode, WordBreakMode,
+    AlignItems, AnimationListRef, BoxSizing, Color, ContainIntrinsicAxis, ContainIntrinsicSize,
+    ContentVisibility, CssFilterEffect, CursorStyle, DisplayMode, FlexDirection, FontFamilyStack,
+    FontVariationList, GridAutoFlow, GridLinePair, GridTrackList, JustifyContent, LineHeight,
+    ObjectFit, OverflowMode, OverflowWrapMode, PositionMode, ScrollbarWidth, ShadowStack,
+    TextAlign, TextAlignOrigin, TextBoxEdge, TextBoxTrim, TextDirection, TransformListRef,
+    TransitionSpec, UserSelect, WhiteSpaceMode, WordBreakMode,
 };
 
 pub(super) fn reset_layout_initial(prop: &str, style: &mut ComputedNodeStyle) -> bool {
@@ -239,7 +239,7 @@ pub(super) fn reset_text_initial(prop: &str, style: &mut ComputedNodeStyle) -> b
             style.inherited.color = None;
             style.inherited.text.color = None;
         }
-        "color-scheme" => style.inherited.color_scheme = Some(ColorScheme::Light),
+        "color-scheme" => style.inherited.color_scheme = None,
         "font-size" => {
             style.text.font_size = krui_style::DEFAULT_FONT_SIZE_PX;
             style.inherited.font_size_px = krui_style::DEFAULT_FONT_SIZE_PX;

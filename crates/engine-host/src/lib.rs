@@ -197,6 +197,9 @@ impl<A: EngineHudExt> EngineUiHost<A> {
 
     /// Injects pointer move events from the game engine's input system.
     pub fn inject_pointer_move(&mut self, x: f32, y: f32) -> bool {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
         self.app
             .input(HostInputEvent::PointerMove {
                 x,
@@ -226,6 +229,9 @@ impl<A: EngineHudExt> EngineUiHost<A> {
         mods: Mods,
         timestamp_ms: u64,
     ) -> bool {
+        if !pos.0.is_finite() || !pos.1.is_finite() {
+            return false;
+        }
         self.app
             .input(HostInputEvent::PointerButton {
                 x: pos.0,
@@ -240,6 +246,9 @@ impl<A: EngineHudExt> EngineUiHost<A> {
 
     /// Injects a mouse wheel scroll event from the engine input loop.
     pub fn inject_mouse_wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, mods: Mods) -> bool {
+        if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
+            return false;
+        }
         self.app
             .input(HostInputEvent::Wheel { x, y, dx, dy, mods })
             .handled

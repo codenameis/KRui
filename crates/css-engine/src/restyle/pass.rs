@@ -406,11 +406,10 @@ fn next_ancestor_hints(
         (None, None)
     } else {
         let own = dom.slot_container_size(node_idx);
-        if own.0.is_some() || own.1.is_some() {
-            own
-        } else {
-            parent_hints.container_dims
-        }
+        (
+            own.0.or(parent_hints.container_dims.0),
+            own.1.or(parent_hints.container_dims.1),
+        )
     };
     AncestorCascadeHints {
         flex_or_grid,

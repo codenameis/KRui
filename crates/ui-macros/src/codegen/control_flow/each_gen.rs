@@ -34,7 +34,7 @@ pub(in crate::codegen) fn emit_each_node(
     let anchor_f = format_ident!("anchor_{id}");
     let each_f = format_ident!("each_{id}");
     let item_struct = format_ident!("UiEachState{}{}", ctx.spec.ident, id);
-    let loop_ident = format_ident!("{}", ir.item_var);
+    let loop_ident = crate::codegen::parse_ident(ir.item_var, scope.span)?;
 
     let mut inner_vars = scope.loop_vars.to_vec();
     inner_vars.push(ir.item_var.to_string());

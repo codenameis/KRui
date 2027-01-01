@@ -177,6 +177,22 @@ pub fn resolve_relative_utf16_cursor(
     utf16_to_utf8_offset(full_text, target_u16)
 }
 
+/// Converts a UTF-16 code unit offset within `text` up to the next valid UTF-8 byte boundary.
+#[must_use]
+pub fn utf16_to_utf8_offset_ceil(text: &str, utf16_offset: usize) -> usize {
+    let mut u16_count = 0_usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if u16_count >= utf16_offset {
+            return byte_idx;
+        }
+        u16_count += ch.len_utf16();
+        if u16_count > utf16_offset {
+            return byte_idx + ch.len_utf8();
+        }
+    }
+    text.len()
+}
+
 /// Converts Android `InputConnection.deleteSurroundingText(beforeLength, afterLength)` UTF-16 code-unit
 /// counts around `state.selection` into exact UTF-8 byte counts `(before_bytes, after_bytes)`.
 #[must_use]
@@ -185,12 +201,12 @@ pub fn compute_utf8_delete_surrounding(
     before_u16: i32,
     after_u16: i32,
 ) -> (usize, usize) {
-    let sel_u8 = state.selection.clone();
-    let sel_u16 = utf8_to_utf16_range(&state.text, sel_u8.clone());
+    let sel_u16 = utf8_to_utf16_range(&state.text, state.selection.clone());
+    let sel_u8 = utf16_to_utf8_range(&state.text, sel_u16.clone());
     let b0_u16 = sel_u16.start.saturating_sub(before_u16.max(0) as usize);
     let a1_u16 = sel_u16.end.saturating_add(after_u16.max(0) as usize);
     let b0_u8 = utf16_to_utf8_offset(&state.text, b0_u16);
-    let a1_u8 = utf16_to_utf8_offset(&state.text, a1_u16);
+    let a1_u8 = utf16_to_utf8_offset_ceil(&state.text, a1_u16);
     (
         sel_u8.start.saturating_sub(b0_u8),
         a1_u8.saturating_sub(sel_u8.end),

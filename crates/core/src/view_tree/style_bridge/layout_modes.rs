@@ -69,13 +69,16 @@ fn apply_rich_spans_inner(
     } else {
         inner.dom.set_rich_spans(node_id, Some(Arc::from(spans)));
     }
+    let mut node_alive = false;
     if let Some(node) = inner.node_mut(node_id) {
         node.text = plain;
-        node.cached_text_layout = None;
         node.set_text_dirty(true);
-    } else {
+        node_alive = true;
+    }
+    if !node_alive {
         return;
     }
+    inner.dom.clear_cached_text_layout(node_id, Some(0), true);
     sync_node_text_context(inner, node_id);
     inner.mark_node_structure_dirty(node_id);
 }
@@ -268,7 +271,16 @@ pub(crate) fn sync_node_layout_mode_if_changed(
     } else {
         inner.dom.unregister_fixed_node(node_id);
     }
-    let parent = inner.node(node_id).and_then(|n| n.parent);
+    let mut parent = inner.node(node_id).and_then(|n| n.parent);
+    while let Some(pid) = parent {
+        if inner
+            .node(pid)
+            .is_some_and(|p| p.style.layout.display != DisplayMode::Contents)
+        {
+            break;
+        }
+        parent = inner.node(pid).and_then(|p| p.parent);
+    }
     sync_root_and_fixed_taffy(inner);
     if parent.is_some() {
         sync_container_taffy_children(inner, parent);

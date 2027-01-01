@@ -57,13 +57,24 @@ pub(super) fn emit_interleaved_primitive_cmd(
             src_rect,
             dst_rect,
             alpha,
-        } => push_canvas_image_primitive(
-            source,
-            *src_rect,
-            *dst_rect,
-            (prim_tx, eff_clip, ctx.effective_opacity * *alpha),
-            scene,
-        ),
+        } => {
+            let safe_alpha = if alpha.is_finite() {
+                alpha.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            push_canvas_image_primitive(
+                source,
+                *src_rect,
+                *dst_rect,
+                (
+                    prim_tx,
+                    eff_clip,
+                    (ctx.effective_opacity * safe_alpha).clamp(0.0, 1.0),
+                ),
+                scene,
+            );
+        }
         CanvasCommand::FillRect { .. }
         | CanvasCommand::StrokeRect { .. }
         | CanvasCommand::FillCircle { .. }
@@ -154,7 +165,7 @@ fn push_canvas_text_primitive(
         clip,
         opacity,
     } = spec;
-    if text.is_empty() || opacity <= 0.0 {
+    if text.is_empty() || !(opacity.is_finite() && opacity > 0.0) {
         return;
     }
     let scale = inner.style.scale_factor().clamp(1.0, 4.0);

@@ -34,14 +34,20 @@ fn parse_manifest_lint_inheritance(text: &str) -> (bool, bool) {
     for line in text.lines().map(str::trim) {
         let clean = line.split('#').next().unwrap_or("").trim();
         if clean.starts_with('[') && clean.ends_with(']') {
-            section = clean.to_string();
+            section = clean.chars().filter(|c| !c.is_whitespace()).collect();
             has_override |= section.starts_with("[lints.");
             continue;
         }
-        if section == "[lints]" && clean.starts_with("workspace") {
-            inherits_lints |= clean
-                .split_once('=')
-                .is_some_and(|(_, val)| val.trim() == "true");
+        if section == "[lints]" && !clean.is_empty() {
+            let Some((key, val)) = clean.split_once('=') else {
+                has_override = true;
+                continue;
+            };
+            if key.trim() == "workspace" {
+                inherits_lints |= val.trim() == "true";
+            } else {
+                has_override = true;
+            }
         }
     }
     (inherits_lints, has_override)
@@ -76,7 +82,9 @@ fn workspace_manifests_inherit_workspace_lints_and_clippy_budget() {
             manifest.display()
         );
         let norm = member.replace('\\', "/");
-        let is_sanctioned_shell = SANCTIONED_UNSAFE_SHELLS.iter().any(|s| norm.ends_with(s));
+        let is_sanctioned_shell = SANCTIONED_UNSAFE_SHELLS
+            .iter()
+            .any(|s| norm == format!("crates/{s}"));
         assert!(
             !has_override || is_sanctioned_shell,
             "{} must not override `[lints.*]` outside sanctioned shells ({SANCTIONED_UNSAFE_SHELLS:?})",
@@ -267,6 +275,74 @@ impl<'ast> Visit<'ast> for LintAttrScanner<'_> {
     fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
         self.check_meta(&attr.meta);
         visit::visit_attribute(self, attr);
+    }
+
+    fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) {
+        if !attr_is_cfg_test(&m.attrs) {
+            visit::visit_item_macro(self, m);
+        }
+    }
+
+    fn visit_expr_macro(&mut self, m: &'ast syn::ExprMacro) {
+        if !attr_is_cfg_test(&m.attrs) {
+            visit::visit_expr_macro(self, m);
+        }
+    }
+
+    fn visit_stmt_macro(&mut self, m: &'ast syn::StmtMacro) {
+        if !attr_is_cfg_test(&m.attrs) {
+            visit::visit_stmt_macro(self, m);
+        }
+    }
+
+    fn visit_impl_item_macro(&mut self, m: &'ast syn::ImplItemMacro) {
+        if !attr_is_cfg_test(&m.attrs) {
+            visit::visit_impl_item_macro(self, m);
+        }
+    }
+
+    fn visit_trait_item_macro(&mut self, m: &'ast syn::TraitItemMacro) {
+        if !attr_is_cfg_test(&m.attrs) {
+            visit::visit_trait_item_macro(self, m);
+        }
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.scan_macro_tokens(&mac.tokens);
+        visit::visit_macro(self, mac);
+    }
+}
+
+impl LintAttrScanner<'_> {
+    fn scan_macro_tokens(&mut self, tokens: &proc_macro2::TokenStream) {
+        use proc_macro2::{Delimiter, TokenTree};
+        let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+        let mut i = 0_usize;
+        while i < trees.len() {
+            match &trees[i] {
+                TokenTree::Punct(p) if p.as_char() == '#' => {
+                    let next = match trees.get(i + 1) {
+                        Some(TokenTree::Punct(b)) if b.as_char() == '!' => trees.get(i + 2),
+                        other => other,
+                    };
+                    if let Some(TokenTree::Group(g)) = next
+                        && g.delimiter() == Delimiter::Bracket
+                    {
+                        if let Ok(meta) = syn::parse2::<syn::Meta>(g.stream()) {
+                            self.check_meta(&meta);
+                        } else {
+                            self.scan_macro_tokens(&g.stream());
+                        }
+                    }
+                    i += 1;
+                }
+                TokenTree::Group(g) => {
+                    self.scan_macro_tokens(&g.stream());
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
     }
 }
 
@@ -498,21 +574,35 @@ fn krui_bench_fails_on_injected_slow_p99_and_missing_wgpu_backend() {
         .unwrap_or_else(|| root.join("target"));
     let bench_exe = target_dir.join(profile).join(exe_name);
     let slow = std::process::Command::new(&bench_exe)
+        .arg("--allow-missing-wgpu")
         .env("KRUI_BENCH_WARMUP_FRAMES", "2")
         .env("KRUI_BENCH_MEASURED_FRAMES", "5")
         .env("KRUI_BENCH_INJECT_SLOW_US", "9000")
         .output()
         .expect("run krui-bench slow");
+    let slow_stderr = String::from_utf8_lossy(&slow.stderr);
     assert!(!slow.status.success(), "expected non-zero exit on slow p99");
-    let miss = std::process::Command::new(&bench_exe)
+    assert!(
+        slow_stderr.contains("exceeds frame p99 budget"),
+        "expected p99 failure message, got: {slow_stderr}"
+    );
+    let mut miss_cmd = std::process::Command::new(&bench_exe);
+    miss_cmd
         .env("KRUI_BENCH_WARMUP_FRAMES", "2")
         .env("KRUI_BENCH_MEASURED_FRAMES", "5")
-        .env("KRUI_BENCH_FORCE_MISSING_WGPU", "1")
-        .output()
-        .expect("run krui-bench missing wgpu");
+        .env("KRUI_BENCH_FORCE_MISSING_WGPU", "1");
+    if cfg!(debug_assertions) {
+        miss_cmd.env("KRUI_BENCH_BUDGET_US", "250000");
+    }
+    let miss = miss_cmd.output().expect("run krui-bench missing wgpu");
+    let miss_stderr = String::from_utf8_lossy(&miss.stderr);
     assert!(
         !miss.status.success(),
         "expected non-zero exit on missing wgpu"
+    );
+    assert!(
+        miss_stderr.contains("backend is unavailable"),
+        "expected missing-wgpu failure message, got: {miss_stderr}"
     );
     let mut allow_cmd = std::process::Command::new(&bench_exe);
     allow_cmd

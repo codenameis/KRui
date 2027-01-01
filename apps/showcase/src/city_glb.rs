@@ -6,6 +6,9 @@ const GLB_MAGIC: u32 = 0x4654_6C67;
 const GLB_VERSION: u32 = 2;
 const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
+const MAX_CITY_VERTS: usize = 2_000_000;
+const MAX_CITY_INDICES: usize = 6_000_000;
+const MAX_CITY_NODE_VISITS: usize = 16_384;
 
 /// Unnormalized vertex read from a `.glb` or `.obj` model.
 #[derive(Clone, Copy, Debug)]
@@ -83,18 +86,19 @@ pub(crate) fn parse_glb_bytes(bytes: &[u8]) -> Result<RawCityGeometry, String> {
         ..RawCityGeometry::default()
     };
     let scene_idx = root.get("scene").and_then(JsonVal::as_usize).unwrap_or(0);
+    let mut visits = 0_usize;
     if let Some(scenes) = root.get("scenes").and_then(JsonVal::as_array)
         && let Some(scene) = scenes.get(scene_idx)
         && let Some(root_nodes) = scene.get("nodes").and_then(JsonVal::as_array)
     {
         for rn in root_nodes {
             if let Some(ni) = rn.as_usize() {
-                walk_node(&ctx, ni, IDENTITY_MAT4, 0, &mut out)?;
+                walk_node(&ctx, ni, IDENTITY_MAT4, 0, &mut visits, &mut out)?;
             }
         }
     } else {
         for ni in 0..nodes.len() {
-            walk_node(&ctx, ni, IDENTITY_MAT4, 0, &mut out)?;
+            walk_node(&ctx, ni, IDENTITY_MAT4, 0, &mut visits, &mut out)?;
         }
     }
     if out.vertices.is_empty() || out.indices.is_empty() {
@@ -200,10 +204,15 @@ fn walk_node(
     node_idx: usize,
     parent_mat: [f32; 16],
     depth: usize,
+    visits: &mut usize,
     out: &mut RawCityGeometry,
 ) -> Result<(), String> {
     if depth > MAX_JSON_DEPTH {
         return Err("glTF node hierarchy depth exceeded limit".to_string());
+    }
+    *visits = visits.saturating_add(1);
+    if *visits > MAX_CITY_NODE_VISITS {
+        return Err("glTF node visit budget exceeded limit".to_string());
     }
     let node = ctx
         .nodes
@@ -217,7 +226,7 @@ fn walk_node(
     if let Some(children) = node.get("children").and_then(JsonVal::as_array) {
         for ch in children {
             if let Some(ci) = ch.as_usize() {
-                walk_node(ctx, ci, world, depth + 1, out)?;
+                walk_node(ctx, ci, world, depth + 1, visits, out)?;
             }
         }
     }
@@ -304,43 +313,42 @@ fn emit_primitive_triangles(
     let base_v = u32::try_from(out.vertices.len())
         .map_err(|_| "city mesh vertex count exceeded u32 limit".to_string())?;
     let has_normals = normals.len() == positions.len();
+    let add_verts = if has_normals {
+        positions.len()
+    } else {
+        (indices.len() / 3).saturating_mul(3)
+    };
+    if out
+        .vertices
+        .len()
+        .checked_add(add_verts)
+        .is_none_or(|n| n > MAX_CITY_VERTS)
+        || out
+            .indices
+            .len()
+            .checked_add(indices.len())
+            .is_none_or(|n| n > MAX_CITY_INDICES)
+    {
+        return Err("GLB accumulated geometry exceeded vertex/index limit".to_string());
+    }
     if has_normals {
         for (i, &p) in positions.iter().enumerate() {
             let wp = transform_point(world, p);
             let wn = transform_normal(world, normals[i]);
-            let c = colors.get(i).copied().unwrap_or(mat.color_lin);
+            let col = tinted_vertex_color(colors.get(i).copied(), mat.color_lin);
             out.vertices.push(RawCityVert {
                 pos: wp,
                 normal: wn,
-                color_lin: [
-                    (c[0]
-                        * if colors.is_empty() {
-                            1.0
-                        } else {
-                            mat.color_lin[0]
-                        })
-                    .clamp(0.0, 1.0),
-                    (c[1]
-                        * if colors.is_empty() {
-                            1.0
-                        } else {
-                            mat.color_lin[1]
-                        })
-                    .clamp(0.0, 1.0),
-                    (c[2]
-                        * if colors.is_empty() {
-                            1.0
-                        } else {
-                            mat.color_lin[2]
-                        })
-                    .clamp(0.0, 1.0),
-                ],
+                color_lin: col,
                 roughness: mat.roughness,
             });
         }
         for &idx in indices {
             if (idx as usize) < positions.len() {
-                out.indices.push(base_v + idx);
+                let target = base_v
+                    .checked_add(idx)
+                    .ok_or_else(|| "city mesh index overflow".to_string())?;
+                out.indices.push(target);
             }
         }
         return Ok(());
@@ -359,8 +367,14 @@ fn emit_primitive_triangles(
         let n = face_normal(wa, wb, wc);
         let tri_base = u32::try_from(out.vertices.len())
             .map_err(|_| "city mesh vertex count exceeded u32 limit".to_string())?;
+        let t1 = tri_base
+            .checked_add(1)
+            .ok_or_else(|| "city mesh index overflow".to_string())?;
+        let t2 = tri_base
+            .checked_add(2)
+            .ok_or_else(|| "city mesh index overflow".to_string())?;
         for (wp, src_i) in [(wa, a), (wb, b), (wc, c)] {
-            let col = colors.get(src_i).copied().unwrap_or(mat.color_lin);
+            let col = tinted_vertex_color(colors.get(src_i).copied(), mat.color_lin);
             out.vertices.push(RawCityVert {
                 pos: wp,
                 normal: n,
@@ -368,10 +382,20 @@ fn emit_primitive_triangles(
                 roughness: mat.roughness,
             });
         }
-        out.indices
-            .extend_from_slice(&[tri_base, tri_base + 1, tri_base + 2]);
+        out.indices.extend_from_slice(&[tri_base, t1, t2]);
     }
     Ok(())
+}
+
+fn tinted_vertex_color(vert_rgb: Option<[f32; 3]>, base_rgb: [f32; 3]) -> [f32; 3] {
+    match vert_rgb {
+        Some(vc) => [
+            (vc[0] * base_rgb[0]).clamp(0.0, 1.0),
+            (vc[1] * base_rgb[1]).clamp(0.0, 1.0),
+            (vc[2] * base_rgb[2]).clamp(0.0, 1.0),
+        ],
+        None => base_rgb,
+    }
 }
 
 fn accessor_slice<'a>(
@@ -420,6 +444,31 @@ fn accessor_slice<'a>(
     Ok((acc, view.get(acc_off..).unwrap_or(&[]), stride, count))
 }
 
+fn validate_accessor_bounds(
+    count: usize,
+    max_count: usize,
+    step: usize,
+    min_bytes: usize,
+    data_len: usize,
+) -> Result<(), String> {
+    if count > max_count {
+        return Err(format!(
+            "glTF accessor count {count} exceeds limit {max_count}"
+        ));
+    }
+    if count == 0 {
+        return Ok(());
+    }
+    let last_off = (count - 1)
+        .checked_mul(step)
+        .and_then(|o| o.checked_add(min_bytes))
+        .ok_or_else(|| "glTF accessor byte span overflow".to_string())?;
+    if last_off > data_len {
+        return Err("glTF accessor exceeds bufferView length".to_string());
+    }
+    Ok(())
+}
+
 fn read_vec3_f32(ctx: &GlbContext<'_>, acc_idx: usize) -> Result<Vec<[f32; 3]>, String> {
     let (acc, data, stride, count) = accessor_slice(ctx, acc_idx)?;
     if acc.get("type").and_then(JsonVal::as_str) != Some("VEC3")
@@ -428,13 +477,22 @@ fn read_vec3_f32(ctx: &GlbContext<'_>, acc_idx: usize) -> Result<Vec<[f32; 3]>, 
         return Err(format!("accessor {acc_idx} must be VEC3 FLOAT"));
     }
     let step = if stride >= 12 { stride } else { 12 };
+    validate_accessor_bounds(count, MAX_CITY_VERTS, step, 12, data.len())?;
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let off = i * step;
+        let off = i
+            .checked_mul(step)
+            .ok_or_else(|| "glTF vec3 offset overflow".to_string())?;
+        let off4 = off
+            .checked_add(4)
+            .ok_or_else(|| "glTF vec3 offset overflow".to_string())?;
+        let off8 = off
+            .checked_add(8)
+            .ok_or_else(|| "glTF vec3 offset overflow".to_string())?;
         out.push([
             read_f32_le(data, off)?,
-            read_f32_le(data, off + 4)?,
-            read_f32_le(data, off + 8)?,
+            read_f32_le(data, off4)?,
+            read_f32_le(data, off8)?,
         ]);
     }
     Ok(out)
@@ -457,24 +515,34 @@ fn read_color_rgb(ctx: &GlbContext<'_>, acc_idx: usize) -> Result<Vec<[f32; 3]>,
         5123 => (2_usize, 1.0 / 65535.0),
         _ => return Err("unsupported COLOR_0 componentType".to_string()),
     };
-    let step = if stride >= comp_count * elem_bytes {
+    let min_bytes = comp_count * elem_bytes;
+    let step = if stride >= min_bytes {
         stride
     } else {
-        comp_count * elem_bytes
+        min_bytes
     };
+    validate_accessor_bounds(count, MAX_CITY_VERTS, step, min_bytes, data.len())?;
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let base = i * step;
+        let base = i
+            .checked_mul(step)
+            .ok_or_else(|| "glTF color offset overflow".to_string())?;
         let mut rgb = [1.0_f32; 3];
         for (c, slot) in rgb.iter_mut().enumerate() {
-            let off = base + c * elem_bytes;
-            *slot = match comp_type {
+            let off = base
+                .checked_add(c * elem_bytes)
+                .ok_or_else(|| "glTF color offset overflow".to_string())?;
+            let raw = match comp_type {
                 5126 => read_f32_le(data, off)?,
                 5121 => *data.get(off).ok_or_else(|| "short u8 color".to_string())? as f32 * scale,
                 5123 => read_u16_le(data, off)? as f32 * scale,
                 _ => 1.0,
-            }
-            .clamp(0.0, 1.0);
+            };
+            *slot = if raw.is_finite() {
+                raw.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
         }
         out.push(rgb);
     }
@@ -494,9 +562,12 @@ fn read_indices(ctx: &GlbContext<'_>, acc_idx: usize) -> Result<Vec<u32>, String
         _ => return Err(format!("unsupported index componentType {comp_type}")),
     };
     let step = if stride >= elem { stride } else { elem };
+    validate_accessor_bounds(count, MAX_CITY_INDICES, step, elem, data.len())?;
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let off = i * step;
+        let off = i
+            .checked_mul(step)
+            .ok_or_else(|| "glTF index offset overflow".to_string())?;
         let idx = match comp_type {
             5121 => *data.get(off).ok_or_else(|| "short u8 index".to_string())? as u32,
             5123 => read_u16_le(data, off)? as u32,

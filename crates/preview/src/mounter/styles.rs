@@ -5,7 +5,6 @@ use crate::panel_wire::PreviewDiagnostic;
 use crate::workspace_index::{
     VirtualBufferMap, discover_shell_css_paths, extract_include_str_css_paths,
     find_enclosing_crate_root, normalize_path_key, parse_sibling_rs_meta, read_with_virtual,
-    resolve_component_files,
 };
 use krui_controls::themes::BuiltInTheme;
 use krui_core::ViewTree;
@@ -91,7 +90,15 @@ pub(crate) struct StyleCollectCtx<'a> {
     pub user_css_paths: &'a [PathBuf],
     pub extra_stylesheets: &'a [PathBuf],
     pub standalone_stage: bool,
+    pub mounted_components: &'a [(PathBuf, String)],
     pub tracked_files: &'a [PathBuf],
+}
+
+/// Output of CSS-only hot-patch collection including the refreshed tracked file set.
+pub(crate) struct PatchedStylesheets {
+    pub style_hash: u64,
+    pub sheets: Vec<String>,
+    pub next_tracked_files: Vec<PathBuf>,
 }
 
 /// Scans enclosing crate entrypoints (`lib.rs`, `main.rs`, `app.rs`, `theme.rs`, `themes.rs`)
@@ -333,10 +340,9 @@ pub(crate) fn preview_stage_classes(
 }
 
 /// Assembles final author stylesheets in canonical cascade order:
-/// theme CSS -> crate user CSS -> explicit `--css` -> shell CSS -> stage CSS -> scoped component CSS.
+/// theme CSS -> crate user CSS -> explicit `--css` -> shell CSS -> stage CSS -> DFS-ordered scoped component CSS.
 pub(super) fn finalize_stylesheets(
     ctx: &StyleCollectCtx<'_>,
-    scoped_files: &[(PathBuf, String)],
     tracked_files: &mut BTreeSet<PathBuf>,
 ) -> Result<(u64, Vec<String>), PreviewDiagnostic> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -355,28 +361,48 @@ pub(super) fn finalize_stylesheets(
     }
     for extra_css in ctx.extra_stylesheets {
         tracked_files.insert(extra_css.clone());
-        if let Ok(raw) = read_with_virtual(extra_css, ctx.vbufs) {
-            raw.hash(&mut hasher);
-            sheets.push(raw);
-        }
+        let raw = read_css_or_diag(extra_css, ctx.vbufs)?;
+        raw.hash(&mut hasher);
+        sheets.push(raw);
     }
-    let root_files = resolve_component_files(ctx.target_htmlx, ctx.vbufs);
-    for shell_css in discover_shell_css_paths(&root_files.htmlx_path) {
+    let shell_paths = discover_shell_css_paths(ctx.target_htmlx);
+    let shell_keys: HashSet<String> = shell_paths.iter().map(|p| normalize_path_key(p)).collect();
+    for shell_css in &shell_paths {
         tracked_files.insert(shell_css.clone());
-        if let Ok(raw) = read_with_virtual(&shell_css, ctx.vbufs) {
-            let scoped = scope_component_css(&raw, "main-page").unwrap_or(raw);
-            scoped.hash(&mut hasher);
-            sheets.push(scoped);
-        }
+        let raw = read_css_or_diag(shell_css, ctx.vbufs)?;
+        let scoped =
+            scope_component_css(&raw, "main-page").map_err(|message| PreviewDiagnostic {
+                file: shell_css.to_string_lossy().to_string(),
+                line: 1,
+                column: 1,
+                message,
+            })?;
+        scoped.hash(&mut hasher);
+        sheets.push(scoped);
     }
     if ctx.standalone_stage {
         PREVIEW_STAGE_BASE_CSS.hash(&mut hasher);
         sheets.push(PREVIEW_STAGE_BASE_CSS.to_string());
     }
-    for (css_path, scope_tag) in scoped_files {
-        let raw = read_css_or_diag(css_path, ctx.vbufs)?;
+    let unscoped_keys: HashSet<String> = ctx
+        .user_css_paths
+        .iter()
+        .chain(ctx.extra_stylesheets.iter())
+        .map(|p| normalize_path_key(p))
+        .collect();
+    for (htmlx_path, scope_tag) in ctx.mounted_components {
+        let sibling_css = htmlx_path.with_extension("css");
+        let key = normalize_path_key(&sibling_css);
+        if shell_keys.contains(&key)
+            || unscoped_keys.contains(&key)
+            || !(sibling_css.is_file() || ctx.vbufs.contains_key(&key))
+        {
+            continue;
+        }
+        tracked_files.insert(sibling_css.clone());
+        let raw = read_css_or_diag(&sibling_css, ctx.vbufs)?;
         let scoped = scope_component_css(&raw, scope_tag).map_err(|message| PreviewDiagnostic {
-            file: css_path.to_string_lossy().to_string(),
+            file: sibling_css.to_string_lossy().to_string(),
             line: 1,
             column: 1,
             message,
@@ -388,34 +414,26 @@ pub(super) fn finalize_stylesheets(
 }
 
 /// Fast-path stylesheet-only collector used when `.htmlx` markup hash is unchanged.
+/// Preserves DFS mount order, discovers newly created sibling `.css` files, and drops deleted ones.
 pub(crate) fn collect_stylesheets_only(
     ctx: &StyleCollectCtx<'_>,
-) -> Result<(u64, Vec<String>), PreviewDiagnostic> {
-    let root_files = resolve_component_files(ctx.target_htmlx, ctx.vbufs);
-    let shell_keys: HashSet<String> = discover_shell_css_paths(&root_files.htmlx_path)
-        .into_iter()
-        .map(|p| normalize_path_key(&p))
-        .collect();
-    let unscoped_keys: HashSet<String> = ctx
-        .user_css_paths
+) -> Result<PatchedStylesheets, PreviewDiagnostic> {
+    let mut next_tracked: BTreeSet<PathBuf> = ctx
+        .tracked_files
         .iter()
-        .chain(ctx.extra_stylesheets.iter())
-        .map(|p| normalize_path_key(p))
+        .filter(|p| {
+            !p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("css"))
+        })
+        .cloned()
         .collect();
-    let mut scoped_files = Vec::new();
-    for path in ctx.tracked_files {
-        if path.extension().and_then(|e| e.to_str()) != Some("css") {
-            continue;
-        }
-        let key = normalize_path_key(path);
-        if shell_keys.contains(&key) || unscoped_keys.contains(&key) {
-            continue;
-        }
-        let comp_files = resolve_component_files(&path.with_extension("htmlx"), ctx.vbufs);
-        scoped_files.push((path.clone(), comp_files.scope_tag));
-    }
-    let mut ignored_tracked = BTreeSet::new();
-    finalize_stylesheets(ctx, &scoped_files, &mut ignored_tracked)
+    let (style_hash, sheets) = finalize_stylesheets(ctx, &mut next_tracked)?;
+    Ok(PatchedStylesheets {
+        style_hash,
+        sheets,
+        next_tracked_files: next_tracked.into_iter().collect(),
+    })
 }
 
 fn read_css_or_diag(path: &Path, vbufs: &VirtualBufferMap) -> Result<String, PreviewDiagnostic> {

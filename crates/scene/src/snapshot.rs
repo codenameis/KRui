@@ -4,6 +4,7 @@
 use crate::primitives::{DrawPrimitive, PaintScene};
 use krui_style::{Affine2, Color};
 use krui_ui_types::DynamicSlotId;
+use std::collections::HashMap;
 
 /// Double-buffered `PaintScene` pool that retains heap `Vec<DrawPrimitive>` capacity across frames
 /// via `.clear()`, achieving zero steady-state allocations at 120 FPS.
@@ -85,16 +86,20 @@ pub struct DynamicSlotOverride {
     pub background_color: Option<Color>,
 }
 
-/// Sparse mapping of [`DynamicSlotId`]s to primitive indices and live overrides.
+const MAX_DYNAMIC_SLOTS: usize = 65_536;
+
+/// Dense per-frame override table updated in O(K) without rebuilding or relayouting the `PaintScene`.
 #[derive(Clone, Debug, Default)]
 pub struct DynamicSlotBuffer {
-    slots: Vec<Option<(usize, DynamicSlotOverride)>>,
+    slots: Vec<(DynamicSlotId, usize, DynamicSlotOverride)>,
+    index: HashMap<DynamicSlotId, usize>,
 }
 
 impl DynamicSlotBuffer {
     /// Clears primitive index bindings before rebuilding a scene while retaining buffer capacity.
     pub fn clear(&mut self) {
         self.slots.clear();
+        self.index.clear();
     }
 
     /// Returns `true` when no dynamic slot overrides are currently registered.
@@ -105,27 +110,34 @@ impl DynamicSlotBuffer {
 
     /// Associates `slot` with primitive index `prim_idx` in the active [`PaintScene`].
     pub fn bind_primitive(&mut self, slot: DynamicSlotId, prim_idx: usize) {
-        let idx = slot.0 as usize;
-        if self.slots.len() <= idx {
-            self.slots.resize(idx + 1, None);
+        if let Some(&pos) = self.index.get(&slot) {
+            self.slots[pos].1 = prim_idx;
+            return;
         }
-        let existing_patch = self.slots[idx].map(|(_, ov)| ov).unwrap_or_default();
-        self.slots[idx] = Some((prim_idx, existing_patch));
+        if self.slots.len() >= MAX_DYNAMIC_SLOTS {
+            return;
+        }
+        self.index.insert(slot, self.slots.len());
+        self.slots
+            .push((slot, prim_idx, DynamicSlotOverride::default()));
     }
 
     /// Updates override values for `slot` at high frequency without triggering relayout or restyle.
     pub fn set_override(&mut self, slot: DynamicSlotId, patch: DynamicSlotOverride) {
-        let idx = slot.0 as usize;
-        if self.slots.len() <= idx {
-            self.slots.resize(idx + 1, None);
+        if let Some(&pos) = self.index.get(&slot) {
+            self.slots[pos].2 = patch;
+            return;
         }
-        let prim_idx = self.slots[idx].map(|(p, _)| p).unwrap_or(usize::MAX);
-        self.slots[idx] = Some((prim_idx, patch));
+        if self.slots.len() >= MAX_DYNAMIC_SLOTS {
+            return;
+        }
+        self.index.insert(slot, self.slots.len());
+        self.slots.push((slot, usize::MAX, patch));
     }
 
     /// Applies all bound overrides in-place onto `scene.primitives`.
     pub fn apply_to_scene(&self, scene: &mut PaintScene) {
-        for &(prim_idx, ov) in self.slots.iter().flatten() {
+        for &(_, prim_idx, ov) in &self.slots {
             if let Some(prim) = scene.primitives.get_mut(prim_idx) {
                 apply_override_to_primitive(prim, ov);
             }
@@ -133,7 +145,21 @@ impl DynamicSlotBuffer {
     }
 }
 
+fn is_finite_affine(tx: krui_style::Affine2) -> bool {
+    tx.a.is_finite()
+        && tx.b.is_finite()
+        && tx.c.is_finite()
+        && tx.d.is_finite()
+        && tx.tx.is_finite()
+        && tx.ty.is_finite()
+}
+
 fn apply_override_to_primitive(prim: &mut DrawPrimitive, ov: DynamicSlotOverride) {
+    let safe_tx = ov.transform.filter(|&tx| is_finite_affine(tx));
+    let safe_op = ov
+        .opacity
+        .filter(|op| op.is_finite())
+        .map(|op| op.clamp(0.0, 1.0));
     match prim {
         DrawPrimitive::StyledBox {
             transform,
@@ -141,10 +167,10 @@ fn apply_override_to_primitive(prim: &mut DrawPrimitive, ov: DynamicSlotOverride
             background_color,
             ..
         } => {
-            if let Some(tx) = ov.transform {
+            if let Some(tx) = safe_tx {
                 *transform = tx;
             }
-            if let Some(op) = ov.opacity {
+            if let Some(op) = safe_op {
                 *opacity = op;
             }
             if let Some(bg) = ov.background_color {
@@ -160,15 +186,15 @@ fn apply_override_to_primitive(prim: &mut DrawPrimitive, ov: DynamicSlotOverride
         | DrawPrimitive::CanvasBatch {
             transform, opacity, ..
         } => {
-            if let Some(tx) = ov.transform {
+            if let Some(tx) = safe_tx {
                 *transform = tx;
             }
-            if let Some(op) = ov.opacity {
+            if let Some(op) = safe_op {
                 *opacity = op;
             }
         }
         DrawPrimitive::PushLayer { opacity, .. } => {
-            if let Some(op) = ov.opacity {
+            if let Some(op) = safe_op {
                 *opacity = op;
             }
         }

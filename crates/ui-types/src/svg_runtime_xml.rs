@@ -1,5 +1,6 @@
 //! Lightweight standalone SVG XML attribute and tag scanner (`svg-runtime` feature).
 
+#[derive(Debug)]
 pub(crate) struct OpenTag {
     pub(crate) tag: String,
     pub(crate) attrs: Vec<(String, String)>,
@@ -269,7 +270,8 @@ mod tests {
 
         let broken = "<rect x=\"unterminated";
         let mut bc = 0;
-        assert!(parse_open_tag(broken, &mut bc).is_err());
+        let err = parse_open_tag(broken, &mut bc).expect_err("unterminated attr must fail");
+        assert!(!err.is_empty());
         assert_eq!(bc, 0);
 
         let script = "let s = \"<!--\";</script><path/>";

@@ -35,7 +35,6 @@ pub struct SiblingRsMeta {
 #[derive(Clone, Debug)]
 pub struct ComponentFiles {
     pub htmlx_path: PathBuf,
-    pub css_path: Option<PathBuf>,
     pub rs_path: Option<PathBuf>,
     pub scope_tag: String,
 }
@@ -115,7 +114,7 @@ pub fn find_workspace_root(file_path: &Path) -> PathBuf {
     start.to_path_buf()
 }
 
-/// Returns sibling `.htmlx`, `.css`, `.rs`, and canonical `scope_tag` for `htmlx_path`.
+/// Returns sibling `.htmlx`, `.rs`, and canonical `scope_tag` for `htmlx_path`.
 #[must_use]
 pub fn resolve_component_files(htmlx_path: &Path, vbufs: &VirtualBufferMap) -> ComponentFiles {
     let stem = htmlx_path
@@ -123,11 +122,7 @@ pub fn resolve_component_files(htmlx_path: &Path, vbufs: &VirtualBufferMap) -> C
         .and_then(|s| s.to_str())
         .unwrap_or("component");
     let dir = htmlx_path.parent().unwrap_or_else(|| Path::new("."));
-    let css_candidate = dir.join(format!("{stem}.css"));
     let rs_candidate = dir.join(format!("{stem}.rs"));
-    let css_path = (css_candidate.is_file()
-        || vbufs.contains_key(&normalize_path_key(&css_candidate)))
-    .then_some(css_candidate);
     let rs_path = (rs_candidate.is_file()
         || vbufs.contains_key(&normalize_path_key(&rs_candidate)))
     .then_some(rs_candidate);
@@ -138,7 +133,6 @@ pub fn resolve_component_files(htmlx_path: &Path, vbufs: &VirtualBufferMap) -> C
         .unwrap_or_else(|| stem.replace('_', "-"));
     ComponentFiles {
         htmlx_path: htmlx_path.to_path_buf(),
-        css_path,
         rs_path,
         scope_tag,
     }
@@ -207,7 +201,7 @@ pub fn discover_shell_css_paths(target_htmlx: &Path) -> Vec<PathBuf> {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    if stem != "main_page" {
+    if !stem.eq_ignore_ascii_case("main_page") {
         let main_css = dir.join("main_page.css");
         if main_css.is_file() {
             out.push(main_css);
@@ -567,7 +561,11 @@ pub(crate) fn extract_include_str_css_paths(
         };
         let raw_lit = after_q.get(..end_q).unwrap_or("").trim();
         search_from = after + 1;
-        if !raw_lit.ends_with(".css") {
+        if !Path::new(raw_lit)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("css"))
+        {
             continue;
         }
         let resolved = base_dir.join(raw_lit);

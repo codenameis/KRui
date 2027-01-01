@@ -58,6 +58,9 @@ pub(in crate::tiny_skia_backend) fn project_aabb(
     let (scx, scy) = tx.transform_point(cx, cy);
     let rx = tx.a.abs() * ext_x + tx.c.abs() * ext_y;
     let ry = tx.b.abs() * ext_x + tx.d.abs() * ext_y;
+    if !(scx.is_finite() && scy.is_finite() && rx.is_finite() && ry.is_finite()) {
+        return None;
+    }
     let x0 = ((scx - rx).floor() as i32).clamp(0, pw);
     let y0 = ((scy - ry).floor() as i32).clamp(0, ph);
     let x1 = ((scx + rx).ceil() as i32).clamp(0, pw);

@@ -148,7 +148,7 @@ impl SdfQuadInstance {
             border_radius,
             is_premultiplied,
         } = spec;
-        if !opacity.is_finite() || opacity <= 0.0 {
+        if !opacity.is_finite() || opacity <= 0.0 || !uv_rect.iter().all(|v| v.is_finite()) {
             return None;
         }
         let snapped_rect = snap_identity_image_rect(rect, transform, sf.surface_scale);
@@ -202,7 +202,7 @@ impl SdfQuadInstance {
             filter,
         } = spec;
         let drawn = drawn_bounds?;
-        if !opacity.is_finite() || opacity <= 0.0 {
+        if !opacity.is_finite() || opacity <= 0.0 || !drawn.iter().all(|v| v.is_finite()) {
             return None;
         }
         let (clip_geom, clip_radii, clip_r_phys) =
@@ -269,7 +269,7 @@ fn filter_matrix_rows(
     has_mat: bool,
 ) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
     let m = filter.to_color_matrix_4x5();
-    if has_mat {
+    if has_mat && m.iter().flatten().all(|v| v.is_finite()) {
         (
             [m[0][0], m[0][1], m[0][2], m[0][4]],
             [m[1][0], m[1][1], m[1][2], m[1][4]],
@@ -277,7 +277,8 @@ fn filter_matrix_rows(
             [m[3][3], 0.0, 0.0, 0.0],
         )
     } else {
-        ([1.0; 4], [0.0; 4], [0.0; 4], [m[3][3], 0.0, 0.0, 0.0])
+        let a = if m[3][3].is_finite() { m[3][3] } else { 1.0 };
+        ([1.0; 4], [0.0; 4], [0.0; 4], [a, 0.0, 0.0, 0.0])
     }
 }
 

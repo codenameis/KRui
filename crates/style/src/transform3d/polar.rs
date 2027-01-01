@@ -24,13 +24,13 @@ struct PolarDecomp2D {
 }
 
 fn polar_decompose_2x2(a: f32, b: f32, c: f32, d: f32) -> PolarDecomp2D {
-    let det = a * d - b * c;
+    let det = f64::from(a) * f64::from(d) - f64::from(b) * f64::from(c);
     let flip_x = if det < 0.0 { -1.0 } else { 1.0 };
     let (pa, pb, pc, pd) = (a * flip_x, b * flip_x, c, d);
-    let zx = pa + pd;
-    let zy = pb - pc;
+    let zx = f64::from(pa) + f64::from(pd);
+    let zy = f64::from(pb) - f64::from(pc);
     let norm = (zx * zx + zy * zy).sqrt();
-    if norm <= 1e-6 || det.abs() <= 1e-6 {
+    if !norm.is_finite() || !det.is_finite() || norm <= 1e-6 || det.abs() <= 1e-6 {
         return PolarDecomp2D {
             u: 1.0,
             v: 0.0,
@@ -42,7 +42,7 @@ fn polar_decompose_2x2(a: f32, b: f32, c: f32, d: f32) -> PolarDecomp2D {
         };
     }
     let inv = 1.0 / norm;
-    let (u, v) = (zx * inv, zy * inv);
+    let (u, v) = ((zx * inv) as f32, (zy * inv) as f32);
     // S = R^T * P where R = [u -v; v u] => S is guaranteed symmetric.
     let s00 = u * pa + v * pb;
     let s01 = u * pc + v * pd;

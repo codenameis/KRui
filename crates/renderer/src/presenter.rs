@@ -1,11 +1,11 @@
 //! Hardware-accelerated `wgpu::Surface` presenter sharing `Arc<GpuContext>`.
 
 mod fused_present;
-mod surface_ops;
+mod swapchain;
 
-pub use self::surface_ops::select_present_mode;
-pub(crate) use self::surface_ops::select_present_mode_for_backend;
-use self::surface_ops::{acquire_surface_texture, build_surface_config};
+pub use self::swapchain::select_present_mode;
+pub(crate) use self::swapchain::select_present_mode_for_backend;
+use self::swapchain::{AcquireOutcome, acquire_surface_texture, build_surface_config};
 use crate::blur_pass::OffscreenLayerTarget;
 use crate::gpu_context::GpuContext;
 use crate::wgpu_damage::{DamagePlan, plan_damage_render};
@@ -407,10 +407,21 @@ impl WindowSurfacePresenter {
         }
     }
 
-    fn flush_pending_surface_configure(&mut self) {
-        if self.pending_surface_reconfigure {
-            self.pending_surface_reconfigure = false;
+    fn flush_pending_surface_configure(&mut self) -> bool {
+        let reconfigured = std::mem::take(&mut self.pending_surface_reconfigure);
+        if reconfigured {
             self.surface.configure(self.context.device(), &self.config);
+        }
+        reconfigured
+    }
+
+    fn should_fallback_direct_present(&mut self, force_direct: bool) -> bool {
+        if force_direct {
+            self.consecutive_full_repaints = self.consecutive_full_repaints.saturating_add(1);
+            self.consecutive_full_repaints >= DIRECT_PRESENT_FULL_REPAINT_THRESHOLD
+        } else {
+            self.consecutive_full_repaints = 0;
+            false
         }
     }
 
@@ -487,7 +498,7 @@ impl WindowSurfacePresenter {
         if self.readiness.needs_prewarm() {
             return None;
         }
-        self.flush_pending_surface_configure();
+        let reconfigured = self.flush_pending_surface_configure();
         if self
             .context
             .memory_budget()
@@ -525,24 +536,43 @@ impl WindowSurfacePresenter {
             self.resources.last_frame_submit_count = 0;
             return Some(fused_present::empty_wgpu_stats());
         }
-        if self.composed_valid && matches!(plan, DamagePlan::FullRepaint) {
-            self.consecutive_full_repaints = self.consecutive_full_repaints.saturating_add(1);
-            if self.consecutive_full_repaints >= DIRECT_PRESENT_FULL_REPAINT_THRESHOLD {
-                return self.present_scene(scene);
-            }
-        } else {
-            self.consecutive_full_repaints = 0;
+        let full_damage = prev_valid_clear == Some(scene.clear_color)
+            && matches!(plan, DamagePlan::FullRepaint)
+            || (prev_valid_clear != Some(scene.clear_color)
+                && matches!(
+                    plan_damage_render(
+                        scene,
+                        eff_dirty,
+                        scroll_shifts,
+                        (vw, vh, self.limits.max_draw_commands_per_frame),
+                        surface_scale,
+                        Some(scene.clear_color),
+                    ),
+                    DamagePlan::FullRepaint
+                ));
+        let force_direct = full_damage
+            || (reconfigured
+                && self.consecutive_full_repaints >= DIRECT_PRESENT_FULL_REPAINT_THRESHOLD);
+        if self.should_fallback_direct_present(force_direct) {
+            return self.present_scene(scene);
         }
-        let (frame_opt, lost) =
-            acquire_surface_texture(&self.surface, self.context.device(), &self.config);
-        if lost {
-            self.readiness = crate::SurfaceReadiness::NeedsPrewarm;
-            return None;
-        }
-        let Some(frame) = frame_opt else {
-            self.composed_valid = false;
-            return None;
-        };
+        let frame =
+            match acquire_surface_texture(&self.surface, self.context.device(), &self.config) {
+                AcquireOutcome::Ready(f) => f,
+                AcquireOutcome::Suboptimal(f) => {
+                    self.pending_surface_reconfigure = true;
+                    self.consecutive_full_repaints = DIRECT_PRESENT_FULL_REPAINT_THRESHOLD;
+                    f
+                }
+                AcquireOutcome::Lost => {
+                    self.readiness = crate::SurfaceReadiness::NeedsPrewarm;
+                    return None;
+                }
+                AcquireOutcome::RetryLater => {
+                    self.composed_valid = false;
+                    return None;
+                }
+            };
         let can_copy = self.config.format == self.config.format.remove_srgb_suffix()
             && self.config.usage.contains(wgpu::TextureUsages::COPY_DST);
         let target = Self::ensure_composed_target_ref(
@@ -590,13 +620,19 @@ impl WindowSurfacePresenter {
         }
         self.flush_pending_surface_configure();
         self.composed_valid = false;
-        let (frame_opt, lost) =
-            acquire_surface_texture(&self.surface, self.context.device(), &self.config);
-        if lost {
-            self.readiness = crate::SurfaceReadiness::NeedsPrewarm;
-            return None;
-        }
-        let frame = frame_opt?;
+        let frame =
+            match acquire_surface_texture(&self.surface, self.context.device(), &self.config) {
+                AcquireOutcome::Ready(f) => f,
+                AcquireOutcome::Suboptimal(f) => {
+                    self.pending_surface_reconfigure = true;
+                    f
+                }
+                AcquireOutcome::Lost => {
+                    self.readiness = crate::SurfaceReadiness::NeedsPrewarm;
+                    return None;
+                }
+                AcquireOutcome::RetryLater => return None,
+            };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

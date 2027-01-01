@@ -180,6 +180,9 @@ pub(super) fn stroke_skia_path_styled(
     (color, line_width, cap, join): (Color, f32, CanvasLineCap, CanvasLineJoin),
     ctx: SkiaPaintCtx<'_>,
 ) {
+    if !line_width.is_finite() || line_width <= 0.0 {
+        return;
+    }
     let SkiaPaintCtx {
         opacity,
         tx: skia_tx,

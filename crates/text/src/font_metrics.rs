@@ -95,7 +95,10 @@ impl RegisteredFontFace {
 }
 
 mod parse;
-pub(crate) use self::parse::{extract_face_meta_from_bytes, register_font_face_rules};
+pub(crate) use self::parse::{
+    extract_face_meta_from_bytes, font_face_rules_eq, is_font_face_rule_registered,
+    register_font_face_rules,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LineBoxMetrics {

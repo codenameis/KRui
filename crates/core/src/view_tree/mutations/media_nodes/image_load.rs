@@ -12,7 +12,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Maximum encoded image payload size (`64 MiB`) accepted from an [`AssetLoader`].
-pub(super) const MAX_IMAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
+
+pub(crate) fn is_oversized_data_uri(uri: &str) -> bool {
+    let limit = if uri
+        .get(..18)
+        .is_some_and(|p| p.eq_ignore_ascii_case("data:image/svg+xml"))
+    {
+        krui_ui_types::MAX_SVG_ASSET_BYTES
+            .saturating_mul(3)
+            .saturating_add(64)
+    } else {
+        MAX_IMAGE_FILE_BYTES
+    };
+    uri.len() > limit
+}
 
 pub(crate) fn cancel_pending_image_load(
     inner: &mut ViewTreeInner,
@@ -132,6 +146,10 @@ fn prepare_dynamic_image_source(
     let loader_opt = inner.style.asset_loader();
     let spawner_opt = inner.style.task_spawner();
     if krui_ui_types::is_data_uri(trimmed) {
+        if is_oversized_data_uri(trimmed) {
+            fail_sync_image_load(inner, node_id, "Data URI exceeds size limit".to_string());
+            return None;
+        }
         let cold_key = crate::view_tree::dom::dom_store::components::BytesImageCacheKey::from_bytes(
             trimmed.as_bytes(),
         );

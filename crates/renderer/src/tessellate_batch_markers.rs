@@ -32,10 +32,13 @@ pub(crate) fn tessellate_markers_batch(
             continue;
         }
         let c = phys_tx.transform_point(m.x, m.y);
-        let fill = apply_opacity(m.fill, opacity);
-        let stroke = apply_opacity(m.stroke, opacity);
         let r = m.radius * scale;
         let sw = (m.stroke_width * scale).max(0.5);
+        if !(c.0.is_finite() && c.1.is_finite() && r.is_finite() && sw.is_finite()) {
+            continue;
+        }
+        let fill = apply_opacity(m.fill, opacity);
+        let stroke = apply_opacity(m.stroke, opacity);
         emit_marker_geometry(shape, [c.0, c.1], (r, sw), (fill, stroke), vp, mesh);
     }
 }

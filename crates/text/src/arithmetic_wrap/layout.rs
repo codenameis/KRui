@@ -242,6 +242,7 @@ pub(super) fn emit_single_wrapped_slice(
         line_width: final_w,
         start_char: sl.start_char,
         end_char: sl.trimmed_end_char,
+        is_rtl: hl.is_rtl,
     });
     st.cur_y += lbox.line_height;
 }

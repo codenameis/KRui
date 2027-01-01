@@ -190,7 +190,7 @@ pub struct TextEngine {
     perf: TextPerfCounters,
 }
 
-mod engine_ops;
+mod engine_lifecycle;
 pub(crate) use self::rasterize::{
     build_shaped_layout, build_shaped_layout_with_meta, detect_has_rtl,
 };

@@ -91,12 +91,14 @@ pub(super) fn build_surface_config(
     if caps.usages.contains(wgpu::TextureUsages::COPY_DST) {
         usage |= wgpu::TextureUsages::COPY_DST;
     }
+    let gpu_max = adapter.limits().max_texture_dimension_2d.max(1);
+    let max_dim = limits.max_viewport_dimension.max(1).min(gpu_max);
     Some(wgpu::SurfaceConfiguration {
         usage,
         format,
         color_space: wgpu::SurfaceColorSpace::Auto,
-        width: width.clamp(1, limits.max_viewport_dimension),
-        height: height.clamp(1, limits.max_viewport_dimension),
+        width: width.clamp(1, max_dim),
+        height: height.clamp(1, max_dim),
         present_mode,
         alpha_mode: caps
             .alpha_modes
@@ -108,33 +110,40 @@ pub(super) fn build_surface_config(
     })
 }
 
+pub(super) enum AcquireOutcome {
+    Ready(wgpu::SurfaceTexture),
+    Suboptimal(wgpu::SurfaceTexture),
+    RetryLater,
+    Lost,
+}
+
 pub(super) fn acquire_surface_texture(
     surface: &wgpu::Surface<'static>,
     device: &wgpu::Device,
     config: &wgpu::SurfaceConfiguration,
-) -> (Option<wgpu::SurfaceTexture>, bool) {
+) -> AcquireOutcome {
     match surface.get_current_texture() {
-        wgpu::CurrentSurfaceTexture::Success(frame)
-        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (Some(frame), false),
+        wgpu::CurrentSurfaceTexture::Success(frame) => AcquireOutcome::Ready(frame),
+        wgpu::CurrentSurfaceTexture::Suboptimal(frame) => AcquireOutcome::Suboptimal(frame),
         wgpu::CurrentSurfaceTexture::Lost => {
             surface.configure(device, config);
-            (None, true)
+            AcquireOutcome::Lost
         }
         wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Validation => {
             surface.configure(device, config);
             match surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(frame)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (Some(frame), false),
+                wgpu::CurrentSurfaceTexture::Success(frame) => AcquireOutcome::Ready(frame),
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => AcquireOutcome::Suboptimal(frame),
                 wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                    (None, false)
+                    AcquireOutcome::RetryLater
                 }
                 wgpu::CurrentSurfaceTexture::Outdated
                 | wgpu::CurrentSurfaceTexture::Lost
-                | wgpu::CurrentSurfaceTexture::Validation => (None, true),
+                | wgpu::CurrentSurfaceTexture::Validation => AcquireOutcome::Lost,
             }
         }
         wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-            (None, false)
+            AcquireOutcome::RetryLater
         }
     }
 }

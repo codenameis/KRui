@@ -130,16 +130,18 @@ fn mount_bench_view(tree: &mut ViewTree, clock: &mut FrameClock) -> BenchViewSta
     }
 }
 
+type WarmBenchSession = (u64, u64, EngineSession<CoreApp>, BenchViewState, u64);
+
 fn step_and_prepare_warm_session(
     preference: RenderBackendPreference,
-) -> Option<(u64, u64, EngineSession<CoreApp>, BenchViewState, u64)> {
+) -> Result<Option<WarmBenchSession>, String> {
     reset_reactive_runtime();
 
     let mut session = EngineSession::new(CoreApp::new(), BENCH_WIDTH, BENCH_HEIGHT, preference);
     if matches!(preference, RenderBackendPreference::ForceWgpu)
         && session.renderer.backend_kind() != ActiveBackendKind::Wgpu
     {
-        return None;
+        return Ok(None);
     }
 
     let (tree, clock) = session.app_mut().tree_and_clock_mut();
@@ -160,18 +162,18 @@ fn step_and_prepare_warm_session(
     let _ = warm_session.app_mut().tree_mut().dispatch_key_tab(false);
     let _ = warm_session.app_mut().tree_mut().dispatch_key_activate();
     if warm_state.pulse_count.get() < 1 {
-        return None;
+        return Err("keyboard Tab+Activate failed to increment pulse_count".to_string());
     }
     let post_text = warm_session.step_frame_with_gpu_wait(bench_step_dt());
     let relayout_baseline = post_text.total_relayout_passes;
 
-    Some((
+    Ok(Some((
         cold_first_frame_us,
         warm_first_frame_us,
         warm_session,
         warm_state,
         relayout_baseline,
-    ))
+    )))
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
@@ -184,9 +186,17 @@ fn env_u64(name: &str, default: u64) -> u64 {
 fn run_backend_bench(
     backend_name: &'static str,
     preference: RenderBackendPreference,
-) -> Option<BenchResult> {
-    let (cold_first_frame_us, warm_first_frame_us, mut warm_session, state, relayout_baseline) =
-        step_and_prepare_warm_session(preference)?;
+) -> Result<Option<BenchResult>, String> {
+    let Some((
+        cold_first_frame_us,
+        warm_first_frame_us,
+        mut warm_session,
+        state,
+        relayout_baseline,
+    )) = step_and_prepare_warm_session(preference)?
+    else {
+        return Ok(None);
+    };
     let warmup_frames = env_u64("KRUI_BENCH_WARMUP_FRAMES", WARMUP_FRAMES as u64) as usize;
     let measured_frames =
         (env_u64("KRUI_BENCH_MEASURED_FRAMES", MEASURED_FRAMES as u64) as usize).max(1);
@@ -221,7 +231,7 @@ fn run_backend_bench(
     let relayouts_during_anim = final_relayouts.saturating_sub(relayout_baseline);
     samples.sort_unstable();
     let p99_idx = ((samples.len() * 99) / 100).min(samples.len() - 1);
-    Some(BenchResult {
+    Ok(Some(BenchResult {
         backend_name,
         cold_first_frame_us,
         warm_first_frame_us,
@@ -229,7 +239,7 @@ fn run_backend_bench(
         p99_us: samples[p99_idx],
         max_us: *samples.last().unwrap_or(&0),
         relayouts_during_anim,
-    })
+    }))
 }
 
 fn validate_bench_result(res: &BenchResult) -> bool {
@@ -328,21 +338,29 @@ fn run_core_suite(wgpu: stress::WgpuBenchFlags) -> bool {
         ("Wgpu", RenderBackendPreference::ForceWgpu),
     ] {
         let res_opt = if name == "Wgpu" && wgpu.force_missing {
-            None
+            Ok(None)
         } else {
             run_backend_bench(name, pref)
         };
-        if let Some(res) = res_opt {
-            if !validate_bench_result(&res) {
+        match res_opt {
+            Ok(Some(res)) => {
+                if !validate_bench_result(&res) {
+                    failed = true;
+                }
+            }
+            Ok(None) if name == "Wgpu" && !wgpu.allow_missing => {
+                eprintln!(
+                    "[BENCH FAILED] {name} backend is unavailable! Pass --allow-missing-wgpu only on headless CI without GPU/software adapter."
+                );
                 failed = true;
             }
-        } else if name == "Wgpu" && !wgpu.allow_missing {
-            eprintln!(
-                "[BENCH FAILED] {name} backend is unavailable! Pass --allow-missing-wgpu only on headless CI without GPU/software adapter."
-            );
-            failed = true;
-        } else {
-            println!("[{name:<8}] Backend unavailable on this machine (skipped)");
+            Ok(None) => {
+                println!("[{name:<8}] Backend unavailable on this machine (skipped)");
+            }
+            Err(err) => {
+                eprintln!("[BENCH FAILED] {name}: {err}");
+                failed = true;
+            }
         }
     }
     !failed

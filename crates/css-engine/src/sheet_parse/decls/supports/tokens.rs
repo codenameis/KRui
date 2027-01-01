@@ -133,6 +133,10 @@ fn delimiters_balanced(raw: &str) -> bool {
             i += 2 + rel + 2;
             continue;
         }
+        if b == b'\\' {
+            i += 2;
+            continue;
+        }
         match b {
             b'"' | b'\'' => in_quote = Some(b),
             b'(' => stack.push(b')'),

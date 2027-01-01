@@ -135,6 +135,9 @@ impl ViewTree {
 
     /// Dispatches pointer movement at `(x, y)` with keyboard modifiers and deltas.
     pub fn dispatch_pointer_move_with_mods(&mut self, x: f32, y: f32, mods: Mods) -> bool {
+        if !(x.is_finite() && y.is_finite()) {
+            return false;
+        }
         let (ptr_move_cbs, hover_changed) = {
             let mut inner = self.inner.borrow_mut();
             let prev = inner.interaction.last_pointer_pos().unwrap_or((x, y));
@@ -167,7 +170,7 @@ impl ViewTree {
 
     /// Delivers raw relative pointer deltas `(dx, dy)` exclusively to the active pointer-locked node.
     pub fn dispatch_relative_pointer_motion(&mut self, dx: f32, dy: f32, mods: Mods) -> bool {
-        if dx == 0.0 && dy == 0.0 {
+        if !(dx.is_finite() && dy.is_finite()) || (dx == 0.0 && dy == 0.0) {
             return false;
         }
         let prep = {

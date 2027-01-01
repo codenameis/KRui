@@ -71,6 +71,26 @@ thread_local! {
     static ACTIVE_VIEWER3D: RefCell<Option<ActiveViewer3dSlot>> = const { RefCell::new(None) };
     static ACTIVE_CITY3D: RefCell<Option<ActiveCity3dSlot>> = const { RefCell::new(None) };
     static ACTIVE_CITY_OVERRIDE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SHARED_RUNTIME: RefCell<Option<Arc<ShowcaseRuntimeFlags>>> = const { RefCell::new(None) };
+}
+
+/// Registers the shared [`ShowcaseRuntimeFlags`] instance owned by `ShowcaseApp`.
+pub fn set_shared_runtime(runtime: Arc<ShowcaseRuntimeFlags>) {
+    SHARED_RUNTIME.with(|slot| {
+        *slot.borrow_mut() = Some(runtime);
+    });
+}
+
+/// Returns the shared [`ShowcaseRuntimeFlags`] instance when mounted under `ShowcaseApp`,
+/// falling back to a fresh instance for isolated component tests.
+#[must_use]
+pub fn shared_runtime(fallback_gpu: bool) -> Arc<ShowcaseRuntimeFlags> {
+    SHARED_RUNTIME.with(|slot| {
+        slot.borrow().as_ref().map_or_else(
+            || Arc::new(ShowcaseRuntimeFlags::new(fallback_gpu)),
+            Arc::clone,
+        )
+    })
 }
 
 /// Stores an optional CLI `--city-file` override read by Page 6 on mount.

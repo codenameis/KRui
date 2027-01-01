@@ -29,21 +29,36 @@ impl Drop for ScratchGuard<'_> {
     }
 }
 
-pub(crate) type TooltipChromeSignals = (Signal<bool>, Signal<f32>, Signal<f32>, Signal<f32>);
-pub(crate) type TooltipTextSignals = (
-    Signal<String>,
-    Signal<Vec<TooltipItem>>,
-    Signal<String>,
-    Signal<String>,
-);
-pub(crate) type HoverCacheSignals = (Signal<Cell<Option<(usize, u32)>>>, Signal<Cell<u64>>);
-pub(crate) type CoreStateSignals = (
-    Signal<ChartSpec>,
-    Signal<ChartDataset>,
-    Signal<ViewportState>,
-    Signal<InteractionState>,
-    Signal<ChartTheme>,
-);
+#[derive(Clone, Copy)]
+pub(crate) struct TooltipChromeSignals {
+    pub(crate) visible: Signal<bool>,
+    pub(crate) opacity: Signal<f32>,
+    pub(crate) x: Signal<f32>,
+    pub(crate) y: Signal<f32>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TooltipTextSignals {
+    pub(crate) title: Signal<String>,
+    pub(crate) items: Signal<Vec<TooltipItem>>,
+    pub(crate) docked_summary: Signal<String>,
+    pub(crate) viewport_status: Signal<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HoverCacheSignals {
+    pub(crate) key: Signal<Cell<Option<(usize, u32)>>>,
+    pub(crate) rev: Signal<Cell<u64>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CoreStateSignals {
+    pub(crate) spec: Signal<ChartSpec>,
+    pub(crate) dataset: Signal<ChartDataset>,
+    pub(crate) viewport: Signal<ViewportState>,
+    pub(crate) interaction: Signal<InteractionState>,
+    pub(crate) theme: Signal<ChartTheme>,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct InputSignalRefs {
@@ -56,10 +71,9 @@ pub(crate) struct InputSignalRefs {
 
 impl InputSignalRefs {
     fn layout(&self, size: Size) -> ComputedChartLayout {
-        let (sig_spec, sig_data, sig_vp, _, _) = self.core;
-        let vp = sig_vp.get_untracked();
-        sig_spec.with_untracked(|spec| {
-            sig_data.with_untracked(|dataset| {
+        let vp = self.core.viewport.get_untracked();
+        self.core.spec.with_untracked(|spec| {
+            self.core.dataset.with_untracked(|dataset| {
                 compute_chart_layout_for_viewport(spec, dataset, &vp, size)
             })
         })
@@ -68,15 +82,15 @@ impl InputSignalRefs {
 pub(crate) fn draw_data_layer_pass(
     ctx: &mut CanvasContext2D,
     size: Size,
-    (sig_spec, sig_data, sig_vp, _, sig_theme): CoreStateSignals,
+    core: CoreStateSignals,
     sig_scratch: Signal<Cell<RenderScratch>>,
     sig_measured: Signal<Cell<Size>>,
 ) {
     sig_measured.with_untracked(|c| c.set(size));
-    let vp = sig_vp.get();
-    sig_spec.with(|spec| {
-        sig_data.with(|dataset| {
-            sig_theme.with(|theme| {
+    let vp = core.viewport.get();
+    core.spec.with(|spec| {
+        core.dataset.with(|dataset| {
+            core.theme.with(|theme| {
                 sig_scratch.with_untracked(|cell| {
                     let mut guard = ScratchGuard {
                         cell,
@@ -147,18 +161,18 @@ fn render_scene_layers(
 pub(crate) fn draw_overlay_layer_pass(
     ctx: &mut CanvasContext2D,
     size: Size,
-    (sig_spec, sig_data, sig_vp, sig_inter, sig_theme): CoreStateSignals,
+    core: CoreStateSignals,
     sig_measured: Signal<Cell<Size>>,
 ) {
     sig_measured.with_untracked(|c| c.set(size));
-    let vp = sig_vp.get();
-    sig_inter.with(|interaction| {
+    let vp = core.viewport.get();
+    core.interaction.with(|interaction| {
         if interaction.active_hit.is_none() || interaction.cursor_px.is_none() {
             return;
         }
-        sig_spec.with(|spec| {
-            sig_theme.with(|theme| {
-                sig_data.with_untracked(|dataset| {
+        core.spec.with(|spec| {
+            core.theme.with(|theme| {
+                core.dataset.with_untracked(|dataset| {
                     let layout = compute_chart_layout_for_viewport(spec, dataset, &vp, size);
                     render_overlay_layer(ctx, spec, dataset, &layout, interaction, theme);
                 });

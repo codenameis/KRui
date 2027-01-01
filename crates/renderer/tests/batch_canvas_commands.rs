@@ -52,6 +52,14 @@ fn push_marker_shapes_row(ctx: &mut CanvasContext2D) {
     .into_iter()
     .enumerate()
     {
+        let stroke = if matches!(
+            shape,
+            CanvasMarkerShape::Cross | CanvasMarkerShape::Plus | CanvasMarkerShape::Ring
+        ) {
+            BLUE
+        } else {
+            WHITE
+        };
         ctx.draw_markers_batch(
             shape,
             vec![BatchMarker {
@@ -59,7 +67,7 @@ fn push_marker_shapes_row(ctx: &mut CanvasContext2D) {
                 y: 138.0,
                 radius: 5.0,
                 fill: BLUE,
-                stroke: WHITE,
+                stroke,
                 stroke_width: 1.5,
             }],
         );
@@ -142,6 +150,46 @@ fn tiny_skia_renders_all_batch_commands() {
         non_white > 1_200,
         "expected batched chart primitives drawn, got {non_white} px"
     );
+    assert_batch_geometry_pixels(rgba, 240);
+}
+
+fn assert_batch_geometry_pixels(rgba: &[u8], w: u32) {
+    let px = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
+    let red_px = px(22, 35);
+    assert!(
+        red_px[0] > 180 && red_px[2] < 80,
+        "expected red batch rect at (22, 35), got {red_px:?}"
+    );
+    let blue_px = px(62, 40);
+    assert!(
+        blue_px[2] > 180 && blue_px[0] < 80,
+        "expected blue batch rect at (62, 40), got {blue_px:?}"
+    );
+    let seg_px = px(100, 90);
+    assert!(
+        seg_px[2] > 150,
+        "expected blue stroke segment at (100, 90), got {seg_px:?}"
+    );
+    let has_green_poly = (45..=78).any(|y| {
+        (40..=120).any(|x| {
+            let p = px(x, y);
+            p[1] > 110 && p[0] < 90 && p[2] < 110
+        })
+    });
+    assert!(has_green_poly, "expected green gradient polyline pixels");
+    for i in 0..8_u32 {
+        let cx = 20 + i * 26;
+        let hit_marker = (132..=144).any(|y| {
+            (cx.saturating_sub(6)..=(cx + 6)).any(|x| {
+                let p = px(x, y);
+                p[2] > 150 && p[0] < 110
+            })
+        });
+        assert!(hit_marker, "expected marker #{i} pixels near ({cx}, 138)");
+    }
 }
 
 #[cfg(feature = "gpu")]
@@ -214,23 +262,5 @@ fn wgpu_renders_all_batch_commands_with_expected_pixels() {
         non_white > 1_200,
         "expected batched chart primitives drawn on wgpu, got {non_white} px"
     );
-    let px = |x: u32, y: u32| {
-        let i = ((y * w + x) * 4) as usize;
-        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
-    };
-    let red_px = px(22, 35);
-    assert!(
-        red_px[0] > 180 && red_px[2] < 80,
-        "expected red batch rect at (22, 35), got {red_px:?}"
-    );
-    let blue_px = px(62, 40);
-    assert!(
-        blue_px[2] > 180 && blue_px[0] < 80,
-        "expected blue batch rect at (62, 40), got {blue_px:?}"
-    );
-    let seg_px = px(100, 90);
-    assert!(
-        seg_px[2] > 150,
-        "expected blue stroke segment at (100, 90), got {seg_px:?}"
-    );
+    assert_batch_geometry_pixels(rgba, w);
 }

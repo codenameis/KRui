@@ -70,14 +70,26 @@ fn emit_path_expr(parts: &[String], spec: &ComponentSpec, loop_vars: &[String]) 
     let Some((first, rest)) = parts.split_first() else {
         return quote! {};
     };
-    let rest_idents: Vec<syn::Ident> = rest.iter().map(|s| format_ident!("{s}")).collect();
+    let span = spec.ident.span();
+    let Ok(first_ident) = super::parse_ident(first, span) else {
+        return syn::Error::new(
+            span,
+            format!("invalid Rust identifier `{first}` in `.htmlx` expression"),
+        )
+        .to_compile_error();
+    };
+    let mut rest_idents = Vec::with_capacity(rest.len());
+    for seg in rest {
+        match super::parse_ident(seg, span) {
+            Ok(id) => rest_idents.push(id),
+            Err(err) => return err.to_compile_error(),
+        }
+    }
     if loop_vars.iter().any(|v| v == first) {
-        let root_ident = format_ident!("{first}");
-        return emit_dotted_raw(quote! { #root_ident }, &rest_idents);
+        return emit_dotted_raw(quote! { #first_ident }, &rest_idents);
     }
     let Some(field) = spec.find_field(first) else {
-        let fid = format_ident!("{first}");
-        return quote! { self.#fid };
+        return quote! { self.#first_ident };
     };
     let fid = &field.ident;
     match field.role {

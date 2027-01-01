@@ -69,12 +69,7 @@ fn collect_top_level_layer_stmt_names(css: &str) -> Vec<&str> {
                     j += 1;
                 }
                 if j < bytes.len() && bytes[j] == b';' {
-                    for part in css[start..j].split(',') {
-                        let name = part.trim();
-                        if !name.is_empty() {
-                            out.push(name);
-                        }
-                    }
+                    out.extend(parse_layer_stmt_names(css, start, j));
                     i = j + 1;
                     continue;
                 }
@@ -86,11 +81,62 @@ fn collect_top_level_layer_stmt_names(css: &str) -> Vec<&str> {
     out
 }
 
+fn parse_layer_stmt_names(css: &str, start: usize, end: usize) -> Vec<&str> {
+    let bytes = css.as_bytes();
+    let mut stmt_names = Vec::new();
+    let mut seg_start: Option<usize> = None;
+    let mut seg_done = false;
+    let mut k = start;
+    while k < end {
+        if matches!(bytes[k], b'"' | b'\'') {
+            return Vec::new();
+        }
+        if let Some(next) = skip_css_comment_or_string(bytes, k) {
+            if let Some(s) = seg_start.take() {
+                stmt_names.push(&css[s..k]);
+                seg_done = true;
+            }
+            k = next;
+            continue;
+        }
+        if bytes[k] == b',' {
+            if let Some(s) = seg_start.take() {
+                stmt_names.push(&css[s..k]);
+            }
+            seg_done = false;
+            k += 1;
+            continue;
+        }
+        let Some(ch) = css[k..end].chars().next() else {
+            break;
+        };
+        if ch.is_whitespace() {
+            if let Some(s) = seg_start.take() {
+                stmt_names.push(&css[s..k]);
+                seg_done = true;
+            }
+        } else if seg_done {
+            return Vec::new();
+        } else if seg_start.is_none() {
+            seg_start = Some(k);
+        }
+        k += ch.len_utf8();
+    }
+    if let Some(s) = seg_start.take() {
+        stmt_names.push(&css[s..end]);
+    }
+    stmt_names.into_iter().filter(|n| !n.is_empty()).collect()
+}
+
 /// Preserves `@layer tokens, base, components, utilities;` while hoisting non-canonical pre-layers
 /// declared ahead of canonical layers in author `@layer ...;` statements (e.g. `@layer reset, components;`).
 #[must_use]
 pub fn build_effective_layer_prelude(sheets: &[&str]) -> Cow<'static, str> {
-    if !sheets.iter().any(|s| s.contains("@layer")) {
+    if !sheets.iter().any(|s| {
+        s.as_bytes()
+            .windows(6)
+            .any(|w| w.eq_ignore_ascii_case(b"@layer"))
+    }) {
         return Cow::Borrowed(AUTHOR_LAYER_ORDER_PRELUDE);
     }
     let mut rev_buckets: [Vec<&str>; 4] = Default::default();

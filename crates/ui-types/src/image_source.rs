@@ -33,9 +33,14 @@ impl DecodedImage {
     #[cfg(feature = "image-decode")]
     pub fn from_encoded_bytes(bytes: &[u8]) -> Result<Self, String> {
         const MAX_RGBA_BYTES: usize = 256 * 1024 * 1024;
-        let dim_reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(16_384);
+        limits.max_image_height = Some(16_384);
+        limits.max_alloc = Some(MAX_RGBA_BYTES as u64);
+        let mut dim_reader = image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|e| format!("Failed to inspect image format: {e}"))?;
+        dim_reader.limits(limits.clone());
         let (dim_w, dim_h) = dim_reader
             .into_dimensions()
             .map_err(|e| format!("Failed to read image dimensions: {e}"))?;
@@ -54,15 +59,11 @@ impl DecodedImage {
         let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|e| format!("Failed to inspect image format: {e}"))?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(16_384);
-        limits.max_image_height = Some(16_384);
-        limits.max_alloc = Some(MAX_RGBA_BYTES as u64);
         reader.limits(limits);
         let dyn_img = reader
             .decode()
             .map_err(|e| format!("Failed to decode image bytes: {e}"))?;
-        let rgba = dyn_img.to_rgba8();
+        let rgba = dyn_img.into_rgba8();
         let (width, height) = rgba.dimensions();
         Self::from_rgba8(width, height, rgba.into_raw())
     }

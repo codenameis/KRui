@@ -68,10 +68,12 @@ pub(crate) fn apply_all_shorthand(
         } else {
             *style = ComputedNodeStyle::default();
         }
-    } else if kw.eq_ignore_ascii_case("unset")
-        || kw.eq_ignore_ascii_case("revert")
-        || kw.eq_ignore_ascii_case("revert-layer")
-    {
+    } else if kw.eq_ignore_ascii_case("unset") {
+        *style = ComputedNodeStyle::from_parent_inherited(
+            parent.map(|p| &p.inherited),
+            DisplayMode::Inline,
+        );
+    } else if kw.eq_ignore_ascii_case("revert") || kw.eq_ignore_ascii_case("revert-layer") {
         *style =
             ComputedNodeStyle::from_parent_inherited(parent.map(|p| &p.inherited), default_display);
     } else {

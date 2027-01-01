@@ -83,6 +83,34 @@ struct CanvasMeshDraw<'a> {
     clip: MediaClip,
 }
 
+struct GlyphPackInput<'a> {
+    cache_key: u64,
+    w: u32,
+    h: u32,
+    is_color: bool,
+    raw: &'a [u8],
+}
+
+pub(crate) struct GlyphEmitCtx<'a, 'b> {
+    pub(crate) env: &'a RecordEnv<'b>,
+    pub(crate) initialized: &'a mut [bool],
+    pub(crate) counters: &'a mut RecordCounters,
+    pub(crate) layer_stack: &'a mut [ActiveLayer],
+    pub(crate) start_cursors: &'a mut (usize, usize, usize),
+}
+
+struct GlyphQuadTarget<'a, 'b> {
+    target_id: usize,
+    initialized: &'a mut [bool],
+    env: &'a RecordEnv<'b>,
+}
+
+enum PackGlyphOutcome {
+    Ready(crate::dual_atlas::GlyphSlot),
+    Pending,
+    Missing,
+}
+
 impl WgpuFrameResources {
     pub(crate) fn emit_canvas_batch(
         &mut self,
@@ -292,9 +320,7 @@ impl WgpuFrameResources {
             free_layers.push(pool_idx);
         }
     }
-}
 
-impl WgpuFrameResources {
     pub(crate) fn emit_image_primitive(
         &mut self,
         target_id: usize,
@@ -338,6 +364,9 @@ impl WgpuFrameResources {
                 (bg, compose_sub_uv(uv_rect, ext_uv))
             }
         };
+        if !eff_uv.iter().all(|v| v.is_finite()) {
+            return;
+        }
         let Some(inst) = SdfQuadInstance::image_quad(
             crate::sdf_instance_layers::ImageQuadSpec {
                 rect,
@@ -363,37 +392,7 @@ impl WgpuFrameResources {
             AuxBinding::Custom(aux_idx),
         );
     }
-}
 
-struct GlyphPackInput<'a> {
-    cache_key: u64,
-    w: u32,
-    h: u32,
-    is_color: bool,
-    raw: &'a [u8],
-}
-
-pub(crate) struct GlyphEmitCtx<'a, 'b> {
-    pub(crate) env: &'a RecordEnv<'b>,
-    pub(crate) initialized: &'a mut [bool],
-    pub(crate) counters: &'a mut RecordCounters,
-    pub(crate) layer_stack: &'a mut [ActiveLayer],
-    pub(crate) start_cursors: &'a mut (usize, usize, usize),
-}
-
-struct GlyphQuadTarget<'a, 'b> {
-    target_id: usize,
-    initialized: &'a mut [bool],
-    env: &'a RecordEnv<'b>,
-}
-
-enum PackGlyphOutcome {
-    Ready(crate::dual_atlas::GlyphSlot),
-    Pending,
-    Missing,
-}
-
-impl WgpuFrameResources {
     pub(crate) fn emit_text_glyphs(
         &mut self,
         target_id: usize,

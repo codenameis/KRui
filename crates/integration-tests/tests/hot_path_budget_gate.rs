@@ -184,9 +184,7 @@ fn s2_baseline_records_h3_and_animation_frame_counters() {
     );
 
     #[cfg(feature = "desktop")]
-    if let Some(mut gpu) =
-        krui_renderer::WgpuRenderer::try_new(320, 240, GpuResourceLimits::default())
-    {
+    if let Some(mut gpu) = require_wgpu_renderer(320, 240, GpuResourceLimits::default()) {
         gpu.prewarm();
         reset_renderer_hot_path_counters();
         app.commit(Timestamp::from_micros(ts_us + 16_667), &mut commit);
@@ -284,8 +282,8 @@ fn s3_i1_budgeted_glyph_paragraph_converges_without_input() {
 
     #[cfg(feature = "desktop")]
     if let (Some(mut gpu_ref), Some(mut gpu)) = (
-        krui_renderer::WgpuRenderer::try_new(480, 400, GpuResourceLimits::default()),
-        krui_renderer::WgpuRenderer::try_new(480, 400, GpuResourceLimits::default()),
+        require_wgpu_renderer(480, 400, GpuResourceLimits::default()),
+        require_wgpu_renderer(480, 400, GpuResourceLimits::default()),
     ) {
         gpu_ref.set_glyph_raster_budget(u32::MAX);
         let _ = gpu_ref.render_scene(&scene);
@@ -659,14 +657,32 @@ fn s5_i2_i12_i15_compositor_anim_zero_turns_bit_exact_and_tap_stop() {
 }
 
 #[cfg(feature = "desktop")]
+fn require_wgpu_renderer(
+    width: u32,
+    height: u32,
+    limits: GpuResourceLimits,
+) -> Option<krui_renderer::WgpuRenderer> {
+    if let Some(gpu) = krui_renderer::WgpuRenderer::try_new(width, height, limits) {
+        return Some(gpu);
+    }
+    assert!(
+        std::env::var("KRUI_ALLOW_MISSING_WGPU").ok().as_deref() == Some("1"),
+        "wgpu adapter required (set KRUI_ALLOW_MISSING_WGPU=1 to opt out)"
+    );
+    None
+}
+
+#[cfg(feature = "desktop")]
 #[test]
 fn s7_wgpu_fused_damage_zero_redundant_binds_and_gpu_mipmaps() {
     use krui_ui_types::{DamageRect, DecodedImage, ImageSource};
 
     let _guard = COUNTER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut gpu) =
-        krui_renderer::WgpuRenderer::try_new(320, 240, GpuResourceLimits::default())
-    else {
+    let Some(mut gpu) = require_wgpu_renderer(320, 240, GpuResourceLimits::default()) else {
+        assert_eq!(
+            std::env::var("KRUI_ALLOW_MISSING_WGPU").ok().as_deref(),
+            Some("1")
+        );
         return;
     };
     gpu.shared_context().prewarm(gpu.target_format());

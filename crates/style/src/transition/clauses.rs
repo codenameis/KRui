@@ -171,20 +171,21 @@ impl TransitionSpec {
             out.push_clause(cl);
         }
         if clauses.len() > MAX_TRANSITION_CLAUSES {
-            for cl in &clauses[MAX_TRANSITION_CLAUSES..] {
-                out.mask.0 |= cl.mask.0;
-                out.layout_mask.0 |= cl.layout_mask.0;
-                out.duration_ms = out.duration_ms.max(cl.duration_ms);
-                out.delay_ms = out.delay_ms.max(cl.delay_ms);
-                out.curve = cl.curve;
-            }
-            out.extra =
+            let extra =
                 TransitionExtraClauses::from_vec(clauses[MAX_TRANSITION_CLAUSES..].to_vec());
-            out.clause_count = if out.extra.is_empty() {
-                MAX_TRANSITION_CLAUSES as u8
+            if !extra.is_empty() {
+                for cl in &clauses[MAX_TRANSITION_CLAUSES..] {
+                    out.mask.0 |= cl.mask.0;
+                    out.layout_mask.0 |= cl.layout_mask.0;
+                    out.duration_ms = out.duration_ms.max(cl.duration_ms);
+                    out.delay_ms = out.delay_ms.max(cl.delay_ms);
+                    out.curve = cl.curve;
+                }
+                out.extra = extra;
+                out.clause_count = clauses.len().min(u8::MAX as usize) as u8;
             } else {
-                clauses.len().min(u8::MAX as usize) as u8
-            };
+                out.clause_count = MAX_TRANSITION_CLAUSES as u8;
+            }
         }
         out.explicit_props = true;
         out

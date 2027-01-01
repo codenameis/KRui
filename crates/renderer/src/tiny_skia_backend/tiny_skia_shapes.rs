@@ -304,11 +304,14 @@ fn try_fill_sharp_rect_skia(
     true
 }
 
-fn has_stacked_gradients_skia(a: &StyledBoxSkiaArgs) -> bool {
-    usize::from(a.background_gradient.is_some())
+fn has_overlapping_box_layers_skia(a: &StyledBoxSkiaArgs) -> bool {
+    let count = usize::from(a.background_color.a > 0)
+        + usize::from(a.background_gradient.is_some())
         + usize::from(a.radial_gradient.is_some())
         + usize::from(a.conic_gradient.is_some())
-        >= 2
+        + usize::from(a.border_width > 0.0 && a.border_color.a > 0)
+        + usize::from(a.box_shadow.is_some_and(|s| s.inset && s.color.a > 0));
+    count >= 2
 }
 
 fn paint_box_surface_group_skia(
@@ -373,7 +376,7 @@ fn try_paint_stacked_gradient_group_skia(
     a: &StyledBoxSkiaArgs,
     skia_tx: tiny_skia::Transform,
 ) -> bool {
-    if !(a.opacity < 0.999 && has_stacked_gradients_skia(a)) {
+    if !(a.opacity < 0.999 && has_overlapping_box_layers_skia(a)) {
         return false;
     }
     let vp = (pixmap.width(), pixmap.height());
@@ -431,7 +434,8 @@ pub(super) fn paint_styled_box_surfaces_skia(
     a: &StyledBoxSkiaArgs,
 ) {
     let skia_tx = to_skia_transform(a.scaled_transform);
-    if try_fill_sharp_rect_skia(pixmap, mask, a, skia_tx) {
+    let needs_group_opacity = a.opacity < 0.999 && has_overlapping_box_layers_skia(a);
+    if !needs_group_opacity && try_fill_sharp_rect_skia(pixmap, mask, a, skia_tx) {
         if a.border_width > 0.0 && a.border_color.a > 0 {
             fill_inset_border_skia(
                 pixmap,
@@ -477,8 +481,6 @@ pub(super) fn paint_styled_box_surfaces_skia(
         (a.opacity, a.scaled_transform, mask),
     );
 }
-
-pub(super) mod canvas_dispatch;
 
 #[cfg(test)]
 mod tests {

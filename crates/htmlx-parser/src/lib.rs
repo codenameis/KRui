@@ -171,7 +171,10 @@ fn parse_htmlx_inner(
         .collect();
     let [single] = significant.as_slice() else {
         let span = significant.first().map_or_else(
-            || lines.span(0, src.len().min(1)),
+            || {
+                let end = src.chars().next().map_or(0, char::len_utf8);
+                lines.span(0, end)
+            },
             |n| match n {
                 RawNode::Element { span, .. } | RawNode::Text { span, .. } => *span,
             },

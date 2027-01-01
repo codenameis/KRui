@@ -36,6 +36,7 @@ pub(crate) struct NodeMeta {
     pub(crate) static_classes: Vec<String>,
     pub(crate) dynamic_classes: Vec<(u64, Vec<String>)>,
     pub(crate) alive: Rc<std::cell::Cell<bool>>,
+    pub(crate) listeners: HashMap<crate::backend::DomEventKind, crate::backend::ListenerId>,
 }
 
 impl Default for NodeMeta {
@@ -51,6 +52,7 @@ impl Default for NodeMeta {
             static_classes: Vec::new(),
             dynamic_classes: Vec::new(),
             alive: Rc::new(std::cell::Cell::new(true)),
+            listeners: HashMap::new(),
         }
     }
 }
@@ -224,5 +226,5 @@ impl WebDomTree {
     }
 }
 
-mod dom_ops;
-pub(crate) use dom_ops::{reconcile_order_op_locked, record_created_node_locked};
+mod mutations;
+pub(crate) use mutations::{reconcile_order_op_locked, record_created_node_locked};

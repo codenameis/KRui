@@ -8,6 +8,29 @@ use krui_ui_types::{
 use std::rc::Rc;
 
 impl WebDomTree {
+    fn rebind_listener(&mut self, id: DomNodeId, kind: DomEventKind, cb: DomEventCallback) {
+        let mut inner = self.inner.borrow_mut();
+        let pair_kind = match kind {
+            DomEventKind::Click => Some(DomEventKind::ClickStop),
+            DomEventKind::ClickStop => Some(DomEventKind::Click),
+            DomEventKind::ContextMenu => Some(DomEventKind::ContextMenuPrevent),
+            DomEventKind::ContextMenuPrevent => Some(DomEventKind::ContextMenu),
+            _ => None,
+        };
+        let prev = inner.nodes.get_mut(&id).and_then(|meta| {
+            let old = meta.listeners.remove(&kind);
+            let old_pair = pair_kind.and_then(|pk| meta.listeners.remove(&pk));
+            (old, old_pair).0.or(old_pair)
+        });
+        if let Some(old_lid) = prev {
+            inner.backend.remove_event_listener(id, old_lid);
+        }
+        let lid = inner.backend.add_event_listener(id, kind, cb);
+        if let Some(meta) = inner.nodes.get_mut(&id) {
+            meta.listeners.insert(kind, lid);
+        }
+    }
+
     /// Attaches a `click` handler on `id`.
     pub fn set_on_click(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
         self.set_on_click_with_stop(id, false, handler);
@@ -25,16 +48,12 @@ impl WebDomTree {
         } else {
             DomEventKind::Click
         };
-        self.inner.borrow_mut().backend.add_event_listener(
-            id,
-            kind,
-            DomEventCallback::Notify(Rc::new(handler)),
-        );
+        self.rebind_listener(id, kind, DomEventCallback::Notify(Rc::new(handler)));
     }
 
     /// Attaches an IME-guarded `input` handler on `id`.
     pub fn set_on_input(&mut self, id: DomNodeId, handler: impl Fn(String) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::Input,
             DomEventCallback::Text(Rc::new(handler)),
@@ -43,7 +62,7 @@ impl WebDomTree {
 
     /// Attaches a `change` handler on `id`.
     pub fn set_on_change(&mut self, id: DomNodeId, handler: impl Fn(String) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::Change,
             DomEventCallback::Text(Rc::new(handler)),
@@ -52,7 +71,7 @@ impl WebDomTree {
 
     /// Attaches a `keydown` handler on `id`.
     pub fn set_on_keydown(&mut self, id: DomNodeId, handler: impl Fn(String) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::KeyDown,
             DomEventCallback::Text(Rc::new(handler)),
@@ -61,7 +80,7 @@ impl WebDomTree {
 
     /// Attaches a typed `keydown` handler (`KeyEvent`) on `id`.
     pub fn set_on_keydown_event(&mut self, id: DomNodeId, handler: impl Fn(KeyEvent) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::KeyDown,
             DomEventCallback::Key(Rc::new(handler)),
@@ -70,7 +89,7 @@ impl WebDomTree {
 
     /// Attaches a typed `keyup` handler (`KeyEvent`) on `id`.
     pub fn set_on_keyup_event(&mut self, id: DomNodeId, handler: impl Fn(KeyEvent) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::KeyUp,
             DomEventCallback::Key(Rc::new(handler)),
@@ -79,7 +98,7 @@ impl WebDomTree {
 
     /// Attaches a `pointerdown` handler on `id`.
     pub fn set_on_pointer_down(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::PointerDown,
             DomEventCallback::Pointer(Rc::new(handler)),
@@ -88,7 +107,7 @@ impl WebDomTree {
 
     /// Attaches a `pointermove` handler on `id`.
     pub fn set_on_pointer_move(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::PointerMove,
             DomEventCallback::Pointer(Rc::new(handler)),
@@ -97,7 +116,7 @@ impl WebDomTree {
 
     /// Attaches a `pointerup` handler on `id`.
     pub fn set_on_pointer_up(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::PointerUp,
             DomEventCallback::Pointer(Rc::new(handler)),
@@ -110,7 +129,7 @@ impl WebDomTree {
         id: DomNodeId,
         handler: impl Fn(PointerEvent) + 'static,
     ) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::PointerCancel,
             DomEventCallback::Pointer(Rc::new(handler)),
@@ -119,7 +138,7 @@ impl WebDomTree {
 
     /// Attaches a `dblclick` handler on `id`.
     pub fn set_on_dblclick(&mut self, id: DomNodeId, handler: impl Fn(PointerEvent) + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::DblClick,
             DomEventCallback::Pointer(Rc::new(handler)),
@@ -138,16 +157,12 @@ impl WebDomTree {
         } else {
             DomEventKind::ContextMenu
         };
-        self.inner.borrow_mut().backend.add_event_listener(
-            id,
-            kind,
-            DomEventCallback::Pointer(Rc::new(handler)),
-        );
+        self.rebind_listener(id, kind, DomEventCallback::Pointer(Rc::new(handler)));
     }
 
     /// Attaches a `wheel` handler on `id`.
     pub fn set_on_wheel(&mut self, id: DomNodeId, handler: impl Fn(WheelEvent) -> bool + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::Wheel,
             DomEventCallback::Wheel(Rc::new(handler)),
@@ -156,7 +171,7 @@ impl WebDomTree {
 
     /// Attaches a `focus` handler on `id`.
     pub fn set_on_focus(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::Focus,
             DomEventCallback::Notify(Rc::new(handler)),
@@ -165,7 +180,7 @@ impl WebDomTree {
 
     /// Attaches a `blur` handler on `id`.
     pub fn set_on_blur(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::Blur,
             DomEventCallback::Notify(Rc::new(handler)),
@@ -174,7 +189,7 @@ impl WebDomTree {
 
     /// Attaches a `<form>` `submit` handler on `id`.
     pub fn set_on_submit(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::Submit,
             DomEventCallback::Notify(Rc::new(handler)),
@@ -183,7 +198,7 @@ impl WebDomTree {
 
     /// Attaches a `<form>` `reset` handler on `id`.
     pub fn set_on_reset(&mut self, id: DomNodeId, handler: impl Fn() + 'static) {
-        self.inner.borrow_mut().backend.add_event_listener(
+        self.rebind_listener(
             id,
             DomEventKind::Reset,
             DomEventCallback::Notify(Rc::new(handler)),

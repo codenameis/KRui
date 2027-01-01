@@ -109,7 +109,7 @@ impl Scope {
     /// Registers a one-shot cleanup callback executed automatically when this `Scope` disposes.
     pub fn on_cleanup(self, cb: impl FnOnce() + 'static) {
         let cell = RefCell::new(Some(Box::new(cb) as Box<dyn FnOnce()>));
-        register_scope_cleanup(self.id, None, move || {
+        register_scope_cleanup(self.id, move || {
             if let Some(f) = cell.borrow_mut().take() {
                 f();
             }

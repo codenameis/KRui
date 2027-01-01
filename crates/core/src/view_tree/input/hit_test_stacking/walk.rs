@@ -38,9 +38,11 @@ fn push_hit_sc_entry(
         z_index: n.style.layout.z_index,
         env,
     };
-    if n.style.layout.has_z_index && entry.z_index < 0 {
+    let z_applies =
+        n.style.layout.position != krui_style::PositionMode::Static || env.parent_is_flex_or_grid;
+    if z_applies && n.style.layout.has_z_index && entry.z_index < 0 {
         parts.neg.push(entry);
-    } else if n.style.layout.has_z_index && entry.z_index > 0 {
+    } else if z_applies && n.style.layout.has_z_index && entry.z_index > 0 {
         parts.pos.push(entry);
     } else {
         parts.zero_pos.push(HitStep5::Sc(entry));

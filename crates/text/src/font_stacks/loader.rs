@@ -19,6 +19,7 @@ use swash::scale::ScaleContext;
 pub(super) const MAX_MISSING_CHAR_CACHE: usize = 1_024;
 pub(super) const MAX_SWASH_RASTERIZE_OPS_BEFORE_RESET: u32 = 4_096;
 pub(super) const REMAINING_SYSTEM_FONTS_TOKEN: &str = "*";
+#[cfg(feature = "system-fonts")]
 pub(super) const MAX_DEFERRED_FONT_FILES_PER_STEP: usize = 4;
 
 const FLAG_MISSING_OVERFLOWED: u8 = 1 << 0;
@@ -52,14 +53,24 @@ impl DeferredEpochTracker {
     }
 
     #[cfg(feature = "system-fonts")]
-    fn needs_epoch_bump(&self, new_faces: &[(cosmic_text::fontdb::ID, Vec<String>)]) -> bool {
+    pub(super) fn needs_epoch_bump(
+        &self,
+        new_faces: &[(cosmic_text::fontdb::ID, Vec<String>)],
+    ) -> bool {
         (self.flags != 0)
             || new_faces
                 .iter()
                 .any(|(_, fams)| fams.iter().any(|f| self.failed_families.contains(f)))
     }
 
-    fn reset_flags(&mut self) {
+    pub(super) fn remove_failed_family(&mut self, low: &str) {
+        #[cfg(feature = "system-fonts")]
+        self.failed_families.remove(low);
+        #[cfg(not(feature = "system-fonts"))]
+        let _ = low;
+    }
+
+    pub(super) fn reset_flags(&mut self) {
         self.flags = 0;
     }
 
@@ -260,6 +271,7 @@ impl FontContext {
             resolved_stacks,
             face_meta_cache: HashMap::new(),
             custom_faces: Vec::new(),
+            pending_font_face_rules: Vec::new(),
             system_families,
             cmap_cache: HashMap::new(),
             font_face_epoch: 0,
@@ -314,50 +326,10 @@ impl FontContext {
         })
     }
 
-    fn bump_font_face_epoch(&mut self, force_shared: bool) {
+    pub(super) fn bump_font_face_epoch(&mut self, force_shared: bool) {
         self.font_face_epoch = self.font_face_epoch.wrapping_add(1);
         if self.is_shared || force_shared {
             SHARED_FONT_FACE_EPOCH.fetch_add(1, Ordering::Release);
-        }
-    }
-
-    #[cfg(feature = "system-fonts")]
-    fn finalize_deferred_family_load(&mut self, prev_faces: &HashSet<cosmic_text::fontdb::ID>) {
-        let new_faces: Vec<(cosmic_text::fontdb::ID, Vec<String>)> = self
-            .font_system
-            .db()
-            .faces()
-            .filter(|f| !prev_faces.contains(&f.id))
-            .map(|f| {
-                let fams = f
-                    .families
-                    .iter()
-                    .map(|(n, _)| n.to_ascii_lowercase())
-                    .collect();
-                (f.id, fams)
-            })
-            .collect();
-        let missing_snapshot: Vec<char> = self.missing_chars.iter().copied().collect();
-        let resolved_missing = !missing_snapshot.is_empty()
-            && new_faces.iter().any(|(fid, _)| {
-                missing_snapshot
-                    .iter()
-                    .any(|&ch| self.face_covers_char(*fid, ch))
-            });
-        if self.epoch_tracker.needs_epoch_bump(&new_faces) || resolved_missing {
-            self.missing_chars.clear();
-            self.epoch_tracker.reset_flags();
-            for (_, fams) in &new_faces {
-                for f in fams {
-                    self.epoch_tracker.failed_families.remove(f);
-                }
-            }
-            self.bump_font_face_epoch(false);
-        } else if !self.remaining_system_fonts_loaded
-            && !self.deferred_font_paths.is_empty()
-            && missing_snapshot.iter().any(|c| !c.is_ascii())
-        {
-            self.queue_cold_family(REMAINING_SYSTEM_FONTS_TOKEN);
         }
     }
 
@@ -435,7 +407,8 @@ impl FontContext {
                 if added {
                     crate::hot_path_counters::record_font_load();
                     self.system_families = index_system_families(&self.font_system);
-                    self.finalize_deferred_family_load(&prev_faces);
+                    let replayed = self.replay_pending_font_face_rules();
+                    self.finalize_deferred_family_load(&prev_faces, replayed);
                     return true;
                 }
             }
@@ -485,6 +458,7 @@ impl FontContext {
             let added = self.font_system.db().faces().count() > before_faces;
             if added {
                 self.system_families = index_system_families(&self.font_system);
+                let _ = self.replay_pending_font_face_rules();
                 self.bump_font_face_epoch(false);
             }
             if self.deferred_font_paths.is_empty() {
@@ -552,6 +526,7 @@ impl FontContext {
             &mut self.custom_faces,
             rules,
         );
+        self.retain_unresolved_font_face_rules(rules);
         if changed {
             self.missing_chars.clear();
             self.epoch_tracker.reset_flags();

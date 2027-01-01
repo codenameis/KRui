@@ -325,9 +325,11 @@ fn visit_child_paint_node(
             z_index: n.style.layout.z_index,
             env: node_env,
         };
-        if n.style.layout.has_z_index && entry.z_index < 0 {
+        let z_applies =
+            n.style.layout.position != PositionMode::Static || env.parent_is_flex_or_grid;
+        if z_applies && n.style.layout.has_z_index && entry.z_index < 0 {
             parts.neg_contexts.push(entry);
-        } else if n.style.layout.has_z_index && entry.z_index > 0 {
+        } else if z_applies && n.style.layout.has_z_index && entry.z_index > 0 {
             parts.pos_contexts.push(entry);
         } else {
             parts

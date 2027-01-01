@@ -115,6 +115,9 @@ pub(super) fn rasterize_single_cosmic_run(
         let eb = (base_b + g.end).min(text.len());
         let (cs, ce) = (byte_to_char[sb], byte_to_char[eb]);
         (sc, ec) = (sc.min(cs), ec.max(ce));
+        if ce > cs + 1 {
+            out.cluster_spans.push((cs as u32, ce as u32));
+        }
         let span = GlyphCharOffsetSpan {
             gx: adj_x,
             gw: adj_w,
@@ -159,6 +162,7 @@ pub(super) fn rasterize_single_cosmic_run(
         line_width: line_w,
         start_char: sc,
         end_char: ec,
+        is_rtl: paragraph_base_is_rtl(text.get(base_b..).unwrap_or(text), cfg.direction),
     });
     (line_origin_x, glyph_advances)
 }

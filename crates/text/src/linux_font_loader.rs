@@ -78,13 +78,13 @@ fn collect_font_files_recursive(
         let path = entry.path();
         if ft.is_dir() {
             collect_font_files_recursive(&path, depth + 1, core, remaining);
-        } else if ft.is_file() {
-            if let Some(is_core) = is_core_linux_font_file(&path) {
-                if is_core {
-                    core.push(path);
-                } else {
-                    remaining.push(path);
-                }
+        } else if ft.is_file()
+            && let Some(is_core) = is_core_linux_font_file(&path)
+        {
+            if is_core {
+                core.push(path);
+            } else {
+                remaining.push(path);
             }
         }
     }

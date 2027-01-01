@@ -181,7 +181,7 @@ fn find_readout_containing(native: &mut ShowcaseNativeApp<'_>, needle: &str) -> 
         .map(str::to_string)
 }
 
-fn run_page5_hover_and_bar_clicks(scale: f32) {
+fn run_page5_hover_and_bar_clicks(scale: f32) -> usize {
     let app = ShowcaseApp::new();
     let mut native = NativeApp::<MainPage, ShowcaseApp, &ShowcaseApp>::builder(&app).build();
     native.resize(Size::new(1280.0 * scale, 800.0 * scale), scale);
@@ -279,11 +279,12 @@ fn run_page5_hover_and_bar_clicks(scale: f32) {
         native.commit(Timestamp::from_millis(ts), &mut commit);
     }
 
-    exercise_page5_3d_card(&mut native, &mut commit, ts, scale);
+    let count = exercise_page5_3d_card(&mut native, &mut commit, ts, scale);
     assert!(
         native.core().tree().take_style_diagnostics().is_empty(),
         "Page 5 must not emit style diagnostics (scale={scale})"
     );
+    count
 }
 
 fn exercise_page5_3d_card(
@@ -291,7 +292,7 @@ fn exercise_page5_3d_card(
     commit: &mut FrameCommit,
     mut ts: u64,
     scale: f32,
-) {
+) -> usize {
     // Scroll down until Card 3's 3D toolbar and stage are well inside the 800px viewport.
     for _ in 0..4 {
         let needs_scroll = find_button_bounds(native, "Top-Down").is_some_and(|b| b.y > 260.0);
@@ -329,12 +330,13 @@ fn exercise_page5_3d_card(
         cam_before, cam_after,
         "dragging Page 5 3D chart must update camera status (scale={scale})"
     );
+    1
 }
 
 #[test]
 fn desktop_page5_unified_hover_tooltip_and_accurate_bar_clicks() {
-    run_page5_hover_and_bar_clicks(1.0);
-    run_page5_hover_and_bar_clicks(1.5);
+    let checked = run_page5_hover_and_bar_clicks(1.0) + run_page5_hover_and_bar_clicks(1.5);
+    assert_eq!(checked, 2);
 }
 
 #[test]

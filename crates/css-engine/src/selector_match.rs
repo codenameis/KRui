@@ -1,7 +1,7 @@
 //! Right-to-left CSS selector matcher with Bloom ancestor pruning, `:has()`, `:nth-child`, and `@scope`.
 
 mod cache;
-mod dom_ops;
+mod dom_queries;
 mod pseudos;
 
 pub(crate) use cache::MatchCache;
@@ -10,7 +10,7 @@ use crate::PseudoElementKind;
 use crate::atoms::AtomPool;
 use crate::dom::DomArena;
 use crate::selector_parse::{Combinator, ComplexSelector, CompoundSelector, SelectorList};
-use dom_ops::{element_parent, prev_element_sibling};
+use dom_queries::{element_parent, prev_element_sibling};
 use pseudos::{matches_attr, matches_pseudo};
 
 /// Active `@scope (<start>) [to (<limit>)]` frame protecting a rule.

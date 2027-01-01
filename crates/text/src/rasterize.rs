@@ -157,6 +157,7 @@ pub(crate) fn shape_cosmic_runs_inner(
         char_line_indices: vec![0; char_count + 1],
         lines: Vec::new(),
         glyphs: Vec::new(),
+        cluster_spans: Vec::new(),
         measured_width: 0.0,
         measured_height: 0.0,
     };
@@ -279,7 +280,8 @@ fn layout_and_ellipsis_run(
         out,
     );
     if rasterize_glyphs {
-        let is_rtl = paragraph_base_is_rtl(input.text, req.cfg.direction);
+        let para_slice = input.text.get(req.base_b..).unwrap_or(input.text);
+        let is_rtl = paragraph_base_is_rtl(para_slice, req.cfg.direction);
         maybe_apply_line_ellipsis(
             ctx,
             input.spans,
@@ -344,6 +346,7 @@ fn finalize_cosmic_runs(
             line_width: 0.0,
             start_char: char_count,
             end_char: char_count,
+            is_rtl: req.cfg.direction == krui_style::TextDirection::Rtl,
         });
         out.measured_height = out.measured_height.max(req.cur_y + lbox.line_height);
         if char_count < out.char_x_offsets.len() {

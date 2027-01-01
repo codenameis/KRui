@@ -55,7 +55,8 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
         "krui-ua-baseline",
         &krui_web::ua_css::build_ua_stylesheet(true),
     );
-    let mut driver = UiTurnDriver::<V, Ctx>::new(runtime);
+    let mut driver = UiTurnDriver::<V, Ctx>::new(runtime)
+        .with_non_quiescent_policy(ui::NonQuiescentCommitPolicy::CommitPartial);
     let mut bridge =
         WebDomTreeBridge::with_waker(&mut tree, driver.event_queue(), driver.runtime().ui_waker());
     driver.mount_with_bridge(&mut bridge, &ctx);
@@ -78,9 +79,10 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
                 );
                 // [Domain Why]: Strict single-rAF phase order (`I11`):
                 // (1) UI turn diff -> (2) single DOM batch flush -> (3) dirty/token canvases.
-                let _ = driver.flush_turn_with_bridge(&mut bridge, ctx);
+                let did_turn = driver.flush_turn_with_bridge(&mut bridge, ctx)
+                    || driver.last_flush_hit_emit_cap();
                 let _ = tree.flush_dom_batch();
-                if tree.flush_dirty_canvases() || tree.has_pending_dom_batch() {
+                if did_turn || tree.flush_dirty_canvases() || tree.has_pending_dom_batch() {
                     schedule_browser_raf_turn();
                 }
             }

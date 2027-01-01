@@ -9,7 +9,7 @@ use crate::custom_props::{
 };
 use crate::prop_layout::apply_layout_prop;
 use crate::prop_paint::apply_paint_prop;
-use crate::prop_text::apply_text_prop;
+use crate::prop_text::{FontInheritCtx, apply_text_prop};
 use crate::rule_index::RawKeyframesRule;
 use krui_style::{
     ColorScheme, Edges, InsetEdges, KeyframeStop, KeyframesDef, LayoutPatchOp, LayoutStyle,
@@ -76,7 +76,7 @@ pub(crate) fn compile_keyframes_def(
             let applied_ok = apply_text_prop(
                 &decl.name,
                 trimmed,
-                ctx.root_font_size,
+                FontInheritCtx::new(ctx.root_font_size, 400),
                 calc_ctx,
                 color_ctx,
                 &mut cur,

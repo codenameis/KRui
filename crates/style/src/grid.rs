@@ -353,9 +353,6 @@ impl PartialEq for GridTrackList {
         if self.0 == other.0 {
             return true;
         }
-        if (self.0 == 0) != (other.0 == 0) {
-            return false;
-        }
         self.with_tracks(|a| other.with_tracks(|b| eq_tracks(a, b)))
     }
 }
@@ -409,8 +406,8 @@ impl GridTrackList {
 
     /// Returns `true` when no explicit grid tracks are configured.
     #[inline]
-    pub const fn is_empty(&self) -> bool {
-        self.0 == 0
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 

@@ -13,6 +13,8 @@ pub(crate) use units::{
 };
 use units::{FINITE_INFINITY_PX, resolve_length_unit};
 
+const MAX_CALC_NESTING_DEPTH: usize = 64;
+
 /// Deferred layout math expression supporting mixed `px + %`, `min`, `max`, and `clamp`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum DeferredCalc {
@@ -101,7 +103,7 @@ pub(crate) fn parse_dim_value(raw: &str, ctx: CalcEvalCtx) -> Option<CssDimValue
         return Some(CssDimValue::None);
     }
     let mut parser = Parser::new(s);
-    let val = parse_math_or_token(&mut parser, ctx, UnitKind::Length)?;
+    let val = parse_math_or_token(&mut parser, ctx, UnitKind::Length, 0)?;
     if !parser.is_exhausted() {
         return None;
     }
@@ -131,7 +133,7 @@ pub(crate) fn parse_length_px(raw: &str, ctx: CalcEvalCtx) -> Option<f32> {
 /// Parses a CSS `<number>` or number-returning `calc()`/`min()`/`clamp()`/`infinity`.
 pub(crate) fn parse_number_expr(raw: &str, ctx: CalcEvalCtx) -> Option<f32> {
     let mut parser = Parser::new(raw.trim());
-    let val = parse_math_or_token(&mut parser, ctx, UnitKind::Length)?;
+    let val = parse_math_or_token(&mut parser, ctx, UnitKind::Length, 0)?;
     if !parser.is_exhausted() {
         return None;
     }
@@ -144,7 +146,7 @@ pub(crate) fn parse_number_expr(raw: &str, ctx: CalcEvalCtx) -> Option<f32> {
 /// Parses an angle (`deg`, `rad`, `grad`, `turn`, `0`, or angle math `calc`/`min`/`max`/`clamp`) in degrees.
 pub(crate) fn parse_angle_deg(raw: &str) -> Option<f32> {
     let mut parser = Parser::new(raw.trim());
-    let val = parse_math_or_token(&mut parser, CalcEvalCtx::default(), UnitKind::Angle)?;
+    let val = parse_math_or_token(&mut parser, CalcEvalCtx::default(), UnitKind::Angle, 0)?;
     if !parser.is_exhausted() {
         return None;
     }
@@ -192,7 +194,11 @@ fn parse_math_or_token<'i>(
     parser: &mut Parser<'i>,
     ctx: CalcEvalCtx,
     unit_kind: UnitKind,
+    depth: usize,
 ) -> Option<MathVal> {
+    if depth >= MAX_CALC_NESTING_DEPTH {
+        return None;
+    }
     let state = parser.state();
     match parser.next() {
         Ok(Token::Number { value, .. }) => Some(MathVal::Num(*value)),
@@ -211,7 +217,7 @@ fn parse_math_or_token<'i>(
             let fname = name.to_ascii_lowercase();
             parser
                 .parse_nested_block(|p| {
-                    parse_math_function(&fname, p, ctx, unit_kind)
+                    parse_math_function(&fname, p, ctx, unit_kind, depth + 1)
                         .ok_or_else(cssparser::ParseError::<()>::unexpected_token)
                 })
                 .ok()
@@ -228,18 +234,22 @@ fn parse_math_function<'i>(
     parser: &mut Parser<'i>,
     ctx: CalcEvalCtx,
     unit_kind: UnitKind,
+    depth: usize,
 ) -> Option<MathVal> {
+    if depth >= MAX_CALC_NESTING_DEPTH {
+        return None;
+    }
     match name {
         "calc" => {
-            let v = parse_add_sub(parser, ctx, unit_kind)?;
+            let v = parse_add_sub(parser, ctx, unit_kind, depth)?;
             parser.is_exhausted().then_some(v)
         }
         "min" | "max" => {
-            let args = parse_comma_expr_list(parser, ctx, unit_kind)?;
+            let args = parse_comma_expr_list(parser, ctx, unit_kind, depth)?;
             reduce_min_max(name == "min", args)
         }
         "clamp" => {
-            let args = parse_comma_expr_list(parser, ctx, unit_kind)?;
+            let args = parse_comma_expr_list(parser, ctx, unit_kind, depth)?;
             if args.len() != 3 {
                 return None;
             }
@@ -250,7 +260,7 @@ fn parse_math_function<'i>(
             reduce_clamp(lo, val, hi)
         }
         "abs" => {
-            let v = parse_add_sub(parser, ctx, unit_kind)?;
+            let v = parse_add_sub(parser, ctx, unit_kind, depth)?;
             if !parser.is_exhausted() {
                 return None;
             }
@@ -262,7 +272,7 @@ fn parse_math_function<'i>(
             }
         }
         "sign" => {
-            let v = parse_add_sub(parser, ctx, unit_kind)?;
+            let v = parse_add_sub(parser, ctx, unit_kind, depth)?;
             if !parser.is_exhausted() {
                 return None;
             }
@@ -293,10 +303,11 @@ fn parse_comma_expr_list<'i>(
     parser: &mut Parser<'i>,
     ctx: CalcEvalCtx,
     unit_kind: UnitKind,
+    depth: usize,
 ) -> Option<Vec<MathVal>> {
     let mut args = Vec::new();
     loop {
-        args.push(parse_add_sub(parser, ctx, unit_kind)?);
+        args.push(parse_add_sub(parser, ctx, unit_kind, depth)?);
         match parser.next() {
             Ok(Token::Comma) => continue,
             Err(_) => break,
@@ -310,17 +321,18 @@ fn parse_add_sub<'i>(
     parser: &mut Parser<'i>,
     ctx: CalcEvalCtx,
     unit_kind: UnitKind,
+    depth: usize,
 ) -> Option<MathVal> {
-    let mut lhs = parse_mul_div(parser, ctx, unit_kind)?;
+    let mut lhs = parse_mul_div(parser, ctx, unit_kind, depth)?;
     loop {
         let state = parser.state();
         match parser.next() {
             Ok(Token::Delim('+')) => {
-                let rhs = parse_mul_div(parser, ctx, unit_kind)?;
+                let rhs = parse_mul_div(parser, ctx, unit_kind, depth)?;
                 lhs = combine_add_sub(lhs, rhs, true)?;
             }
             Ok(Token::Delim('-')) => {
-                let rhs = parse_mul_div(parser, ctx, unit_kind)?;
+                let rhs = parse_mul_div(parser, ctx, unit_kind, depth)?;
                 lhs = combine_add_sub(lhs, rhs, false)?;
             }
             _ => {
@@ -336,17 +348,18 @@ fn parse_mul_div<'i>(
     parser: &mut Parser<'i>,
     ctx: CalcEvalCtx,
     unit_kind: UnitKind,
+    depth: usize,
 ) -> Option<MathVal> {
-    let mut lhs = parse_unary_factor(parser, ctx, unit_kind)?;
+    let mut lhs = parse_unary_factor(parser, ctx, unit_kind, depth)?;
     loop {
         let state = parser.state();
         match parser.next() {
             Ok(Token::Delim('*')) => {
-                let rhs = parse_unary_factor(parser, ctx, unit_kind)?;
+                let rhs = parse_unary_factor(parser, ctx, unit_kind, depth)?;
                 lhs = combine_mul(lhs, rhs)?;
             }
             Ok(Token::Delim('/')) => {
-                let rhs = parse_unary_factor(parser, ctx, unit_kind)?;
+                let rhs = parse_unary_factor(parser, ctx, unit_kind, depth)?;
                 lhs = combine_div(lhs, rhs)?;
             }
             _ => {
@@ -362,17 +375,21 @@ fn parse_unary_factor<'i>(
     parser: &mut Parser<'i>,
     ctx: CalcEvalCtx,
     unit_kind: UnitKind,
+    depth: usize,
 ) -> Option<MathVal> {
+    if depth >= MAX_CALC_NESTING_DEPTH {
+        return None;
+    }
     let state = parser.state();
     match parser.next() {
-        Ok(Token::Delim('+')) => parse_unary_factor(parser, ctx, unit_kind),
+        Ok(Token::Delim('+')) => parse_unary_factor(parser, ctx, unit_kind, depth + 1),
         Ok(Token::Delim('-')) => {
-            let v = parse_unary_factor(parser, ctx, unit_kind)?;
+            let v = parse_unary_factor(parser, ctx, unit_kind, depth + 1)?;
             Some(negate_val(v))
         }
         Ok(Token::ParenthesisBlock) => parser
             .parse_nested_block(|p| {
-                let inner = parse_add_sub(p, ctx, unit_kind)
+                let inner = parse_add_sub(p, ctx, unit_kind, depth + 1)
                     .ok_or_else(cssparser::ParseError::<()>::unexpected_token)?;
                 if !p.is_exhausted() {
                     return Err(cssparser::ParseError::unexpected_token());
@@ -389,7 +406,7 @@ fn parse_unary_factor<'i>(
         },
         _ => {
             parser.reset(&state);
-            parse_math_or_token(parser, ctx, unit_kind)
+            parse_math_or_token(parser, ctx, unit_kind, depth)
         }
     }
 }

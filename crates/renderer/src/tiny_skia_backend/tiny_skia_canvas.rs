@@ -7,12 +7,15 @@ use super::tiny_skia_batch::{
 };
 use super::tiny_skia_clip_cache::ClipMaskCache;
 use super::tiny_skia_prim::{
-    SkiaPaintCtx, build_skia_gradient_shader, build_skia_path, to_skia_transform,
+    SkiaPaintCtx, build_skia_gradient_shader, build_skia_path, build_skia_round_rect,
+    fill_skia_path, fill_skia_path_with_rule, stroke_skia_path_styled, to_skia_transform,
 };
-use super::tiny_skia_shapes::canvas_dispatch as d;
-use krui_style::Affine2;
-use krui_style::LayoutRect;
-use krui_ui_types::{CanvasCommand, CanvasFillRule, CanvasGradient};
+use krui_style::{Affine2, Color, LayoutRect};
+use krui_ui_types::{
+    CanvasCommand, CanvasFillRule, CanvasGradient, CanvasLineCap, CanvasLineJoin, PathSegment,
+};
+
+const MAX_CANVAS_CLIP_DEPTH: usize = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct SkiaCanvasTransform {
@@ -122,6 +125,10 @@ impl SkiaCanvasState<'_> {
         segments: &[krui_ui_types::PathSegment],
         fill_rule: CanvasFillRule,
     ) {
+        if self.pushed_clips.len() >= MAX_CANVAS_CLIP_DEPTH {
+            self.pushed_clips.push(PushedClipMask::Empty);
+            return;
+        }
         let prev = match self.pushed_clips.last() {
             Some(PushedClipMask::Empty) => {
                 self.pushed_clips.push(PushedClipMask::Empty);
@@ -156,7 +163,7 @@ fn dispatch_skia_cmd(s: &mut SkiaCanvasState<'_>, pm: &mut tiny_skia::Pixmap, cm
             h,
             radius: r,
             color,
-        } => s.draw(|c| d::draw_fill_rect(pm, (x, y, w, h, r), color, c)),
+        } => s.draw(|c| draw_fill_rect(pm, (x, y, w, h, r), color, c)),
         C::StrokeRect {
             x,
             y,
@@ -164,13 +171,13 @@ fn dispatch_skia_cmd(s: &mut SkiaCanvasState<'_>, pm: &mut tiny_skia::Pixmap, cm
             h,
             line_width: lw,
             color,
-        } => s.draw(|c| d::draw_stroke_rect(pm, (x, y, w, h), lw, color, c)),
+        } => s.draw(|c| draw_stroke_rect(pm, (x, y, w, h), lw, color, c)),
         C::FillCircle {
             cx,
             cy,
             radius: r,
             color,
-        } => s.draw(|c| d::draw_fill_circle(pm, (cx, cy, r), color, c)),
+        } => s.draw(|c| draw_fill_circle(pm, (cx, cy, r), color, c)),
         C::StrokeLine {
             x1,
             y1,
@@ -179,19 +186,19 @@ fn dispatch_skia_cmd(s: &mut SkiaCanvasState<'_>, pm: &mut tiny_skia::Pixmap, cm
             line_width: lw,
             line_cap: cap,
             color,
-        } => s.draw(|c| d::draw_stroke_line(pm, (x1, y1, x2, y2), (lw, cap), color, c)),
+        } => s.draw(|c| draw_stroke_line(pm, (x1, y1, x2, y2), (lw, cap), color, c)),
         C::FillPath {
             segments: ref sg,
             fill_rule: fr,
             color,
-        } => s.draw(|c| d::draw_fill_path(pm, sg, fr, color, c)),
+        } => s.draw(|c| draw_fill_path(pm, sg, fr, color, c)),
         C::StrokePath {
             segments: ref sg,
             line_width: lw,
             line_cap: cap,
             line_join: jn,
             color,
-        } => s.draw(|c| d::draw_stroke_path(pm, sg, (lw, cap, jn), color, c)),
+        } => s.draw(|c| draw_stroke_path(pm, sg, (lw, cap, jn), color, c)),
         C::FillGradient {
             segments: ref sg,
             fill_rule: fr,
@@ -247,22 +254,112 @@ fn intersect_skia_path_mask(
     fill_rule: CanvasFillRule,
     skia_tx: tiny_skia::Transform,
 ) -> Option<tiny_skia::Mask> {
-    let mut next = match prev_mask {
-        Some(m) => m.clone(),
+    let path = build_skia_path(segments)?;
+    let next = match prev_mask {
+        Some(m) => {
+            let mut cloned = m.clone();
+            cloned.intersect_path(&path, to_skia_rule(fill_rule), true, skia_tx);
+            cloned
+        }
         None => {
             let mut m = tiny_skia::Mask::new(w, h)?;
             m.clear();
-            if let Some(path) = build_skia_path(segments) {
-                m.fill_path(&path, to_skia_rule(fill_rule), true, skia_tx);
-            }
-            return Some(m);
+            m.fill_path(&path, to_skia_rule(fill_rule), true, skia_tx);
+            m
         }
     };
-    match build_skia_path(segments) {
-        Some(path) => next.intersect_path(&path, to_skia_rule(fill_rule), true, skia_tx),
-        None => next.clear(),
-    }
     Some(next)
+}
+
+fn draw_fill_rect(
+    pm: &mut tiny_skia::Pixmap,
+    (x, y, w, h, radius): (f32, f32, f32, f32, f32),
+    color: Color,
+    c: SkiaPaintCtx<'_>,
+) {
+    if w > 0.0
+        && h > 0.0
+        && let Some(p) = build_skia_round_rect(x, y, w, h, radius)
+    {
+        fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
+    }
+}
+
+fn draw_stroke_rect(
+    pm: &mut tiny_skia::Pixmap,
+    (x, y, w, h): (f32, f32, f32, f32),
+    line_width: f32,
+    color: Color,
+    c: SkiaPaintCtx<'_>,
+) {
+    if w > 0.0
+        && h > 0.0
+        && line_width > 0.0
+        && let Some(r) = tiny_skia::Rect::from_xywh(x, y, w, h)
+    {
+        let p = tiny_skia::PathBuilder::from_rect(r);
+        let style = (
+            color,
+            line_width,
+            CanvasLineCap::Butt,
+            CanvasLineJoin::Miter,
+        );
+        stroke_skia_path_styled(pm, &p, style, c);
+    }
+}
+
+fn draw_fill_circle(
+    pm: &mut tiny_skia::Pixmap,
+    (cx, cy, radius): (f32, f32, f32),
+    color: Color,
+    c: SkiaPaintCtx<'_>,
+) {
+    if radius > 0.0
+        && let Some(p) = tiny_skia::PathBuilder::from_circle(cx, cy, radius)
+    {
+        fill_skia_path(pm, &p, color, c.opacity, c.tx, c.mask);
+    }
+}
+
+fn draw_stroke_line(
+    pm: &mut tiny_skia::Pixmap,
+    (x1, y1, x2, y2): (f32, f32, f32, f32),
+    (line_width, line_cap): (f32, CanvasLineCap),
+    color: Color,
+    c: SkiaPaintCtx<'_>,
+) {
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x1, y1);
+    pb.line_to(x2, y2);
+    if let Some(p) = pb.finish() {
+        let style = (color, line_width, line_cap, CanvasLineJoin::Miter);
+        stroke_skia_path_styled(pm, &p, style, c);
+    }
+}
+
+fn draw_fill_path(
+    pm: &mut tiny_skia::Pixmap,
+    segments: &[PathSegment],
+    fill_rule: CanvasFillRule,
+    color: Color,
+    c: SkiaPaintCtx<'_>,
+) {
+    if let Some(p) = build_skia_path(segments) {
+        fill_skia_path_with_rule(pm, &p, color, to_skia_rule(fill_rule), c);
+    }
+}
+
+fn draw_stroke_path(
+    pm: &mut tiny_skia::Pixmap,
+    segments: &[PathSegment],
+    (line_width, line_cap, line_join): (f32, CanvasLineCap, CanvasLineJoin),
+    color: Color,
+    c: SkiaPaintCtx<'_>,
+) {
+    if let Some(p) = build_skia_path(segments) {
+        let style = (color, line_width, line_cap, line_join);
+        stroke_skia_path_styled(pm, &p, style, c);
+    }
 }
 
 fn fill_grad_skia(

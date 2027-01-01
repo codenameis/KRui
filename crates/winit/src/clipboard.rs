@@ -77,6 +77,18 @@ fn should_respawn_worker(current_gen: u64, dead_gen: u64, has_sender: bool) -> b
 
 static CLIPBOARD_WORKER: Mutex<(u64, Option<SyncSender<ClipboardReq>>)> = Mutex::new((0, None));
 
+fn drain_overflow(os_cb: &mut Option<arboard::Clipboard>, last_applied_seq: &mut u64) {
+    while let Some((text, seq)) = lock_clipboard_state().overflow.take() {
+        if should_apply_seq(*last_applied_seq, seq) {
+            apply_os_clipboard_set(os_cb, text, seq);
+            *last_applied_seq = seq;
+        } else {
+            let mut st = lock_clipboard_state();
+            finish_stale_skip(&mut st);
+        }
+    }
+}
+
 fn spawn_clipboard_worker() -> Option<SyncSender<ClipboardReq>> {
     let (tx, rx) = mpsc::sync_channel::<ClipboardReq>(CLIPBOARD_QUEUE_CAPACITY);
     let spawned = std::thread::Builder::new()
@@ -96,20 +108,13 @@ fn spawn_clipboard_worker() -> Option<SyncSender<ClipboardReq>> {
                         }
                     }
                     ClipboardReq::Get(reply_tx) => {
+                        drain_overflow(&mut os_cb, &mut last_applied_seq);
                         let res = ensure_clipboard(&mut os_cb).and_then(|c| c.get_text().ok());
                         drop(reply_tx.try_send(res));
                     }
                     ClipboardReq::WakeOverflow => {}
                 }
-                while let Some((text, seq)) = lock_clipboard_state().overflow.take() {
-                    if should_apply_seq(last_applied_seq, seq) {
-                        apply_os_clipboard_set(&mut os_cb, text, seq);
-                        last_applied_seq = seq;
-                    } else {
-                        let mut st = lock_clipboard_state();
-                        finish_stale_skip(&mut st);
-                    }
-                }
+                drain_overflow(&mut os_cb, &mut last_applied_seq);
             }
         });
     spawned.ok().map(|_| tx)
@@ -238,10 +243,14 @@ pub fn set_clipboard_text(text: &str) {
             drop(st);
             drop(send_clipboard_req_with_respawn(ClipboardReq::WakeOverflow));
         }
+        Err(mpsc::TrySendError::Disconnected(ClipboardReq::Set { text, seq })) => {
+            let mut st = lock_clipboard_state();
+            let _ = store_overflow_if_newer(&mut st.overflow, text, seq);
+        }
         Err(_) => {
             let mut st = lock_clipboard_state();
             if st.seq == seq {
-                st.failed_os = FailedOsState::None;
+                st.failed_os = FailedOsState::Unreadable;
             }
         }
     }

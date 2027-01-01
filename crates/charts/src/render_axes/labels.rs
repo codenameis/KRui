@@ -241,7 +241,7 @@ pub(super) fn draw_reference_line(
     };
     if layout.orientation.is_horizontal() {
         let px = ax.scale.to_px(rl.value, ax.y_range);
-        if px < pane.plot.x || px > pane.plot.x + pane.plot.width {
+        if !px.is_finite() || !(pane.plot.x..=pane.plot.x + pane.plot.width).contains(&px) {
             return;
         }
         apply_line_dash(ctx, rl.dash);
@@ -270,7 +270,7 @@ pub(super) fn draw_reference_line(
         return;
     }
     let py = ax.scale.to_px(rl.value, ax.y_range);
-    if py < pane.plot.y || py > pane.plot.y + pane.plot.height {
+    if !py.is_finite() || !(pane.plot.y..=pane.plot.y + pane.plot.height).contains(&py) {
         return;
     }
     apply_line_dash(ctx, rl.dash);
@@ -324,7 +324,9 @@ pub(super) fn draw_event_marker(
     let Some((pane, ax)) = layout.pane_axis(em.pane, em.y_axis) else {
         return;
     };
-    if em.x < layout.x_domain.min() || em.x > layout.x_domain.max() {
+    if !(em.x.is_finite() && em.y.is_finite())
+        || !(layout.x_domain.min()..=layout.x_domain.max()).contains(&em.x)
+    {
         return;
     }
     let dom_px = layout
@@ -336,10 +338,10 @@ pub(super) fn draw_event_marker(
     } else {
         (dom_px, val_px)
     };
-    if px < pane.plot.x
-        || px > pane.plot.x + pane.plot.width
-        || py < pane.plot.y
-        || py > pane.plot.y + pane.plot.height
+    if !(px.is_finite()
+        && py.is_finite()
+        && (pane.plot.x..=pane.plot.x + pane.plot.width).contains(&px)
+        && (pane.plot.y..=pane.plot.y + pane.plot.height).contains(&py))
     {
         return;
     }

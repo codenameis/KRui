@@ -123,7 +123,7 @@ impl Default for ScopedViewer3dState {
             Rc::clone(&bridge),
             dirty_rev,
             CITY3D_TEX_ID,
-            Arc::new(ShowcaseRuntimeFlags::new(use_gpu)),
+            chart_bridge::shared_runtime(use_gpu),
         );
         let data_draw = build_city_cpu_draw(Rc::clone(&bridge), dirty_rev);
         Self {
@@ -196,12 +196,23 @@ fn build_city_cpu_draw(bridge: Rc<RefCell<CityBridgeState>>, dirty_rev: Signal<u
                 theme_idx,
                 is_dark,
             };
-            if let Some(img) = rasterize_city_cpu(&mesh, &cam, size, opts) {
-                *slot = Some((key, img));
+            let prev = if let Some(img) = rasterize_city_cpu(&mesh, &cam, size, opts) {
+                slot.replace((key, img))
+            } else {
+                None
+            };
+            let draw_img = slot.as_ref().map(|(_, img)| img.clone());
+            drop(slot);
+            drop(prev);
+            if let Some(img) = draw_img {
+                ctx.draw_image(img, 0.0, 0.0, size.width, size.height);
             }
+            return;
         }
-        if let Some((_, img)) = slot.as_ref() {
-            ctx.draw_image(img.clone(), 0.0, 0.0, size.width, size.height);
+        let draw_img = slot.as_ref().map(|(_, img)| img.clone());
+        drop(slot);
+        if let Some(img) = draw_img {
+            ctx.draw_image(img, 0.0, 0.0, size.width, size.height);
         }
     })
 }

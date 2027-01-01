@@ -292,7 +292,7 @@ fn apply_preserved_direction(
         let _ = crate::prop_text::apply_text_prop(
             "direction",
             val,
-            krui_style::DEFAULT_FONT_SIZE_PX,
+            crate::prop_text::FontInheritCtx::new(krui_style::DEFAULT_FONT_SIZE_PX, 400),
             crate::calc_expr::CalcEvalCtx::default(),
             crate::color_parse::ColorCtx::default(),
             style,

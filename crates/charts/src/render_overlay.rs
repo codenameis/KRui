@@ -244,6 +244,9 @@ fn draw_horizontal_crosshair_badges(
 }
 
 fn format_domain_badge(spec: &ChartSpec, x_value: f64) -> String {
+    if !x_value.is_finite() {
+        return "—".to_string();
+    }
     let idx = x_value.round() as isize;
     if idx >= 0
         && let Some(cat) = spec.x_categories.get(idx as usize)
@@ -254,6 +257,9 @@ fn format_domain_badge(spec: &ChartSpec, x_value: f64) -> String {
 }
 
 fn format_axis_badge(spec: &ChartSpec, scale: Scale, suffix: &str, val: f64) -> String {
+    if !val.is_finite() {
+        return "—".to_string();
+    }
     if !spec.y_categories.is_empty() {
         let idx = val.round() as isize;
         if idx >= 0

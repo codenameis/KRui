@@ -5,6 +5,15 @@ use krui_style::{Mat4, compute_projective_quad, inverse_project_point};
 
 #[inline]
 fn sample_bilinear_pm(data: &[u8], sw: i32, sh: i32, fx: f32, fy: f32) -> [f32; 4] {
+    if !fx.is_finite()
+        || !fy.is_finite()
+        || fx < -1.0
+        || fy < -1.0
+        || fx >= sw as f32
+        || fy >= sh as f32
+    {
+        return [0.0; 4];
+    }
     let x0 = fx.floor() as i32;
     let y0 = fy.floor() as i32;
     let tx = (fx - x0 as f32).clamp(0.0, 1.0);

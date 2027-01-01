@@ -1,11 +1,13 @@
 //! Core shaped paragraph, line metric, inline span, and rasterized glyph data structures.
 
-use crate::ime_geometry::line_range_segments;
 use krui_style::{
     Color, FontFamilyStack, FontVariationList, LineHeight, OverflowWrapMode, TextAlign,
     TextBoxEdge, TextBoxTrim, TextDirection, TextStyle, WhiteSpaceMode, WordBreakMode,
 };
 use std::sync::{Arc, OnceLock};
+
+pub(crate) const MAX_NOTDEF_MASK_DIM: u32 = 4_096;
+const MIN_LINE_SEGMENT_WIDTH_PX: f32 = 2.0;
 
 /// Sanitized rich-text span ready for `cosmic-text` `AttrsList` paragraph construction.
 pub(crate) struct SanitizedRichSpan {
@@ -72,6 +74,7 @@ pub(crate) struct ShapedRunsOutput {
     pub(crate) char_line_indices: Vec<usize>,
     pub(crate) lines: Vec<TextLineMetrics>,
     pub(crate) glyphs: Vec<RasterizedGlyph>,
+    pub(crate) cluster_spans: Vec<(u32, u32)>,
     pub(crate) measured_width: f32,
     pub(crate) measured_height: f32,
 }
@@ -93,7 +96,10 @@ pub struct DeferredGlyphDesc {
 
 /// Builds a hollow 1px rectangle mask (`w x h`) for `.notdef` (`glyph_id == 0`) or fallback glyphs.
 pub fn build_hollow_notdef_mask(w: u32, h: u32) -> Arc<[u8]> {
-    let (w, h) = (w.clamp(3, 4096), h.clamp(4, 4096));
+    let (w, h) = (
+        w.clamp(3, MAX_NOTDEF_MASK_DIM),
+        h.clamp(4, MAX_NOTDEF_MASK_DIM),
+    );
     let mut mask = vec![0_u8; (w as usize) * (h as usize)];
     for y in 0..h {
         for x in 0..w {
@@ -174,6 +180,8 @@ pub struct TextLineMetrics {
     pub start_char: usize,
     /// Exclusive ending `char` index on this line.
     pub end_char: usize,
+    /// `true` when this line's base direction is right-to-left.
+    pub is_rtl: bool,
 }
 
 /// Result of shaping and measuring a text paragraph, including per-character X offsets and
@@ -233,6 +241,7 @@ impl ShapedTextLayout {
                 line_width: self.measured_width,
                 start_char: 0,
                 end_char: self.char_x_offsets.len().saturating_sub(1),
+                is_rtl: self.has_rtl,
             })
     }
 
@@ -293,4 +302,90 @@ impl ShapedTextLayout {
             .map(|(_, x, y, w, h)| (x, y, w, h))
             .collect()
     }
+}
+
+pub(crate) fn line_range_segments(
+    layout: &ShapedTextLayout,
+    start_char: usize,
+    end_char: usize,
+) -> Vec<(usize, f32, f32, f32, f32)> {
+    let (s, e) = (start_char.min(end_char), start_char.max(end_char));
+    if s == e || layout.char_x_offsets.is_empty() {
+        return Vec::new();
+    }
+    let max_idx = layout.char_x_offsets.len() - 1;
+    let (s, e) = (s.min(max_idx), e.min(max_idx));
+    if s == e {
+        return Vec::new();
+    }
+    if layout.lines.is_empty() {
+        let (mut x_min, mut x_max) = (layout.char_x_offsets[s], layout.char_x_offsets[s]);
+        for &x in &layout.char_x_offsets[s..=e] {
+            x_min = x_min.min(x);
+            x_max = x_max.max(x);
+        }
+        return vec![(
+            0,
+            x_min,
+            0.0,
+            (x_max - x_min).max(MIN_LINE_SEGMENT_WIDTH_PX),
+            layout.measured_height,
+        )];
+    }
+
+    let mut out = Vec::new();
+    for line in layout.lines.iter() {
+        if let Some(seg) = single_line_range_segment(layout, line, s, e, max_idx) {
+            out.push(seg);
+        }
+    }
+    out
+}
+
+fn single_line_range_segment(
+    layout: &ShapedTextLayout,
+    line: &TextLineMetrics,
+    s: usize,
+    e: usize,
+    max_idx: usize,
+) -> Option<(usize, f32, f32, f32, f32)> {
+    let ls = s.max(line.start_char).min(max_idx);
+    let le = e.min(line.end_char).min(max_idx);
+    if ls >= le {
+        return None;
+    }
+    let line_start_idx = line.start_char.min(max_idx);
+    let line_anchor_x =
+        if layout.char_line_indices.get(line_start_idx).copied() == Some(line.line_index) {
+            layout.char_x_offsets[line_start_idx]
+        } else {
+            0.0
+        };
+
+    let (mut x_min, mut x_max) = (f32::INFINITY, f32::NEG_INFINITY);
+    for idx in ls..=le {
+        if layout.char_line_indices.get(idx).copied() == Some(line.line_index) {
+            let x = layout.char_x_offsets[idx];
+            (x_min, x_max) = (x_min.min(x), x_max.max(x));
+        } else if idx == le && idx == line.end_char {
+            // [Domain Why]: On RTL lines `char_x_offsets[start_char]` anchors the visual right edge,
+            // so the logical end edge lies leftward at `line_anchor_x - line.line_width`.
+            let end_edge = if line.is_rtl {
+                (line_anchor_x - line.line_width).max(0.0)
+            } else {
+                line_anchor_x + line.line_width
+            };
+            (x_min, x_max) = (x_min.min(end_edge), x_max.max(end_edge));
+        } else if idx == ls {
+            let x = layout.char_x_offsets[idx];
+            (x_min, x_max) = (x_min.min(x), x_max.max(x));
+        }
+    }
+    (x_min.is_finite() && x_max.is_finite()).then_some((
+        line.line_index,
+        x_min,
+        line.line_top,
+        (x_max - x_min).max(MIN_LINE_SEGMENT_WIDTH_PX),
+        line.line_height,
+    ))
 }

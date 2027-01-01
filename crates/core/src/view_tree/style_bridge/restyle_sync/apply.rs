@@ -305,7 +305,9 @@ fn finish_stylo_damage_transitions(inner: &mut ViewTreeInner, spec: FinishTransi
         is_initial || (is_bulk && is_node_offscreen_for_bulk_transition(inner, spec.vid));
     if snap_transition {
         inner.dom.sparse_mut().active_transitions.remove(&spec.vid);
-        sync_semantic_visibility(inner, spec.vid);
+        if spec.dmg != StyleDamage::Relayout {
+            sync_semantic_visibility(inner, spec.vid);
+        }
         if has_stylo_paint {
             sync_node_css_animations(inner, spec.vid, spec.next_anims);
         }

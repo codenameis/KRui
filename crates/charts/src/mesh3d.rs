@@ -192,13 +192,24 @@ fn build_surface_into(
     if nx < 2 || nz < 2 {
         return;
     }
-    let span = (v_max - v_min).max(1e-9);
+    let raw_span = v_max - v_min;
+    let use_half = !raw_span.is_finite();
+    let span = if use_half {
+        (v_max * 0.5 - v_min * 0.5).max(1e-9)
+    } else {
+        raw_span.max(1e-9)
+    };
     let total = nx * nz;
     scratch.heights_buf.resize(total, 0.0);
     for (i, h) in scratch.heights_buf.iter_mut().enumerate() {
         let val = s.y_values().get(i).copied().unwrap_or(v_min);
-        *h = if val.is_finite() {
-            ((val - v_min) / span).clamp(0.0, 1.0) as f32
+        let norm = if use_half {
+            (val * 0.5 - v_min * 0.5) / span
+        } else {
+            (val - v_min) / span
+        };
+        *h = if val.is_finite() && norm.is_finite() {
+            norm.clamp(0.0, 1.0) as f32
         } else {
             0.0
         };

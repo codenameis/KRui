@@ -191,6 +191,15 @@ pub(crate) fn scan_module_deps(
             }
             visit::visit_item(self, item);
         }
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            if m.content.is_some() {
+                self.super_depth_to_dir += 1;
+                visit::visit_item_mod(self, m);
+                self.super_depth_to_dir -= 1;
+            } else {
+                visit::visit_item_mod(self, m);
+            }
+        }
         fn visit_path(&mut self, path: &'ast syn::Path) {
             let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
             self.record(&segs);
@@ -301,8 +310,10 @@ fn is_forbidden_sans_io_path(segs: &[String]) -> Option<String> {
                 "spawn" | "Builder" | "sleep" | "scope" | "park_timeout" | "sleep_ms",
                 ..
             ]
-            | ["std", "time", "Instant" | "SystemTime", "now", ..]
-            | ["Instant" | "SystemTime", "now", ..]
+            | ["std", "time", "Instant", "now", ..]
+            | ["Instant", "now", ..]
+            | ["std", "time", "SystemTime", ..]
+            | ["SystemTime", ..]
     );
     bad.then(|| segs.join("::"))
 }
@@ -358,6 +369,19 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
             if let Item::Use(u) = item {
                 let (mut cur, mut expanded) = (Vec::new(), Vec::new());
                 expand_use_tree(&u.tree, &mut cur, &mut expanded);
+                let mut globs = Vec::new();
+                collect_use_globs(&u.tree, &mut Vec::new(), &mut globs);
+                for g in globs {
+                    let resolved = resolve_with_aliases(&g, &self.aliases);
+                    let rs: Vec<&str> = resolved.iter().map(String::as_str).collect();
+                    if matches!(rs.as_slice(), ["std"] | ["std", "thread"] | ["std", "time"]) {
+                        self.violations.push(format!(
+                            "{}: forbidden Sans-IO glob use `{}::*`",
+                            self.label,
+                            resolved.join("::")
+                        ));
+                    }
+                }
                 for (path, alias) in expanded {
                     let resolved = resolve_with_aliases(&path, &self.aliases);
                     if let Some(bad) = is_forbidden_sans_io_path(&resolved) {
@@ -419,6 +443,23 @@ pub(crate) fn scan_sans_io_file(label: &str, src: &str, skip_system_fonts: bool)
     };
     s.visit_file(&ast);
     s.violations
+}
+
+fn collect_use_globs(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+    match tree {
+        UseTree::Path(p) => {
+            prefix.push(p.ident.to_string());
+            collect_use_globs(&p.tree, prefix, out);
+            prefix.pop();
+        }
+        UseTree::Glob(_) => out.push(prefix.clone()),
+        UseTree::Group(g) => {
+            for item in &g.items {
+                collect_use_globs(item, prefix, out);
+            }
+        }
+        UseTree::Name(_) | UseTree::Rename(_) => {}
+    }
 }
 
 pub(crate) fn scan_env_only_file(label: &str, src: &str) -> Vec<String> {

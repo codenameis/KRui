@@ -5,7 +5,6 @@ mod batch;
 mod commands;
 mod dash;
 mod draw;
-mod draw_batch;
 mod paint;
 mod primitives;
 
@@ -13,8 +12,9 @@ pub use self::batch::{
     BatchMarker, BatchRect, BatchSegment, CanvasMarkerShape, CanvasStrokePaint, apply_color_alpha,
 };
 pub use self::commands::CanvasCommand;
+pub(crate) use self::paint::rect_to_path_segments;
 pub use self::paint::{CanvasGradient, CanvasGradientStop, CanvasTextAlign};
-use self::paint::{CanvasState, rect_to_path_segments, scale_color_alpha};
+use self::paint::{CanvasState, scale_color_alpha};
 pub use self::primitives::{
     CanvasFillRule, CanvasLineCap, CanvasLineJoin, CanvasRedrawMode, PathSegment, RedrawToken, Size,
 };
@@ -77,9 +77,9 @@ where
 pub struct CanvasContext2D {
     width: f32,
     height: f32,
-    pub(crate) current_path: Vec<PathSegment>,
-    pub(crate) commands: Vec<CanvasCommand>,
-    pub(crate) state: CanvasState,
+    current_path: Vec<PathSegment>,
+    commands: Vec<CanvasCommand>,
+    state: CanvasState,
     state_stack: Vec<CanvasState>,
     emitted_transform: Affine2,
 }
@@ -117,7 +117,7 @@ impl CanvasContext2D {
         }
     }
 
-    pub(crate) fn sync_transform(&mut self) {
+    fn sync_transform(&mut self) {
         if self.emitted_transform != self.state.transform {
             self.commands
                 .push(CanvasCommand::SetTransform(self.state.transform));
@@ -125,7 +125,7 @@ impl CanvasContext2D {
         }
     }
 
-    pub(crate) fn effective_color(&self, color: Color) -> Color {
+    fn effective_color(&self, color: Color) -> Color {
         if (self.state.global_alpha - 1.0).abs() <= 1e-5 {
             color
         } else {

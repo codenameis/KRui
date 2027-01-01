@@ -173,7 +173,9 @@ fn visit_direct_child(
             StackingNodeRole::for_child(env.parent_is_flex_or_grid),
         )
     {
-        if n.style.layout.has_z_index && n.style.layout.z_index > 0 {
+        let z_applies =
+            n.style.layout.position != PositionMode::Static || env.parent_is_flex_or_grid;
+        if z_applies && n.style.layout.has_z_index && n.style.layout.z_index > 0 {
             queues.pos.push((nid, n.style.layout.z_index, node_env));
         } else {
             queues.zero_pos.push((nid, node_env, true));
@@ -282,8 +284,11 @@ fn try_transparent_wrapper_passthrough(
         };
         visit_direct_child(inner, cid, child_env, queues, scene, emit_inflow);
     }
-    if emit_inflow && let Some(node) = inner.node_mut(nid) {
-        node.set_subtree_paint_dirty(false);
+    if emit_inflow {
+        inner.dirty.remove_cached_node(nid);
+        if let Some(node) = inner.node_mut(nid) {
+            node.set_subtree_paint_dirty(false);
+        }
     }
     true
 }

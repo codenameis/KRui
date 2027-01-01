@@ -56,6 +56,7 @@ impl PanelBridgeServer {
         }
         let mut cmds = Vec::new();
         for client in &mut self.clients {
+            let _ = client.flush_tx();
             cmds.extend(client.drain_commands());
         }
         self.clients.retain(|c| !c.is_closed());

@@ -91,30 +91,6 @@ impl<T> BoundedSliceInterner<T> {
         None
     }
 
-    #[cfg(test)]
-    pub(crate) fn intern_with(
-        &mut self,
-        items: Vec<T>,
-        key_hash: u64,
-        eq_fn: impl Fn(&[T], &[T]) -> bool,
-    ) -> Option<u32> {
-        if let Some(hit) = self.find_existing(&items, key_hash, &eq_fn) {
-            return Some(hit);
-        }
-        if self.slots.len() >= self.max_slots {
-            return None;
-        }
-        let slot_idx = self.slots.len();
-        self.slots.push(InternEntry {
-            data: Arc::from(items),
-            generation: 1,
-            key_hash,
-        });
-        let id = (1_u32 << 16) | (slot_idx as u32);
-        self.buckets.entry(key_hash).or_default().push(id);
-        Some(id)
-    }
-
     pub(crate) fn intern_evicting_with(
         &mut self,
         items: Vec<T>,
@@ -157,11 +133,6 @@ impl<T> BoundedSliceInterner<T> {
         let new_id = ((next_gen as u32) << 16) | (slot_idx as u32);
         self.buckets.entry(key_hash).or_default().push(new_id);
         Some(new_id)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.slots.len()
     }
 }
 
@@ -328,8 +299,40 @@ impl CalcLenRef {
         }
         stack.pop().filter(|v| v.is_finite()).unwrap_or(0.0)
     }
+}
 
-    #[cfg(test)]
+#[cfg(test)]
+impl<T> BoundedSliceInterner<T> {
+    fn intern_with(
+        &mut self,
+        items: Vec<T>,
+        key_hash: u64,
+        eq_fn: impl Fn(&[T], &[T]) -> bool,
+    ) -> Option<u32> {
+        if let Some(hit) = self.find_existing(&items, key_hash, &eq_fn) {
+            return Some(hit);
+        }
+        if self.slots.len() >= self.max_slots {
+            return None;
+        }
+        let slot_idx = self.slots.len();
+        self.slots.push(InternEntry {
+            data: Arc::from(items),
+            generation: 1,
+            key_hash,
+        });
+        let id = (1_u32 << 16) | (slot_idx as u32);
+        self.buckets.entry(key_hash).or_default().push(id);
+        Some(id)
+    }
+
+    fn len(&self) -> usize {
+        self.slots.len()
+    }
+}
+
+#[cfg(test)]
+impl CalcLenRef {
     pub(crate) fn store_len() -> usize {
         calc_len_store().read().ok().map_or(0, |s| s.len())
     }

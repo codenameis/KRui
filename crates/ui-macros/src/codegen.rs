@@ -566,7 +566,7 @@ fn emit_create_fields(spec: &ComponentSpec) -> Vec<TokenStream> {
                     #fname: <__Ctx as ::ui::__private::Provide<#service_ty>>::provide(__ctx)
                 },
                 FieldRole::Job { slot_id } => quote! {
-                    #fname: ::ui::__private::Job::__new_bound(__owner_id, #slot_id, __runtime.clone())
+                    #fname: ::ui::__private::Job::<Self>::__new_bound(__owner_id, #slot_id, __runtime.clone())
                 },
                 FieldRole::NodeRef => quote! { #fname: ::ui::NodeRef::default() },
                 FieldRole::StylesheetSlot => quote! { #fname: ::std::default::Default::default() },
@@ -574,6 +574,11 @@ fn emit_create_fields(spec: &ComponentSpec) -> Vec<TokenStream> {
             }
         })
         .collect()
+}
+
+pub(super) fn parse_ident(raw: &str, span: proc_macro2::Span) -> syn::Result<syn::Ident> {
+    syn::parse_str::<syn::Ident>(raw)
+        .map_err(|_| syn::Error::new(span, format!("invalid Rust identifier `{raw}` in `.htmlx`")))
 }
 
 fn emit_self_job_arms(spec: &ComponentSpec) -> Vec<TokenStream> {

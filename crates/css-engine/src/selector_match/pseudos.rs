@@ -1,6 +1,6 @@
 //! Attribute, pseudo-class, `:nth-child`, and `:has()` matching helpers.
 
-use super::dom_ops::{
+use super::dom_queries::{
     count_type_siblings, is_node_empty, matches_an_plus_b, next_element_sibling,
     prev_element_sibling, resolved_dir_is_rtl, visit_children, visit_descendants,
     visit_following_siblings,

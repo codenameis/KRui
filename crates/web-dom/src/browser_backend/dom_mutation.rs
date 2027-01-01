@@ -76,6 +76,22 @@ impl DomBackend for BrowserDomBackend {
         let Some(parent_node) = self.parent_node(parent).cloned() else {
             return;
         };
+        let old_parent = self.nodes.get(&child).and_then(|e| e.parent);
+        if let Some(op) = old_parent
+            && old_parent != parent
+            && let Some(old_entry) = self.nodes.get_mut(&op)
+        {
+            old_entry.children.retain(|&c| c != child);
+        }
+        if let Some(c_entry) = self.nodes.get_mut(&child) {
+            c_entry.parent = parent;
+        }
+        if let Some(pid) = parent
+            && let Some(p_entry) = self.nodes.get_mut(&pid)
+        {
+            p_entry.children.retain(|&c| c != child);
+            p_entry.children.push(child);
+        }
         self.run_or_defer(move || {
             drop(parent_node.append_child(&child_node));
         });
@@ -109,6 +125,21 @@ impl DomBackend for BrowserDomBackend {
             }
             cursor = cur.parent_node();
         }
+        let old_parent = self.nodes.get(&child).and_then(|e| e.parent);
+        if let Some(op) = old_parent
+            && let Some(old_entry) = self.nodes.get_mut(&op)
+        {
+            old_entry.children.retain(|&c| c != child);
+        }
+        if let Some(c_entry) = self.nodes.get_mut(&child) {
+            c_entry.parent = parent;
+        }
+        if let Some(pid) = parent
+            && let Some(p_entry) = self.nodes.get_mut(&pid)
+        {
+            p_entry.children.retain(|&c| c != child);
+            p_entry.children.push(child);
+        }
         self.run_or_defer(move || {
             drop(parent_node.insert_before(&child_node, Some(&anchor_node)));
         });
@@ -116,20 +147,39 @@ impl DomBackend for BrowserDomBackend {
     }
 
     fn remove_node(&mut self, id: DomNodeId) {
-        self.svg_fetch.borrow_mut().remove_node(id);
-        let Some(mut entry) = self.nodes.remove(&id) else {
-            return;
-        };
-        self.run_or_defer(move || {
-            entry.listeners.clear();
-            entry.canvas = None;
-            if let Some(parent) = entry.node.parent_node() {
-                drop(parent.remove_child(&entry.node));
+        let old_parent = self.nodes.get(&id).and_then(|e| e.parent);
+        if let Some(op) = old_parent
+            && let Some(p_entry) = self.nodes.get_mut(&op)
+        {
+            p_entry.children.retain(|&c| c != id);
+        }
+        let mut stack = vec![id];
+        let mut removed = Vec::new();
+        {
+            let mut fetch = self.svg_fetch.borrow_mut();
+            while let Some(cur) = stack.pop() {
+                fetch.remove_node(cur);
+                if let Some(mut entry) = self.nodes.remove(&cur) {
+                    stack.append(&mut entry.children);
+                    removed.push((cur == id, entry));
+                }
             }
-            if let Some(slot) = entry.blob_url.take()
-                && let Some(u) = slot.borrow_mut().take()
-            {
-                drop(web_sys::Url::revoke_object_url(&u));
+        }
+        if removed.is_empty() {
+            return;
+        }
+        self.run_or_defer(move || {
+            for (is_root, mut entry) in removed {
+                entry.listeners.clear();
+                entry.canvas = None;
+                if is_root && let Some(parent) = entry.node.parent_node() {
+                    drop(parent.remove_child(&entry.node));
+                }
+                if let Some(slot) = entry.blob_url.take()
+                    && let Some(u) = slot.borrow_mut().take()
+                {
+                    drop(web_sys::Url::revoke_object_url(&u));
+                }
             }
         });
     }
@@ -140,6 +190,8 @@ impl DomBackend for BrowserDomBackend {
             return;
         };
         let listeners = std::mem::take(&mut entry.listeners);
+        entry.has_base_ime_tracker = false;
+        entry.ime = None;
         let canvas = entry.canvas.take();
         if listeners.is_empty() && canvas.is_none() {
             return;
@@ -399,6 +451,7 @@ impl DomBackend for BrowserDomBackend {
         let key = key.to_string();
         let bytes = bytes.to_vec();
         let style_elements = Rc::clone(&self.style_elements);
+        let managed_style_elements = Rc::clone(&self.managed_style_elements);
         let font_blob_urls = Rc::clone(&self.font_blob_urls);
         self.run_or_defer(move || {
             if font_blob_urls.borrow().contains_key(&key) {
@@ -406,6 +459,14 @@ impl DomBackend for BrowserDomBackend {
             }
             if let Some(url) = super::create_blob_url(mime, &bytes) {
                 for style_el in style_elements.borrow().iter() {
+                    if let Some(css) = style_el.text_content() {
+                        let updated = replace_inline_asset_token(&css, &key, &url);
+                        if updated != css {
+                            style_el.set_text_content(Some(&updated));
+                        }
+                    }
+                }
+                for style_el in managed_style_elements.borrow().values() {
                     if let Some(css) = style_el.text_content() {
                         let updated = replace_inline_asset_token(&css, &key, &url);
                         if updated != css {

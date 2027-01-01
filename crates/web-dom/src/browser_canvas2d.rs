@@ -1,11 +1,11 @@
 //! Browser HTML5 `<canvas>` 2D renderer executing [`CanvasDraw`] + `ResizeObserver`.
 
 mod batch;
-mod draw_ops;
+mod draw;
 pub(crate) mod paint_style;
 
 use crate::canvas_stream::{CanvasStreamBuf, StreamEncodeStatus};
-use draw_ops::{
+use draw::{
     DecodedRgbaDraw, apply_affine, clip_with_rule, draw_decoded_rgba, draw_fill_circle,
     draw_fill_path, draw_fill_rect, draw_stroke_line, draw_stroke_path, draw_stroke_rect,
     draw_text, fill_gradient, replay_segments,

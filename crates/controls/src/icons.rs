@@ -21,24 +21,35 @@ pub trait IconPack: Send + Sync + std::fmt::Debug {
 
 /// Replaces the process-wide active [`IconPack`] used by `<ui-icon>` and `<ui-button>`.
 pub fn set_active_icon_pack(pack: Arc<dyn IconPack>) {
-    if let Ok(mut guard) = ACTIVE_ICON_PACK.write() {
-        *guard = Some(pack);
-    }
+    let prev = {
+        let mut guard = ACTIVE_ICON_PACK
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.replace(pack)
+    };
+    ACTIVE_ICON_PACK.clear_poison();
+    drop(prev);
 }
 
 /// Restores the default built-in [`MaterialSymbolsPack`].
 pub fn reset_active_icon_pack() {
-    if let Ok(mut guard) = ACTIVE_ICON_PACK.write() {
-        *guard = None;
-    }
+    let prev = {
+        let mut guard = ACTIVE_ICON_PACK
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.take()
+    };
+    ACTIVE_ICON_PACK.clear_poison();
+    drop(prev);
 }
 
 /// Returns the currently active [`IconPack`], defaulting to [`MaterialSymbolsPack`].
 #[must_use]
 pub fn active_icon_pack() -> Arc<dyn IconPack> {
-    if let Ok(guard) = ACTIVE_ICON_PACK.read()
-        && let Some(pack) = guard.as_ref()
-    {
+    let guard = ACTIVE_ICON_PACK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(pack) = guard.as_ref() {
         return Arc::clone(pack);
     }
     Arc::new(MaterialSymbolsPack)
@@ -254,8 +265,8 @@ impl CustomSvgIconPack {
         } else {
             trimmed.to_owned()
         };
-        self.entries
-            .insert(name.into().trim().to_ascii_lowercase(), src);
+        let key = normalize_semantic_alias(&name.into());
+        self.entries.insert(key, src);
         self
     }
 

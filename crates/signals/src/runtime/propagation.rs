@@ -9,7 +9,7 @@ use crate::arena::{
 use std::rc::Rc;
 
 pub(crate) const EFFECT_TOPO_DEPTH: u32 = 1_000_000;
-const MAX_FLUSH_ITERATIONS: usize = 10_000;
+const MAX_SUBSCRIBER_REENTRIES_PER_FLUSH: u32 = 64;
 
 impl ReactiveRuntime {
     /// Marks direct `Computed` subscribers `Dirty`, transitive downstream `Computed`s `Check`,
@@ -173,15 +173,9 @@ pub(crate) fn flush_pending_subscribers() {
     let _guard = BatchDepthGuard {
         flush_on_zero: false,
     };
-    let mut iterations = 0_usize;
+    let mut run_counts: std::collections::HashMap<SubscriberId, u32> =
+        std::collections::HashMap::new();
     loop {
-        if iterations >= MAX_FLUSH_ITERATIONS {
-            RUNTIME.with(|rt| {
-                rt.borrow_mut().pending_subscribers.clear();
-            });
-            break;
-        }
-        iterations += 1;
         let next = RUNTIME.with(|rt| {
             let mut rt_mut = rt.borrow_mut();
             let sub_id = rt_mut.pending_subscribers.pop_first()?.1;
@@ -194,10 +188,17 @@ pub(crate) fn flush_pending_subscribers() {
         let Some((sub_id, maybe_kind, maybe_cb)) = next else {
             break;
         };
+        if maybe_kind.is_some() {
+            let count = run_counts.entry(sub_id).or_insert(0);
+            if *count >= MAX_SUBSCRIBER_REENTRIES_PER_FLUSH {
+                continue;
+            }
+            *count += 1;
+        }
         match maybe_kind {
             Some(SubscriberKind::ImmediateEffect) => {
                 if let Some(cb) = maybe_cb {
-                    run_effect_tracking(sub_id, || cb());
+                    let _ = run_effect_tracking_if_alive(sub_id, || cb());
                 }
             }
             Some(SubscriberKind::DeferredEffect) => {
@@ -241,9 +242,10 @@ pub(crate) fn run_computed_tracking<R>(sub_id: SubscriberId, cb: impl FnOnce() -
     cb()
 }
 
-/// Runs an `Effect` closure with dynamic dependency re-tracking and a lazy per-run child `Scope`.
-pub(crate) fn run_effect_tracking<R>(sub_id: SubscriberId, cb: impl FnOnce() -> R) -> R {
-    let maybe_lazy_scope = RUNTIME.with(|rt| {
+fn prepare_effect_run(sub_id: SubscriberId) -> Option<ScopeStackEntry> {
+    // [Domain Why]: Dispose previous run scope and drain deferred drops BEFORE pushing
+    // TrackingFrame so teardown reads never subscribe and teardown panics cannot wedge the stack.
+    let owner_scope = RUNTIME.with(|rt| {
         let mut rt_mut = rt.borrow_mut();
         rt_mut.clear_subscriber_dependencies(sub_id);
         let (owner_scope, prev_run_scope) = rt_mut
@@ -252,12 +254,17 @@ pub(crate) fn run_effect_tracking<R>(sub_id: SubscriberId, cb: impl FnOnce() -> 
             .filter(|s| s.alive && s.generation == sub_id.generation)
             .map(|s| (s.owner_scope, s.run_scope.take()))
             .unwrap_or((ScopeId::ROOT, None));
-
         if let Some(old_scope) = prev_run_scope {
             rt_mut.dispose_scope_recursive(old_scope);
         }
-
-        let alive = rt_mut.is_subscriber_alive(sub_id);
+        owner_scope
+    });
+    drain_deferred_drops();
+    RUNTIME.with(|rt| {
+        let mut rt_mut = rt.borrow_mut();
+        if !rt_mut.is_subscriber_alive(sub_id) {
+            return None;
+        }
         let run_id = rt_mut.next_run_id;
         let next_run = run_id.wrapping_add(1);
         rt_mut.next_run_id = if next_run == 0 { 1 } else { next_run };
@@ -270,20 +277,34 @@ pub(crate) fn run_effect_tracking<R>(sub_id: SubscriberId, cb: impl FnOnce() -> 
             had_nested: false,
         });
         rt_mut.effect_executions += 1;
-        alive.then_some(ScopeStackEntry::LazyEffectRun {
+        Some(ScopeStackEntry::LazyEffectRun {
             sub_id,
             owner_scope,
         })
-    });
-    drain_deferred_drops();
+    })
+}
+
+/// Runs an `Effect` closure only if `sub_id` remains alive after previous-run cleanup.
+pub(crate) fn run_effect_tracking_if_alive<R>(
+    sub_id: SubscriberId,
+    cb: impl FnOnce() -> R,
+) -> Option<R> {
+    let lazy_entry = prepare_effect_run(sub_id)?;
     let _track_guard = TrackingFrameGuard;
-    if let Some(lazy_entry) = maybe_lazy_scope {
-        RUNTIME.with(|rt| rt.borrow_mut().scope_stack.push(lazy_entry));
-        let _scope_guard = ScopeStackGuard;
-        cb()
-    } else {
-        cb()
-    }
+    RUNTIME.with(|rt| rt.borrow_mut().scope_stack.push(lazy_entry));
+    let _scope_guard = ScopeStackGuard;
+    Some(cb())
+}
+
+/// Runs an `Effect` closure with dynamic dependency re-tracking and a lazy per-run child `Scope`.
+pub(crate) fn run_effect_tracking<R>(sub_id: SubscriberId, cb: impl FnOnce() -> R) -> R {
+    let Some(lazy_entry) = prepare_effect_run(sub_id) else {
+        return cb();
+    };
+    let _track_guard = TrackingFrameGuard;
+    RUNTIME.with(|rt| rt.borrow_mut().scope_stack.push(lazy_entry));
+    let _scope_guard = ScopeStackGuard;
+    cb()
 }
 
 pub(crate) fn allocate_subscriber_slot(depth: u32, kind: SubscriberKind) -> SubscriberId {

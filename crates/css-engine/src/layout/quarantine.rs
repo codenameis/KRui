@@ -1,8 +1,8 @@
 //! Offscreen quarantine configuration, text measurement context, cache eviction, and slot geometry helpers.
 
 use crate::layout::host::LayoutNodeSlot;
+use crate::layout::measure::TextContext;
 use slotmap::{DefaultKey, SlotMap};
-use std::sync::Arc;
 use taffy::{ClearState, NodeId};
 
 /// Controls whether toggling offscreen quarantine invalidates cached Taffy layout results.
@@ -12,23 +12,6 @@ pub enum QuarantineInvalidation {
     MarkDirty,
     /// Preserve cached Taffy layout results (0 relayouts during viewport scroll quarantine).
     PreserveLayout,
-}
-
-/// Text and media measurement context attached to leaf nodes in [`crate::layout::LayoutEngine`].
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextContext {
-    /// Measured plain text string (shared via `Arc<str>` to deduplicate repeated DOM labels).
-    pub text: Arc<str>,
-    /// Typography configuration used for shaping and wrapping.
-    pub text_style: krui_style::TextStyle,
-    /// Reserves at least one full line height when `text` is empty.
-    pub min_line_height: bool,
-    /// Restricts measurement to a single unwrapped line.
-    pub single_line: bool,
-    /// Optional intrinsic media dimensions (`<img>`, `<svg>`, `ExternalTexture`) for aspect-preserving `Auto` layout.
-    pub intrinsic_size: Option<(f32, f32)>,
-    /// Optional multi-span rich paragraph runs for unified single-paragraph wrapping and sizing.
-    pub rich_spans: Option<Arc<[krui_style::StyledTextSpan]>>,
 }
 
 #[inline]

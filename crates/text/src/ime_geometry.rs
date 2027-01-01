@@ -1,6 +1,7 @@
 //! Multi-line selection and IME preedit/clause underline geometry over [`ShapedTextLayout`].
 
-use crate::{ShapedTextLayout, TextLineMetrics};
+use crate::ShapedTextLayout;
+use crate::line_layout::line_range_segments;
 use std::ops::Range;
 
 /// Minimum horizontal width (logical px) for a visible selection or IME underline segment.
@@ -33,86 +34,6 @@ pub struct ImeVisualGeometry {
     pub underline_segments: Vec<ImeUnderlineSegment>,
     /// Candidate window anchor rect `(x, y, width, height)` in local text coordinates on the active line.
     pub candidate_cursor_rect: (f32, f32, f32, f32),
-}
-
-pub(crate) fn line_range_segments(
-    layout: &ShapedTextLayout,
-    start_char: usize,
-    end_char: usize,
-) -> Vec<(usize, f32, f32, f32, f32)> {
-    let (s, e) = (start_char.min(end_char), start_char.max(end_char));
-    if s == e || layout.char_x_offsets.is_empty() {
-        return Vec::new();
-    }
-    let max_idx = layout.char_x_offsets.len() - 1;
-    let (s, e) = (s.min(max_idx), e.min(max_idx));
-    if s == e {
-        return Vec::new();
-    }
-    if layout.lines.is_empty() {
-        let (mut x_min, mut x_max) = (layout.char_x_offsets[s], layout.char_x_offsets[s]);
-        for &x in &layout.char_x_offsets[s..=e] {
-            x_min = x_min.min(x);
-            x_max = x_max.max(x);
-        }
-        return vec![(
-            0,
-            x_min,
-            0.0,
-            (x_max - x_min).max(MIN_IME_SEGMENT_WIDTH_PX),
-            layout.measured_height,
-        )];
-    }
-
-    let mut out = Vec::new();
-    for line in layout.lines.iter() {
-        if let Some(seg) = single_line_range_segment(layout, line, s, e, max_idx) {
-            out.push(seg);
-        }
-    }
-    out
-}
-
-fn single_line_range_segment(
-    layout: &ShapedTextLayout,
-    line: &TextLineMetrics,
-    s: usize,
-    e: usize,
-    max_idx: usize,
-) -> Option<(usize, f32, f32, f32, f32)> {
-    let ls = s.max(line.start_char).min(max_idx);
-    let le = e.min(line.end_char).min(max_idx);
-    if ls >= le {
-        return None;
-    }
-    let line_start_idx = line.start_char.min(max_idx);
-    let line_left_x =
-        if layout.char_line_indices.get(line_start_idx).copied() == Some(line.line_index) {
-            layout.char_x_offsets[line_start_idx]
-        } else {
-            0.0
-        };
-
-    let (mut x_min, mut x_max) = (f32::INFINITY, f32::NEG_INFINITY);
-    for idx in ls..=le {
-        if layout.char_line_indices.get(idx).copied() == Some(line.line_index) {
-            let x = layout.char_x_offsets[idx];
-            (x_min, x_max) = (x_min.min(x), x_max.max(x));
-        } else if idx == le && idx == line.end_char {
-            let right_edge = line_left_x + line.line_width;
-            (x_min, x_max) = (x_min.min(right_edge), x_max.max(right_edge));
-        } else if idx == ls {
-            let x = layout.char_x_offsets[idx];
-            (x_min, x_max) = (x_min.min(x), x_max.max(x));
-        }
-    }
-    (x_min.is_finite() && x_max.is_finite()).then_some((
-        line.line_index,
-        x_min,
-        line.line_top,
-        (x_max - x_min).max(MIN_IME_SEGMENT_WIDTH_PX),
-        line.line_height,
-    ))
 }
 
 fn append_ime_segments(

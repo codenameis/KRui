@@ -68,15 +68,10 @@ pub fn push_svg_rect_ops(
         });
     }
     if let Some(color) = visible_stroke(paint) {
-        if paint.line_join != CanvasLineJoin::Miter && radius <= 0.05 {
+        if radius > 0.05 || paint.line_join != CanvasLineJoin::Miter {
+            let segments = crate::canvas_2d::rect_to_path_segments(x, y, w, h, radius);
             ops.push(SvgVectorOp::StrokePath {
-                segments: vec![
-                    PathSegment::MoveTo(x, y),
-                    PathSegment::LineTo(x + w, y),
-                    PathSegment::LineTo(x + w, y + h),
-                    PathSegment::LineTo(x, y + h),
-                    PathSegment::Close,
-                ],
+                segments,
                 line_width: paint.stroke_width,
                 line_cap: paint.line_cap,
                 line_join: paint.line_join,

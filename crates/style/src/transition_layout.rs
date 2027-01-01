@@ -65,7 +65,12 @@ pub fn layout_property_bit(prop: &str) -> Option<u16> {
         }
         "gap" | "row-gap" | "column-gap" => LayoutTransitionMask::GAP,
         "top" | "right" | "bottom" | "left" | "inset" => LayoutTransitionMask::INSET,
-        "border-width"
+        "border"
+        | "border-top"
+        | "border-right"
+        | "border-bottom"
+        | "border-left"
+        | "border-width"
         | "border-top-width"
         | "border-right-width"
         | "border-bottom-width"
@@ -279,6 +284,7 @@ pub fn apply_layout_masked_lerp(
     out_layout: &mut LayoutStyle,
     out_font_size: &mut f32,
 ) {
+    let eased_t = if eased_t.is_finite() { eased_t } else { 0.0 };
     lerp_box_dimensions(from.style, to.style, mask, eased_t, out_layout);
     lerp_spacing_and_borders(from.style, to.style, mask, eased_t, out_layout);
     if mask.contains(LayoutTransitionMask::FONT_SIZE) {

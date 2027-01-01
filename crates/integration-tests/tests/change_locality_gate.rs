@@ -10,7 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
-use syn::{ExprMatch, Item, Pat, UseTree};
+use syn::{ExprMatch, Item, UseTree};
+
+mod change_locality_gate {
+    pub mod contract_slots;
+}
+use change_locality_gate::contract_slots::{collect_contract_slots, pat_is_catch_all_at_slot};
 
 const CONTRACT_ENUMS: &[&str] = &[
     "DrawPrimitive",
@@ -24,20 +29,7 @@ const SHELL_CRATES: &[&str] = &["winit", "android-ffi", "kms", "engine-host", "s
 
 const BANNED_SUFFIXES: &[&str] = &["_aux", "_ext", "_misc"];
 
-const LEGACY_OPS_ALLOWLIST: &[&str] = &[
-    "crates/android-ffi/src/session/ime_ops.rs",
-    "crates/charts/src/controller_ops.rs",
-    "crates/core/src/view_tree/ime/grapheme/word_ops.rs",
-    "crates/css-engine/src/selector_match/dom_ops.rs",
-    "crates/renderer/src/presenter/surface_ops.rs",
-    "crates/renderer/src/wgpu_compositor_emit/layer_ops.rs",
-    "crates/signals/src/signal_ops.rs",
-    "crates/style/src/class_patch/paint_ops.rs",
-    "crates/text/src/engine_ops.rs",
-    "crates/web-dom/src/browser_canvas2d/draw_ops.rs",
-    "crates/web-dom/src/tree/dom_ops.rs",
-    "crates/winit/src/window_loop/redraw_ops.rs",
-];
+const LEGACY_OPS_ALLOWLIST: &[&str] = &[];
 
 const LEGACY_HISTORY_TESTS: &[&str] = &[
     "crates/charts/tests/round7_charts_regressions.rs",
@@ -149,25 +141,23 @@ fn item_attrs(item: &Item) -> &[syn::Attribute] {
     }
 }
 
-fn pat_contract_enum(pat: &Pat) -> Option<&'static str> {
-    match pat {
-        Pat::Path(p) => path_contract_enum(&p.path),
-        Pat::Struct(p) => path_contract_enum(&p.path),
-        Pat::TupleStruct(p) => path_contract_enum(&p.path),
-        Pat::Or(po) => po.cases.iter().find_map(pat_contract_enum),
-        Pat::Tuple(pt) => pt.elems.iter().find_map(pat_contract_enum),
-        Pat::Reference(pr) => pat_contract_enum(&pr.pat),
-        _ => None,
-    }
-}
-
-fn path_contract_enum(path: &syn::Path) -> Option<&'static str> {
-    for seg in &path.segments {
-        if let Some(&name) = CONTRACT_ENUMS.iter().find(|&&e| seg.ident == e) {
-            return Some(name);
+fn use_tree_globs_contract_enum(tree: &UseTree, prefix: &mut Vec<String>) -> Option<&'static str> {
+    match tree {
+        UseTree::Path(p) => {
+            prefix.push(p.ident.to_string());
+            let hit = use_tree_globs_contract_enum(&p.tree, prefix);
+            prefix.pop();
+            hit
         }
+        UseTree::Glob(_) => prefix
+            .iter()
+            .find_map(|seg| CONTRACT_ENUMS.iter().copied().find(|&en| seg == en)),
+        UseTree::Group(g) => g
+            .items
+            .iter()
+            .find_map(|item| use_tree_globs_contract_enum(item, prefix)),
+        UseTree::Name(_) | UseTree::Rename(_) => None,
     }
-    None
 }
 
 fn scan_contract_wildcards(label: &str, src: &str) -> (Vec<String>, bool) {
@@ -184,21 +174,40 @@ fn scan_contract_wildcards(label: &str, src: &str) -> (Vec<String>, bool) {
             if is_cfg_test(item_attrs(item)) {
                 return;
             }
+            if let Item::Use(u) = item {
+                let mut prefix = Vec::new();
+                if let Some(en) = use_tree_globs_contract_enum(&u.tree, &mut prefix) {
+                    self.violations.push(format!(
+                        "{}: glob import `use {en}::*;` obscures exhaustive match checks",
+                        self.label
+                    ));
+                }
+                return;
+            }
             visit::visit_item(self, item);
         }
 
         fn visit_expr_match(&mut self, node: &'ast ExprMatch) {
-            let matched_enum = node.arms.iter().find_map(|arm| pat_contract_enum(&arm.pat));
-            if let Some(en) = matched_enum {
-                if en == "DrawPrimitive" {
+            let mut slots = BTreeMap::new();
+            let mut path = Vec::new();
+            for arm in &node.arms {
+                collect_contract_slots(&arm.pat, &mut path, &mut slots);
+            }
+            if !slots.is_empty() {
+                if slots.values().any(|&en| en == "DrawPrimitive") {
                     self.matches_draw_primitive = true;
                 }
-                let has_wildcard = node.arms.iter().any(|arm| matches!(arm.pat, Pat::Wild(_)));
-                if has_wildcard {
-                    self.violations.push(format!(
-                        "{}: wildcard `_ =>` arm in match on contract enum `{en}`",
-                        self.label
-                    ));
+                for (slot_path, en) in &slots {
+                    let has_wildcard = node.arms.iter().any(|arm| {
+                        arm.guard.is_none() && pat_is_catch_all_at_slot(&arm.pat, slot_path)
+                    });
+                    if has_wildcard {
+                        self.violations.push(format!(
+                            "{}: wildcard/catch-all arm in match on contract enum `{en}`",
+                            self.label
+                        ));
+                        break;
+                    }
                 }
             }
             visit::visit_expr_match(self, node);
@@ -345,6 +354,19 @@ fn contract_enums_forbid_wildcard_match_arms_and_ratchet_file_count() {
     let root = krui_integration_tests::workspace_root();
     let mut violations = Vec::new();
     let mut dp_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut scan_targets = Vec::new();
+    scan_targets.push(("krui".to_string(), root.join("src")));
+    if let Ok(apps) = fs::read_dir(root.join("apps")) {
+        for entry in apps.flatten() {
+            let src_dir = entry.path().join("src");
+            if src_dir.is_dir() {
+                scan_targets.push((
+                    format!("app:{}", entry.file_name().to_string_lossy()),
+                    src_dir,
+                ));
+            }
+        }
+    }
     for entry in fs::read_dir(root.join("crates"))
         .expect("read crates dir")
         .flatten()
@@ -354,9 +376,11 @@ fn contract_enums_forbid_wildcard_match_arms_and_ratchet_file_count() {
             continue;
         }
         let src_dir = entry.path().join("src");
-        if !src_dir.is_dir() {
-            continue;
+        if src_dir.is_dir() {
+            scan_targets.push((crate_dir, src_dir));
         }
+    }
+    for (crate_dir, src_dir) in scan_targets {
         let mut files = Vec::new();
         collect_rs_files(&src_dir, &mut files);
         for path in files {
@@ -419,11 +443,17 @@ fn external_engine_libraries_have_single_owner_crates() {
     let root = krui_integration_tests::workspace_root();
     let owners: BTreeMap<&str, &[&str]> = EXTERNAL_LIB_OWNERS.iter().copied().collect();
     let mut violations = Vec::new();
-    for entry in fs::read_dir(root.join("crates"))
-        .expect("read crates dir")
-        .flatten()
-    {
-        let dir_path = entry.path();
+    let mut pkg_dirs = vec![root.clone()];
+    if let Ok(apps) = fs::read_dir(root.join("apps")) {
+        pkg_dirs.extend(apps.flatten().map(|e| e.path()));
+    }
+    pkg_dirs.extend(
+        fs::read_dir(root.join("crates"))
+            .expect("read crates dir")
+            .flatten()
+            .map(|e| e.path()),
+    );
+    for dir_path in pkg_dirs {
         let Some(pkg) = crate_package_name(&dir_path) else {
             continue;
         };
@@ -621,6 +651,48 @@ fn ast_and_suffix_scanners_handle_synthetic_cases() {
     let (errs, dp) = scan_contract_wildcards("synth.rs", bad);
     assert!(dp);
     assert_eq!(errs.len(), 1);
+    let catch_all = r#"
+        use krui_scene::DrawPrimitive::*;
+        fn draw(p: DrawPrimitive) {
+            match p {
+                DrawPrimitive::PopLayer | _ => {}
+            }
+        }
+        fn draw2(p: DrawPrimitive) {
+            match p {
+                DrawPrimitive::PopLayer => {}
+                other => { let _ = other; }
+            }
+        }
+    "#;
+    let (catch_errs, catch_dp) = scan_contract_wildcards("catch.rs", catch_all);
+    assert!(catch_dp);
+    assert_eq!(catch_errs.len(), 3, "unexpected catch_errs: {catch_errs:?}");
+    let slot_bypass = r#"
+        fn a(p: DrawPrimitive, flag: bool) {
+            match (p, flag) {
+                (DrawPrimitive::PopLayer, _) => {}
+                (_, true) => {}
+                (_, false) => {}
+            }
+        }
+        fn b(p: DrawPrimitive, w: W) {
+            match (p, w) {
+                (DrawPrimitive::PopLayer, _) => {}
+                (x, W { .. }) => { let _ = x; }
+            }
+        }
+        fn c(opt: Option<DrawPrimitive>) {
+            match opt {
+                Some(DrawPrimitive::PopLayer) => {}
+                Some(other) => { let _ = other; }
+                None => {}
+            }
+        }
+    "#;
+    let (slot_errs, slot_dp) = scan_contract_wildcards("slots.rs", slot_bypass);
+    assert!(slot_dp);
+    assert_eq!(slot_errs.len(), 3, "unexpected slot_errs: {slot_errs:?}");
     let reexport_bad = r#"
         pub use krui_ui_types::NodeId;
         pub(crate) use krui_ui_types::Size;

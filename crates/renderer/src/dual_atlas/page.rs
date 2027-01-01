@@ -200,17 +200,6 @@ impl AtlasLayerPage {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn simulate_gpu_resident_for_test(&mut self) {
-        self.pixels.clear();
-        self.residency = PageResidency::GpuResident;
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_cpu_staging_with_pixels(&self) -> bool {
-        matches!(self.residency, PageResidency::CpuStaging) && !self.pixels.is_empty()
-    }
-
     pub(super) fn try_allocate(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
         let mut next_x = self.cursor_x;
         let mut next_y = self.cursor_y;
@@ -488,5 +477,17 @@ pub(super) fn upload_layer_rows(
         PageResidency::GpuResident => {
             flush_pending_tiles(queue, tex, layer, page);
         }
+    }
+}
+
+#[cfg(test)]
+impl AtlasLayerPage {
+    pub(super) fn simulate_gpu_resident_for_test(&mut self) {
+        self.pixels.clear();
+        self.residency = PageResidency::GpuResident;
+    }
+
+    pub(super) fn is_cpu_staging_with_pixels(&self) -> bool {
+        matches!(self.residency, PageResidency::CpuStaging) && !self.pixels.is_empty()
     }
 }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 const LUT_WIDTH: u32 = 256;
 const MAX_LUT_ROWS_PER_PAGE: usize = 64;
+const MAX_LUT_PAGES: usize = 16;
 
 #[derive(Clone, Copy)]
 struct LutSlot {
@@ -20,6 +21,7 @@ enum LutAllocOutcome {
     Hit { page: usize, row: u32 },
     ReuseRow { page: usize, row: u32 },
     NewPage { page: usize, row: u32 },
+    CapReached,
 }
 
 /// Pure epoch-guarded slot allocator that never overwrites a row referenced in the current frame.
@@ -113,6 +115,9 @@ impl LutSlotAllocator {
             self.index_by_key.insert(key, (page, row));
             return LutAllocOutcome::ReuseRow { page, row };
         }
+        if self.pages.len() >= MAX_LUT_PAGES {
+            return LutAllocOutcome::CapReached;
+        }
         let page = self.pages.len();
         let mut slots = Vec::with_capacity(MAX_LUT_ROWS_PER_PAGE);
         slots.push(LutSlot {
@@ -125,24 +130,29 @@ impl LutSlotAllocator {
         LutAllocOutcome::NewPage { page, row: 0 }
     }
 
-    fn pop_unused_overflow_pages(&mut self) -> usize {
-        let mut popped = 0_usize;
-        while self.pages.len() > 1 {
-            let unused = self
-                .pages
-                .last()
-                .is_some_and(|slots| slots.iter().all(|s| s.last_used_epoch != self.frame_epoch));
+    fn pop_unused_overflow_pages(&mut self) -> Vec<usize> {
+        let mut removed_indices = Vec::new();
+        let mut idx = self.pages.len();
+        while idx > 1 {
+            idx -= 1;
+            let unused = self.pages[idx]
+                .iter()
+                .all(|s| s.last_used_epoch != self.frame_epoch);
             if !unused {
-                break;
+                continue;
             }
-            if let Some(removed) = self.pages.pop() {
-                for slot in removed {
-                    self.index_by_key.remove(&slot.key);
+            let removed = self.pages.swap_remove(idx);
+            for slot in removed {
+                self.index_by_key.remove(&slot.key);
+            }
+            if idx < self.pages.len() {
+                for (row, slot) in self.pages[idx].iter().enumerate() {
+                    self.index_by_key.insert(slot.key, (idx, row as u32));
                 }
-                popped += 1;
             }
+            removed_indices.push(idx);
         }
-        popped
+        removed_indices
     }
 }
 
@@ -172,15 +182,16 @@ impl GradientLutCache {
         self.sweep_deferred_destroy();
     }
 
-    /// Retires trailing overflow atlas pages unused in the latest frame epoch.
-    pub(crate) fn trim_idle(&mut self) {
-        let count = self.alloc.pop_unused_overflow_pages();
-        for _ in 0..count {
-            if let Some(page) = self.gpu_pages.pop() {
-                self.deferred_destroy.push(page);
+    /// Retires any non-primary overflow atlas pages unused in the latest frame epoch.
+    pub(crate) fn trim_idle(&mut self) -> usize {
+        let removed = self.alloc.pop_unused_overflow_pages();
+        for &idx in &removed {
+            if idx < self.gpu_pages.len() {
+                self.deferred_destroy.push(self.gpu_pages.swap_remove(idx));
             }
         }
         self.sweep_deferred_destroy();
+        removed.len()
     }
 
     fn sweep_deferred_destroy(&mut self) {
@@ -202,7 +213,7 @@ impl GradientLutCache {
         ctx: &GpuContext,
         stops: GradientStopsRef,
         max_pos: f32,
-    ) -> (Arc<wgpu::BindGroup>, f32) {
+    ) -> Option<(Arc<wgpu::BindGroup>, f32)> {
         let span = if max_pos.is_finite() {
             max_pos.clamp(1e-4, 1.0)
         } else {
@@ -216,21 +227,22 @@ impl GradientLutCache {
         match self.alloc.allocate(key) {
             LutAllocOutcome::Hit { page, row } => {
                 let bg = self.gpu_pages[page].1.clone();
-                (bg, row_v_coord(row))
+                Some((bg, row_v_coord(row)))
             }
             LutAllocOutcome::ReuseRow { page, row } => {
                 let rgba = stops.with_stops(|s| rasterize_lut_rgba8(s, LUT_WIDTH as usize, span));
                 let (tex, bg) = &self.gpu_pages[page];
                 upload_lut_row(ctx, tex, row, &rgba);
-                (Arc::clone(bg), row_v_coord(row))
+                Some((Arc::clone(bg), row_v_coord(row)))
             }
             LutAllocOutcome::NewPage { page, row } => {
                 self.gpu_pages.push(create_lut_atlas(ctx));
                 let rgba = stops.with_stops(|s| rasterize_lut_rgba8(s, LUT_WIDTH as usize, span));
                 let (tex, bg) = &self.gpu_pages[page];
                 upload_lut_row(ctx, tex, row, &rgba);
-                (Arc::clone(bg), row_v_coord(row))
+                Some((Arc::clone(bg), row_v_coord(row)))
             }
+            LutAllocOutcome::CapReached => None,
         }
     }
 }
@@ -319,7 +331,7 @@ mod tests {
             alloc.allocate(65),
             LutAllocOutcome::ReuseRow { page: 0, row: 1 }
         );
-        assert_eq!(alloc.pop_unused_overflow_pages(), 1);
+        assert_eq!(alloc.pop_unused_overflow_pages(), vec![1]);
         assert_eq!(alloc.pages.len(), 1);
         assert_eq!(alloc.allocate(0), LutAllocOutcome::Hit { page: 0, row: 0 });
     }

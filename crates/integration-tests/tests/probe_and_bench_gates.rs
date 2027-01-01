@@ -32,6 +32,13 @@ impl<'ast> Visit<'ast> for UnsafeAstCounter {
         visit::visit_impl_item_fn(self, node);
     }
 
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        if node.sig.unsafety.is_some() {
+            self.count += 1;
+        }
+        visit::visit_trait_item_fn(self, node);
+    }
+
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         if node.unsafety.is_some() {
             self.count += 1;
@@ -315,9 +322,14 @@ fn collect_root_targets(dir: &Path, out: &mut Vec<PathBuf>) {
     }
     if let Ok(bins) = fs::read_dir(dir.join("src/bin")) {
         for bin in bins.flatten() {
-            let main_rs = bin.path().join("main.rs");
-            if main_rs.is_file() {
-                out.push(main_rs);
+            let p = bin.path();
+            if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(p);
+            } else {
+                let main_rs = p.join("main.rs");
+                if main_rs.is_file() {
+                    out.push(main_rs);
+                }
             }
         }
     }
@@ -404,21 +416,6 @@ fn workspace_enforces_module_naming_and_file_line_budget() {
                 "file exceeds 800 total lines ({line_count}): {}",
                 path.display()
             ));
-        }
-        let is_non_prod = path.components().any(|c| {
-            matches!(
-                c.as_os_str().to_str(),
-                Some("tests" | "benches" | "examples")
-            )
-        });
-        if !is_non_prod {
-            let prod_lines = prod_line_count(&src);
-            if prod_lines > 800 {
-                violations.push(format!(
-                    "file exceeds 800 prod lines ({prod_lines}): {}",
-                    path.display()
-                ));
-            }
         }
     }
     assert!(

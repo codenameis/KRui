@@ -56,6 +56,12 @@ pub(crate) fn tessellate_canvas_gradient_fill(
             MAX_SUBDIV_EDGE_PX / scale,
         );
     }
+    if !raw.vertices.iter().all(|&[lx, ly]| {
+        let (px, py) = phys_tx.transform_point(lx, ly);
+        px.is_finite() && py.is_finite()
+    }) {
+        return;
+    }
     let base = mesh.vertices.len() as u32;
     for &[lx, ly] in &raw.vertices {
         let color = apply_opacity(gradient.sample(lx, ly), eff_alpha);

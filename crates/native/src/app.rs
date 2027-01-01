@@ -40,7 +40,7 @@ impl AsyncWakeBridge for NoopAsyncBridge {
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 struct TokioNativeBridge {
     tokio_rt: tokio::runtime::Handle,
-    waker: Mutex<Option<Arc<dyn UiWaker>>>,
+    waker: Mutex<(Option<Arc<dyn UiWaker>>, bool)>,
 }
 
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
@@ -48,13 +48,25 @@ impl TokioNativeBridge {
     fn new(tokio_rt: tokio::runtime::Handle) -> Self {
         Self {
             tokio_rt,
-            waker: Mutex::new(None),
+            waker: Mutex::new((None, false)),
         }
     }
 
     fn set_waker(&self, waker: Arc<dyn UiWaker>) {
-        if let Ok(mut guard) = self.waker.lock() {
-            *guard = Some(waker);
+        let (prev, pending) = self
+            .waker
+            .lock()
+            .ok()
+            .map(|mut guard| {
+                (
+                    guard.0.replace(Arc::clone(&waker)),
+                    std::mem::take(&mut guard.1),
+                )
+            })
+            .unwrap_or((None, false));
+        drop(prev);
+        if pending {
+            waker.wake();
         }
     }
 }
@@ -77,9 +89,13 @@ impl AsyncWakeBridge for TokioNativeBridge {
     }
 
     fn wake_ui(&self) {
-        if let Ok(guard) = self.waker.lock()
-            && let Some(waker) = guard.as_ref()
-        {
+        let waker = self.waker.lock().ok().and_then(|mut guard| {
+            guard.0.clone().or_else(|| {
+                guard.1 = true;
+                None
+            })
+        });
+        if let Some(waker) = waker {
             waker.wake();
         }
     }
@@ -300,10 +316,8 @@ impl<V: ComponentInstance<Ctx>, Ctx, C: Borrow<Ctx>> NativeApp<V, Ctx, C> {
         let core = &mut self.core;
         core.with_tree_reactive(|tree| {
             let mut view_bridge = ViewTreeBridge::new(tree, events);
-            match driver.try_flush_turn_with_bridge(&mut view_bridge, ctx_ref) {
-                Ok(outcome) => outcome.did_work,
-                Err(_) => false,
-            }
+            driver.flush_turn_with_bridge(&mut view_bridge, ctx_ref)
+                || driver.last_flush_hit_emit_cap()
         })
     }
 }

@@ -54,7 +54,11 @@ impl CssFilterEffect {
     /// Linearly interpolates every CSS `filter` channel from `self` to `other` at factor `t`.
     #[inline]
     pub fn lerp(self, other: Self, t: f32) -> Self {
-        let k = t.clamp(0.0, 1.0);
+        let k = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let ch = |a: f32, b: f32| a + (b - a) * k;
         Self {
             invert: ch(self.invert, other.invert).clamp(0.0, 1.0),

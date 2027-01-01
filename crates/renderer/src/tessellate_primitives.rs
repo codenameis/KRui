@@ -290,7 +290,7 @@ pub(crate) fn build_rect_lyon_path(
     tx: Affine2,
 ) -> LyonPath {
     let mut b = LyonPath::builder();
-    if w <= 0.0 || h <= 0.0 {
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return b.build();
     }
     let max_scale = tx.a.hypot(tx.b).max(tx.c.hypot(tx.d)).max(1.0);
@@ -327,7 +327,7 @@ pub(crate) fn build_rect_lyon_path(
 
 pub(crate) fn build_circle_lyon_path(cx: f32, cy: f32, radius: f32, tx: Affine2) -> LyonPath {
     let mut b = LyonPath::builder();
-    if radius <= 0.0 {
+    if !radius.is_finite() || radius <= 0.0 {
         return b.build();
     }
     let k = radius * CIRCLE_KAPPA;

@@ -218,7 +218,17 @@ fn compute_paint_and_transform(
     }
     let next_inherited =
         compute_frame_inherited_text_color(&mut effective_paint, inherited_text_color);
-    let effective_opacity = (parent_opacity * effective_paint.opacity).clamp(0.0, 1.0);
+    let p_op = if parent_opacity.is_finite() {
+        parent_opacity
+    } else {
+        1.0
+    };
+    let n_op = if effective_paint.opacity.is_finite() {
+        effective_paint.opacity
+    } else {
+        1.0
+    };
+    let effective_opacity = (p_op * n_op).clamp(0.0, 1.0);
     if effective_opacity <= 0.0 {
         return None;
     }

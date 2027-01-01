@@ -223,30 +223,14 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
         return is_public_ipv4(v4);
     }
     let s = ip.segments();
-    let is_v4_compat = s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0;
-    let is_v4_translated =
-        s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xffff && s[5] == 0;
-    let is_discard = s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0;
-    let is_nat64 = s[0] == 0x0064 && s[1] == 0xff9b;
+    // [Domain Why]: Allowlist IANA global unicast `2000::/3` instead of a partial denylist so
+    // site-local `fec0::/10` and reserved/unallocated non-global ranges are always rejected.
+    if (s[0] & 0xe000) != 0x2000 {
+        return false;
+    }
     let is_6to4 = s[0] == 0x2002;
     let is_teredo = s[0] == 0x2001 && (s[1] & 0xfe00) == 0x0000;
-    let is_reserved_3fff = s[0] == 0x3fff && (s[1] & 0xf000) == 0x0000;
-    let is_srv6_5f00 = s[0] == 0x5f00;
-    let is_ula = (s[0] & 0xfe00) == 0xfc00;
-    let is_link_local = (s[0] & 0xffc0) == 0xfe80;
     let is_doc = s[0] == 0x2001 && s[1] == 0x0db8;
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_multicast()
-        || is_v4_compat
-        || is_v4_translated
-        || is_discard
-        || is_nat64
-        || is_6to4
-        || is_teredo
-        || is_reserved_3fff
-        || is_srv6_5f00
-        || is_ula
-        || is_link_local
-        || is_doc)
+    let is_reserved_3fff = s[0] == 0x3fff && (s[1] & 0xf000) == 0x0000;
+    !(is_6to4 || is_teredo || is_doc || is_reserved_3fff)
 }

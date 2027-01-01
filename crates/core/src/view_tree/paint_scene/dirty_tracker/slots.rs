@@ -62,7 +62,11 @@ impl DirtyTracker {
 
     #[inline]
     pub(crate) fn set_damage_mode(&mut self, mode: DamageTrackingMode) {
-        self.damage.set_mode(mode);
+        if self.damage.mode() != mode {
+            self.damage.set_mode(mode);
+            self.clear_paint_slots();
+            self.mark_full_dirty();
+        }
     }
 
     #[inline]

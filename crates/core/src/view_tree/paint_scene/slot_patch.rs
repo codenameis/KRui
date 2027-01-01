@@ -116,6 +116,7 @@ impl ScrollBgFlags {
             && p.border_radius <= 0.0
             && p.corner_radii == krui_style::CornerRadii::ZERO
             && p.border_width <= 0.0
+            && p.outline_width <= 0.0
             && p.box_shadow.is_none()
             && p.secondary_shadow.is_none()
             && p.shadow_stack.is_empty();

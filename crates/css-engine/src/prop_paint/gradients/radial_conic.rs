@@ -66,8 +66,9 @@ fn parse_radial_header(first: &str, calc_ctx: CalcEvalCtx) -> Result<RadialHeade
         ));
     }
     if let Some((pre, at_pos)) = split_at_keyword(header) {
-        let is_circle = !pre.to_ascii_lowercase().contains("ellipse");
-        let (cx, cy) = parse_coord_pair(at_pos, calc_ctx);
+        let pre_low = pre.trim().to_ascii_lowercase();
+        let is_circle = pre_low.split_whitespace().any(|t| t == "circle");
+        let (cx, cy) = parse_coord_pair(at_pos, calc_ctx).ok_or(())?;
         return Ok((is_circle, cx, cy, interp, 1));
     }
     if header.eq_ignore_ascii_case("circle farthest-corner")
@@ -93,7 +94,7 @@ pub(super) fn parse_conic_gradient(
     let (has_header, from_deg, cx, cy) = if header.is_empty() && interp.is_some() {
         (true, 0.0, RadialCoord::CENTER, RadialCoord::CENTER)
     } else {
-        parse_conic_header(header, calc_ctx)
+        parse_conic_header(header, calc_ctx)?
     };
     let stop_start = usize::from(has_header);
     let raw_stops = parse_gradient_stops(&parts[stop_start..], calc_ctx, color_ctx)?;
@@ -132,10 +133,10 @@ fn contains_at_kw_ws(s: &str) -> bool {
 fn parse_conic_header(
     header: &str,
     calc_ctx: CalcEvalCtx,
-) -> (bool, f32, RadialCoord, RadialCoord) {
+) -> Option<(bool, f32, RadialCoord, RadialCoord)> {
     let trimmed = header.trim();
     if strip_kw_ws(trimmed, b"from").is_none() && !contains_at_kw_ws(trimmed) {
-        return (false, 0.0, RadialCoord::CENTER, RadialCoord::CENTER);
+        return Some((false, 0.0, RadialCoord::CENTER, RadialCoord::CENTER));
     }
     let (pre, at_part) = split_at_keyword(trimmed).unwrap_or((trimmed, ""));
     let from_deg = strip_kw_ws(pre.trim(), b"from")
@@ -144,23 +145,20 @@ fn parse_conic_header(
     let (cx, cy) = if at_part.is_empty() {
         (RadialCoord::CENTER, RadialCoord::CENTER)
     } else {
-        parse_coord_pair(at_part, calc_ctx)
+        parse_coord_pair(at_part, calc_ctx)?
     };
-    (true, from_deg, cx, cy)
+    Some((true, from_deg, cx, cy))
 }
 
-fn parse_coord_pair(raw: &str, calc_ctx: CalcEvalCtx) -> (RadialCoord, RadialCoord) {
+fn parse_coord_pair(raw: &str, calc_ctx: CalcEvalCtx) -> Option<(RadialCoord, RadialCoord)> {
     let toks = split_top_level_ws(raw.trim());
     match toks.as_slice() {
-        [x] => (
-            parse_radial_coord(x, calc_ctx).unwrap_or(RadialCoord::CENTER),
-            RadialCoord::CENTER,
-        ),
-        [x, y] => (
-            parse_radial_coord(x, calc_ctx).unwrap_or(RadialCoord::CENTER),
-            parse_radial_coord(y, calc_ctx).unwrap_or(RadialCoord::CENTER),
-        ),
-        _ => (RadialCoord::CENTER, RadialCoord::CENTER),
+        [x] => Some((parse_radial_coord(x, calc_ctx)?, RadialCoord::CENTER)),
+        [x, y] => Some((
+            parse_radial_coord(x, calc_ctx)?,
+            parse_radial_coord(y, calc_ctx)?,
+        )),
+        _ => None,
     }
 }
 
@@ -202,6 +200,7 @@ fn extract_pointer_var(tok: &str) -> Option<(&str, f32)> {
         .trim()
         .strip_suffix('%')
         .and_then(|n| n.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
         .unwrap_or(50.0);
     Some((name, fb_pct))
 }

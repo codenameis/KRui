@@ -235,7 +235,17 @@ fn emit_preserve_3d_node(
         affine: next_non_scroll_aff,
         hit_non_scroll_affine: Affine2::IDENTITY,
         opacity: if projected {
-            env.opacity * frame.effective_paint.opacity.clamp(0.0, 1.0)
+            let p_op = if env.opacity.is_finite() {
+                env.opacity
+            } else {
+                1.0
+            };
+            let n_op = if frame.effective_paint.opacity.is_finite() {
+                frame.effective_paint.opacity
+            } else {
+                1.0
+            };
+            (p_op * n_op).clamp(0.0, 1.0)
         } else {
             frame.effective_opacity
         },

@@ -99,3 +99,18 @@ fn rejects_non_canonical_custom_tag_and_decodes_entities_after_split() -> Result
     assert_eq!(parts, vec![TextPart::Literal("{{x}} & ok".to_string())]);
     Ok(())
 }
+
+#[test]
+fn rejects_invalid_custom_prop_and_event_names() {
+    for bad in [
+        r#"<div><my-card :foo:bar="x" /></div>"#,
+        r#"<div><my-card @foo:bar="on_x" /></div>"#,
+        r#"<div><my-card :1bad="x" /></div>"#,
+        r#"<div><my-card @1bad="on_x" /></div>"#,
+    ] {
+        assert!(
+            parse_htmlx_standalone(bad).is_err(),
+            "expected error for {bad}"
+        );
+    }
+}

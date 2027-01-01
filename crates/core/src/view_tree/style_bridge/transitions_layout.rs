@@ -154,11 +154,15 @@ pub(crate) fn commit_node_layout_transition(
 ) -> Option<(LayoutStyle, f32)> {
     let next_target = (next_layout, next_fs);
     if inner.style.animations_paused() || !spec.has_layout_transition() {
-        inner
+        if inner
             .dom
             .sparse_mut()
             .active_layout_transitions
-            .remove(&node_id);
+            .remove(&node_id)
+            .is_some()
+        {
+            return Some(next_target);
+        }
         return None;
     }
     if inner.dom.in_mount_batch() || inner.layout_engine.relayout_passes() == 0 {

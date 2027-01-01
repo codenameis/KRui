@@ -107,7 +107,8 @@ pub use krui_scene::{
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use krui_signals::{
-    AsyncRuntimeMode, init_async_runtime_mode, try_tokio_handle, try_tokio_runtime,
+    AsyncRuntimeError, AsyncRuntimeMode, init_async_runtime_mode, try_tokio_handle,
+    try_tokio_runtime,
 };
 #[cfg(any(feature = "native", feature = "charts", feature = "tokio"))]
 pub use krui_signals::{

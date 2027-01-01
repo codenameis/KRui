@@ -495,12 +495,26 @@ fn parse_colon_binding(
         ));
     }
     let key = if ctx.is_custom {
+        if !is_valid_kebab_ident(binding_name) {
+            return Err(HtmlxError::new(
+                span,
+                format!("invalid custom component prop name `:{binding_name}`"),
+            ));
+        }
         binding_name.to_string()
     } else {
         bind_low
     };
     parsed.bound_attrs.push((key, expr));
     Ok(())
+}
+
+fn is_valid_kebab_ident(name: &str) -> bool {
+    !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn parse_checked_event_attr(
@@ -524,6 +538,12 @@ fn parse_checked_event_attr(
         return Err(HtmlxError::new(
             span,
             "custom component emit uses `$value`, not `$event`",
+        ));
+    }
+    if is_custom && !is_valid_kebab_ident(&ev.kebab_name) {
+        return Err(HtmlxError::new(
+            span,
+            format!("invalid custom component event name `@{}`", ev.kebab_name),
         ));
     }
     Ok(ev)

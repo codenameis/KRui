@@ -3,7 +3,9 @@
 use crate::view_tree::clip_path_resolve::{point_in_resolved_clip_path, resolve_clip_path};
 use crate::view_tree::clip_shape::{ClipState, compute_padding_box_clip, intersect_clip_states};
 use crate::view_tree::hit_test::{HitFilter, node_matches_role};
-use crate::view_tree::hit_test_geom::{point_inside_clip, point_inside_rounded_rect};
+use crate::view_tree::hit_test_geom::{
+    point_inside_clip, point_inside_node_clip_pad, point_inside_rounded_rect,
+};
 use crate::view_tree::style_bridge::clip_shape::transform_rect_aabb;
 use crate::view_tree::style_bridge::perspective_geom::{
     Child3dMode, PerspectiveEval, affine2_to_mat4, compute_child_3d_context, compute_node_3d_mat,
@@ -66,22 +68,18 @@ impl ScHit3d {
     pub(crate) const fn is_projected(self) -> bool {
         matches!(self.projection, ScHit3dProjection::Projected { .. })
     }
-
     pub(crate) const fn is_self_culled(self) -> bool {
         matches!(self.projection, ScHit3dProjection::CulledBackface { .. })
     }
-
     pub(crate) const fn is_culled_all(self) -> bool {
         self.is_self_culled() && !self.preserve_3d
     }
-
     pub(crate) const fn inv_homography(self) -> Option<[f32; 9]> {
         match self.projection {
             ScHit3dProjection::Projected { inv_h } => Some(inv_h),
             ScHit3dProjection::Flat2D { .. } | ScHit3dProjection::CulledBackface { .. } => None,
         }
     }
-
     pub(crate) const fn flat_affine(self) -> Option<Affine2> {
         match self.projection {
             ScHit3dProjection::Flat2D { flat_affine }
@@ -352,9 +350,10 @@ fn apply_ancestor_positioning(
 fn step_ancestor_3d(
     inner: &ViewTreeInner,
     cid: NodeId,
-    is_target: bool,
+    step_role: AncestorStepRole,
     cur: &mut AncestorCursor,
 ) -> AncestorStep {
+    let is_target = matches!(step_role, AncestorStepRole::Target);
     let Some(n) = inner.node(cid) else {
         return AncestorStep::Hit(false);
     };
@@ -401,12 +400,8 @@ fn step_ancestor_3d(
             next_non_scroll_aff = inner.apply_interactive_compositor_affine(cid, ns_base, wr);
         }
     }
-    let role = if is_target {
-        AncestorRole::Target
-    } else {
-        AncestorRole::Container
-    };
-    let Some(outcome) = eval_ancestor_3d_step(cur, eval, role, preserve_3d, (&ep, wr, anim_tx))
+    let Some(outcome) =
+        eval_ancestor_3d_step(cur, eval, step_role, preserve_3d, (&ep, wr, anim_tx))
     else {
         return AncestorStep::Hit(false);
     };
@@ -420,20 +415,6 @@ fn step_ancestor_3d(
             &ep,
         ));
     }
-    if !ancestor_clip_path_allows(cur.pt, next_aff, outcome.inv_h, wr, &ep) {
-        return AncestorStep::Hit(false);
-    }
-    let p3d_flat = outcome.projected && !preserve_3d;
-    if !advance_ancestor_3d_clip(
-        cur,
-        p3d_flat,
-        outcome.inv_h,
-        (wr, next_aff),
-        &ep,
-        &n.style.layout,
-    ) {
-        return AncestorStep::Hit(false);
-    }
     let child_3d_mode = if preserve_3d {
         Child3dMode::Preserve3d
     } else if outcome.projected {
@@ -441,6 +422,16 @@ fn step_ancestor_3d(
     } else {
         Child3dMode::FlatInPlane
     };
+    if !apply_container_clip_and_check(
+        cur,
+        step_role,
+        &outcome,
+        child_3d_mode,
+        (wr, next_aff),
+        (&ep, &n.style.layout),
+    ) {
+        return AncestorStep::Hit(false);
+    }
     let next_p3d = compute_child_3d_context(outcome.combined, child_3d_mode, &ep, wr, next_aff);
     cur.non_scroll_p3d = advance_non_scroll_p3d(
         cur,
@@ -469,9 +460,20 @@ fn step_ancestor_3d(
 }
 
 #[derive(Clone, Copy)]
-enum AncestorRole {
+enum AncestorStepRole {
     Target,
-    Container,
+    Container { clip_escaped: bool },
+}
+
+enum AncestorClipMode {
+    ProjectedFlat { inv_h: Option<[f32; 9]> },
+    InPlane,
+}
+
+#[derive(Clone, Copy)]
+enum AncestorClipPolicy {
+    Enforced,
+    Escaped,
 }
 
 struct Ancestor3dOutcome {
@@ -483,11 +485,11 @@ struct Ancestor3dOutcome {
 fn eval_ancestor_3d_step(
     cur: &AncestorCursor,
     eval: PerspectiveEval,
-    role: AncestorRole,
+    role: AncestorStepRole,
     preserve_3d: bool,
     (ep, wr, anim_tx): (&PaintStyle, LayoutRect, Option<Affine2>),
 ) -> Option<Ancestor3dOutcome> {
-    let is_target = matches!(role, AncestorRole::Target);
+    let is_target = matches!(role, AncestorStepRole::Target);
     match eval {
         PerspectiveEval::CulledBackface if is_target || !preserve_3d => None,
         PerspectiveEval::CulledBackface => {
@@ -548,34 +550,75 @@ fn advance_non_scroll_p3d(
     compute_child_3d_context(ns_m, mode, ep, wr, next_non_scroll_aff)
 }
 
+fn apply_container_clip_and_check(
+    cur: &mut AncestorCursor,
+    step_role: AncestorStepRole,
+    outcome: &Ancestor3dOutcome,
+    child_3d_mode: Child3dMode,
+    (wr, next_aff): (LayoutRect, Affine2),
+    (ep, layout): (&PaintStyle, &krui_style::LayoutStyle),
+) -> bool {
+    let policy = match step_role {
+        AncestorStepRole::Container { clip_escaped: true } => AncestorClipPolicy::Escaped,
+        AncestorStepRole::Target
+        | AncestorStepRole::Container {
+            clip_escaped: false,
+        } => AncestorClipPolicy::Enforced,
+    };
+    if matches!(policy, AncestorClipPolicy::Enforced)
+        && !ancestor_clip_path_allows(cur.pt, next_aff, outcome.inv_h, wr, ep)
+    {
+        return false;
+    }
+    let clip_mode = match child_3d_mode {
+        Child3dMode::FlatOffscreen => AncestorClipMode::ProjectedFlat {
+            inv_h: outcome.inv_h,
+        },
+        Child3dMode::Preserve3d | Child3dMode::FlatInPlane => AncestorClipMode::InPlane,
+    };
+    advance_ancestor_3d_clip(cur, clip_mode, policy, (wr, next_aff), ep, layout)
+}
+
 fn advance_ancestor_3d_clip(
     cur: &mut AncestorCursor,
-    p3d_flat: bool,
-    inv_h: Option<[f32; 9]>,
+    clip_mode: AncestorClipMode,
+    policy: AncestorClipPolicy,
     (wr, next_aff): (LayoutRect, Affine2),
     ep: &PaintStyle,
     layout: &krui_style::LayoutStyle,
 ) -> bool {
-    if p3d_flat {
-        if !point_inside_clip(cur.pt.0, cur.pt.1, cur.clip) {
-            return false;
-        }
-        let Some(local_pt) = inv_h.and_then(|h| inverse_project_point(&h, cur.pt.0, cur.pt.1))
-        else {
-            return false;
-        };
-        cur.pt = local_pt;
-        if layout.clips_overflow() {
-            let (pad_rect, pad_radii) = compute_padding_box_clip(wr, ep, layout);
-            if !point_inside_rounded_rect(cur.pt.0, cur.pt.1, pad_rect, pad_radii) {
+    let enforced = matches!(policy, AncestorClipPolicy::Enforced);
+    match clip_mode {
+        AncestorClipMode::ProjectedFlat { inv_h } => {
+            if enforced && !point_inside_clip(cur.pt.0, cur.pt.1, cur.clip) {
                 return false;
             }
+            let Some(local_pt) = inv_h.and_then(|h| inverse_project_point(&h, cur.pt.0, cur.pt.1))
+            else {
+                return false;
+            };
+            cur.pt = local_pt;
+            if enforced && layout.clips_overflow() {
+                let (pad_rect, pad_radii) = compute_padding_box_clip(wr, ep, layout);
+                if !point_inside_rounded_rect(cur.pt.0, cur.pt.1, pad_rect, pad_radii) {
+                    return false;
+                }
+            }
+            cur.clip = ClipState::NONE;
         }
-        cur.clip = ClipState::NONE;
-    } else if layout.clips_overflow() {
-        let (pad_rect, pad_radii) = compute_padding_box_clip(wr, ep, layout);
-        cur.clip =
-            intersect_clip_states(cur.clip, transform_rect_aabb(next_aff, pad_rect), pad_radii);
+        AncestorClipMode::InPlane => {
+            if enforced && layout.clips_overflow() {
+                if !point_inside_node_clip_pad(cur.pt, true, wr, ep, layout, next_aff) {
+                    return false;
+                }
+                let (pad_rect, pad_radii) = compute_padding_box_clip(wr, ep, layout);
+                cur.clip = intersect_clip_states(
+                    cur.clip,
+                    transform_rect_aabb(next_aff, pad_rect),
+                    pad_radii,
+                );
+            }
+        }
     }
     true
 }
@@ -595,6 +638,17 @@ pub(crate) fn node_contains_point_3d(
         ptr = n.parent;
     }
     chain.reverse();
+    let start_idx = chain
+        .iter()
+        .rposition(|&cid| is_top_layer_node(inner, cid))
+        .unwrap_or(0);
+    let active_chain = &chain[start_idx..];
+    let last_clip_reset = active_chain.iter().rposition(|&cid| {
+        is_top_layer_node(inner, cid)
+            || inner
+                .node(cid)
+                .is_some_and(|n| n.style.layout.position == PositionMode::Fixed)
+    });
     let mut cur = AncestorCursor {
         scroll: (0.0, 0.0),
         aff: Affine2::IDENTITY,
@@ -605,9 +659,15 @@ pub(crate) fn node_contains_point_3d(
         opacity: 1.0,
         pt: (x, y),
     };
-    for (idx, &cid) in chain.iter().enumerate() {
-        let is_target = idx + 1 == chain.len();
-        if let AncestorStep::Hit(hit) = step_ancestor_3d(inner, cid, is_target, &mut cur) {
+    for (idx, &cid) in active_chain.iter().enumerate() {
+        let step_role = if idx + 1 == active_chain.len() {
+            AncestorStepRole::Target
+        } else {
+            AncestorStepRole::Container {
+                clip_escaped: last_clip_reset.is_some_and(|k| idx < k),
+            }
+        };
+        if let AncestorStep::Hit(hit) = step_ancestor_3d(inner, cid, step_role, &mut cur) {
             return hit;
         }
     }
@@ -615,183 +675,4 @@ pub(crate) fn node_contains_point_3d(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use krui_style::{ClipCoord, ClipShape};
-
-    #[test]
-    fn point_inside_box_with_3d_tests_clip_path_in_local_coordinates() {
-        let rect = LayoutRect {
-            x: 0.0,
-            y: 0.0,
-            width: 100.0,
-            height: 100.0,
-        };
-        let paint = PaintStyle {
-            clip_path: Some(ClipShape::Inset {
-                top: ClipCoord::px(15.0),
-                right: ClipCoord::px(15.0),
-                bottom: ClipCoord::px(15.0),
-                left: ClipCoord::px(15.0),
-                radii: [0.0; 4],
-            }),
-            ..PaintStyle::default()
-        };
-        // Inverse homography scaling screen x by 2.0: (10,50)->local(20,50), (45,50)->local(90,50).
-        let inv_h = Some([2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-        assert!(point_inside_box_with_3d(
-            (10.0, 50.0),
-            ClipState::NONE,
-            Affine2::IDENTITY,
-            inv_h,
-            rect,
-            &paint
-        ));
-        assert!(!point_inside_box_with_3d(
-            (45.0, 50.0),
-            ClipState::NONE,
-            Affine2::IDENTITY,
-            inv_h,
-            rect,
-            &paint
-        ));
-    }
-
-    #[test]
-    fn node_contains_point_3d_respects_culled_non_preserve_3d_ancestor_and_clip_path() {
-        let mut tree = crate::view_tree::ViewTree::new();
-        tree.set_unstyled(true);
-        let mut anc_s = krui_style::CompiledStyle::default();
-        anc_s.layout.width = krui_style::Dimension::Px(100.0);
-        anc_s.layout.height = krui_style::Dimension::Px(100.0);
-        anc_s.paint.standalone_transform.backface_visible = false;
-        anc_s.paint.standalone_transform.scale_x = -1.0;
-        let anc = tree.create_compiled_node(
-            None,
-            "div",
-            crate::view_tree::ElementAttrs::default(),
-            anc_s,
-            crate::view_tree::ElementRoleFlags::NONE,
-        );
-        let mut child_s = krui_style::CompiledStyle::default();
-        child_s.layout.width = krui_style::Dimension::Px(80.0);
-        child_s.layout.height = krui_style::Dimension::Px(80.0);
-        let child = tree.create_compiled_node(
-            Some(anc),
-            "div",
-            crate::view_tree::ElementAttrs::default(),
-            child_s,
-            crate::view_tree::ElementRoleFlags::NONE,
-        );
-        drop(tree.build_paint_scene(200, 200));
-        assert!(!node_contains_point_3d(
-            &tree.inner.borrow(),
-            child,
-            20.0,
-            20.0
-        ));
-    }
-
-    #[test]
-    fn node_contains_point_3d_backface_flipped_and_culled_preserve3d_use_single_left_conjugation() {
-        let mut tree = crate::view_tree::ViewTree::new();
-        tree.set_unstyled(true);
-        let root = tree.create_element_node(
-            None,
-            "div",
-            None,
-            None,
-            crate::view_tree::ElementRoleFlags::NONE,
-        );
-        tree.set_inline_style(root, "width: 400px; height: 300px;");
-        let p = tree.create_element_node(
-            Some(root),
-            "div",
-            None,
-            None,
-            crate::view_tree::ElementRoleFlags::NONE,
-        );
-        tree.set_inline_style(
-            p,
-            "position: absolute; left: 0px; top: 0px; width: 100px; height: 60px; transform: perspective(400px) rotateY(30deg); transform-style: preserve-3d; transform-origin: 0 0; backface-visibility: hidden;",
-        );
-        let c = tree.create_element_node(
-            Some(p),
-            "div",
-            None,
-            None,
-            crate::view_tree::ElementRoleFlags::NONE,
-        );
-        tree.set_inline_style(
-            c,
-            "width: 100px; height: 60px; transform: rotateY(180deg); transform-origin: 0 0; backface-visibility: hidden;",
-        );
-        let p2 = tree.create_element_node(
-            Some(root),
-            "div",
-            None,
-            None,
-            crate::view_tree::ElementRoleFlags::NONE,
-        );
-        tree.set_inline_style(
-            p2,
-            "position: absolute; left: 200px; top: 100px; width: 40px; height: 20px; transform: perspective(400px) rotateY(120deg); transform-style: preserve-3d; transform-origin: 0 0; backface-visibility: hidden;",
-        );
-        let c2 = tree.create_element_node(
-            Some(p2),
-            "div",
-            None,
-            None,
-            crate::view_tree::ElementRoleFlags::NONE,
-        );
-        tree.set_inline_style(
-            c2,
-            "width: 40px; height: 20px; transform: rotateY(180deg); transform-origin: 0 0;",
-        );
-        drop(tree.build_paint_scene(400, 300));
-        tree.start_compositor_anim(krui_scene::CompositorAnimSpec {
-            layer_id: krui_scene::LayerId(p.index),
-            target: krui_scene::AnimTarget::ScaleX,
-            start_at: krui_ui_types::Timestamp(0),
-            duration_us: 1_000_000,
-            from: 1.0,
-            to: -1.0,
-            curve: krui_scene::AnimCurve::Linear,
-        });
-        tree.set_presented_timestamp(krui_ui_types::Timestamp::from_micros(1_000_000));
-        assert!(node_contains_point_3d(
-            &tree.inner.borrow(),
-            c,
-            46.188,
-            32.0
-        ));
-        assert!(!node_contains_point_3d(
-            &tree.inner.borrow(),
-            c,
-            -46.188,
-            32.0
-        ));
-        tree.start_compositor_anim(krui_scene::CompositorAnimSpec {
-            layer_id: krui_scene::LayerId(p2.index),
-            target: krui_scene::AnimTarget::TranslateX,
-            start_at: krui_ui_types::Timestamp(0),
-            duration_us: 1_000_000,
-            from: 0.0,
-            to: 400.0,
-            curve: krui_scene::AnimCurve::Linear,
-        });
-        tree.set_presented_timestamp(krui_ui_types::Timestamp::from_micros(500_000));
-        assert!(node_contains_point_3d(
-            &tree.inner.borrow(),
-            c2,
-            110.453,
-            110.453
-        ));
-        assert!(!node_contains_point_3d(
-            &tree.inner.borrow(),
-            c2,
-            135.24,
-            107.2
-        ));
-    }
-}
+mod tests;

@@ -10,6 +10,8 @@ use crate::selector_parse::parse_selector_list_str;
 use crate::{DeviceConfig, PointerKind};
 use krui_style::ColorScheme;
 
+const MAX_QUERY_NESTING_DEPTH: usize = 64;
+
 pub(super) fn parse_single_media_query(raw: &str, deps: &mut MediaDeps) -> Option<MediaQuery> {
     let mut s = raw.trim();
     if s.is_empty() {
@@ -43,7 +45,7 @@ pub(super) fn parse_single_media_query(raw: &str, deps: &mut MediaDeps) -> Optio
     let feature = if s.is_empty() {
         None
     } else {
-        Some(parse_media_expr(s, deps))
+        Some(parse_media_expr(s, deps, 0))
     };
     Some(MediaQuery {
         negated,
@@ -141,13 +143,16 @@ fn eval_media_feature(feat: &MediaFeature, cfg: DeviceConfig) -> TriBool {
     }
 }
 
-fn parse_media_expr(raw: &str, deps: &mut MediaDeps) -> MediaFeature {
+fn parse_media_expr(raw: &str, deps: &mut MediaDeps, depth: usize) -> MediaFeature {
+    if depth >= MAX_QUERY_NESTING_DEPTH {
+        return MediaFeature::Unknown;
+    }
     let s = raw.trim();
     if let Some(parts) = split_boolean_kw(s, "or") {
         return MediaFeature::Or(
             parts
                 .into_iter()
-                .map(|p| parse_media_expr(p, deps))
+                .map(|p| parse_media_expr(p, deps, depth + 1))
                 .collect(),
         );
     }
@@ -155,16 +160,16 @@ fn parse_media_expr(raw: &str, deps: &mut MediaDeps) -> MediaFeature {
         return MediaFeature::And(
             parts
                 .into_iter()
-                .map(|p| parse_media_expr(p, deps))
+                .map(|p| parse_media_expr(p, deps, depth + 1))
                 .collect(),
         );
     }
     if let Some(rest) = strip_leading_kw(s, "not") {
-        return MediaFeature::Not(Box::new(parse_media_expr(rest, deps)));
+        return MediaFeature::Not(Box::new(parse_media_expr(rest, deps, depth + 1)));
     }
     if let Some(inner) = unwrap_outer_paren(s) {
         if looks_like_boolean_group(inner) {
-            return parse_media_expr(inner, deps);
+            return parse_media_expr(inner, deps, depth + 1);
         }
         return parse_single_media_feature(inner, deps);
     }
@@ -287,19 +292,36 @@ fn parse_range_media_feature(raw: &str, deps: &mut MediaDeps) -> Option<MediaFea
 }
 
 pub(super) fn parse_container_expr(raw: &str) -> ContainerCond {
+    parse_container_expr_depth(raw, 0)
+}
+
+fn parse_container_expr_depth(raw: &str, depth: usize) -> ContainerCond {
+    if depth >= MAX_QUERY_NESTING_DEPTH {
+        return ContainerCond::Unknown;
+    }
     let s = raw.trim();
     if let Some(parts) = split_boolean_kw(s, "or") {
-        return ContainerCond::Or(parts.into_iter().map(parse_container_expr).collect());
+        return ContainerCond::Or(
+            parts
+                .into_iter()
+                .map(|p| parse_container_expr_depth(p, depth + 1))
+                .collect(),
+        );
     }
     if let Some(parts) = split_boolean_kw(s, "and") {
-        return ContainerCond::And(parts.into_iter().map(parse_container_expr).collect());
+        return ContainerCond::And(
+            parts
+                .into_iter()
+                .map(|p| parse_container_expr_depth(p, depth + 1))
+                .collect(),
+        );
     }
     if let Some(rest) = strip_leading_kw(s, "not") {
-        return ContainerCond::Not(Box::new(parse_container_expr(rest)));
+        return ContainerCond::Not(Box::new(parse_container_expr_depth(rest, depth + 1)));
     }
     if let Some(inner) = unwrap_outer_paren(s) {
         if looks_like_boolean_group(inner) {
-            return parse_container_expr(inner);
+            return parse_container_expr_depth(inner, depth + 1);
         }
         return parse_single_container_cond(inner);
     }
@@ -405,19 +427,31 @@ pub(super) fn eval_supports_expr(
     atoms: &mut AtomPool,
     prop_validator: &mut dyn FnMut(&str, &str, &mut AtomPool) -> bool,
 ) -> bool {
+    eval_supports_expr_depth(raw, atoms, prop_validator, 0)
+}
+
+fn eval_supports_expr_depth(
+    raw: &str,
+    atoms: &mut AtomPool,
+    prop_validator: &mut dyn FnMut(&str, &str, &mut AtomPool) -> bool,
+    depth: usize,
+) -> bool {
+    if depth >= MAX_QUERY_NESTING_DEPTH {
+        return false;
+    }
     let s = raw.trim();
     if let Some(parts) = split_boolean_kw(s, "or") {
         return parts
             .into_iter()
-            .any(|p| eval_supports_expr(p, atoms, prop_validator));
+            .any(|p| eval_supports_expr_depth(p, atoms, prop_validator, depth + 1));
     }
     if let Some(parts) = split_boolean_kw(s, "and") {
         return parts
             .into_iter()
-            .all(|p| eval_supports_expr(p, atoms, prop_validator));
+            .all(|p| eval_supports_expr_depth(p, atoms, prop_validator, depth + 1));
     }
     if let Some(rest) = strip_leading_kw(s, "not") {
-        return !eval_supports_expr(rest, atoms, prop_validator);
+        return !eval_supports_expr_depth(rest, atoms, prop_validator, depth + 1);
     }
     if let Some(inner) = strip_selector_fn(s) {
         return parse_selector_list_str(inner.trim(), atoms)
@@ -425,7 +459,7 @@ pub(super) fn eval_supports_expr(
     }
     if let Some(inner) = unwrap_outer_paren(s) {
         if looks_like_boolean_group(inner) || strip_selector_fn(inner.trim()).is_some() {
-            return eval_supports_expr(inner, atoms, prop_validator);
+            return eval_supports_expr_depth(inner, atoms, prop_validator, depth + 1);
         }
         if let Some(colon) = find_top_level_char(inner, b':') {
             let prop = inner[..colon].trim();

@@ -190,16 +190,21 @@ fn sync_node_text_context_inner(
             style.text.line_height,
             LineHeight::Normal | LineHeight::Px(_) | LineHeight::Factor(_)
         );
+    let next_ts = effective_node_text_style(role, style.text);
+    let ts_same = inner
+        .layout_engine
+        .text_context(taffy_node)
+        .is_some_and(|c| c.text_style == next_ts);
     let fixed_editable_box = role.is_text_editable()
         && definite_w
         && (definite_h || invariant_single_line_h)
-        && (is_ime_preedit || inner.layout_engine.has_text_context(taffy_node));
+        && (is_ime_preedit || (inner.layout_engine.has_text_context(taffy_node) && ts_same));
     if fixed_editable_box {
         return false;
     }
     let ctx = krui_css_engine::layout::TextContext {
         text: inner.style.intern_text(&effective_raw),
-        text_style: effective_node_text_style(role, style.text),
+        text_style: next_ts,
         min_line_height,
         single_line,
         intrinsic_size: None,

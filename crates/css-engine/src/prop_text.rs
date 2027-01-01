@@ -10,10 +10,25 @@ use krui_style::{
     parse_css_font_weight, parse_text_box_shorthand,
 };
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FontInheritCtx {
+    pub(crate) font_size: f32,
+    pub(crate) font_weight: u16,
+}
+
+impl FontInheritCtx {
+    pub(crate) const fn new(font_size: f32, font_weight: u16) -> Self {
+        Self {
+            font_size,
+            font_weight,
+        }
+    }
+}
+
 pub(crate) fn apply_text_prop(
     name: &str,
     value: &str,
-    parent_font_size: f32,
+    parent_font: FontInheritCtx,
     calc_ctx: CalcEvalCtx,
     color_ctx: ColorCtx,
     style: &mut ComputedNodeStyle,
@@ -35,7 +50,7 @@ pub(crate) fn apply_text_prop(
         "direction" => apply_direction_prop(v, style),
         "content" => apply_content_prop(v, style),
         _ => {
-            apply_font_prop(name, v, parent_font_size, calc_ctx, style)
+            apply_font_prop(name, v, parent_font, calc_ctx, style)
                 || apply_text_layout_prop(name, v, style)
         }
     }
@@ -66,10 +81,11 @@ fn apply_content_prop(v: &str, style: &mut ComputedNodeStyle) -> bool {
 fn apply_font_prop(
     name: &str,
     v: &str,
-    parent_font_size: f32,
+    parent_font: FontInheritCtx,
     calc_ctx: CalcEvalCtx,
     style: &mut ComputedNodeStyle,
 ) -> bool {
+    let parent_font_size = parent_font.font_size;
     match name {
         "font-size" => parse_font_size(v, parent_font_size, calc_ctx).is_some_and(|sz| {
             let clamped = sz.max(0.0);
@@ -78,7 +94,7 @@ fn apply_font_prop(
             style.inherited.text.font_size = Some(clamped);
             true
         }),
-        "font-weight" => parse_font_weight(v, style.text.font_weight).is_some_and(|w| {
+        "font-weight" => parse_font_weight(v, parent_font.font_weight).is_some_and(|w| {
             style.text.font_weight = w;
             style.inherited.text.font_weight = Some(w);
             true

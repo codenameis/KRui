@@ -30,10 +30,10 @@ fn resolve_box_lut_aux(
     env: &RecordEnv<'_>,
 ) -> (AuxBinding, f32) {
     match crate::sdf_instance::box_gradient_lut(spec) {
-        Some((stops, span)) => {
-            let (bg, lut_v) = luts.get_or_upload(env.ctx, stops, span);
-            (AuxBinding::Custom(segment.intern_aux_bg(bg)), lut_v)
-        }
+        Some((stops, span)) => match luts.get_or_upload(env.ctx, stops, span) {
+            Some((bg, lut_v)) => (AuxBinding::Custom(segment.intern_aux_bg(bg)), lut_v),
+            None => (AuxBinding::Dummy, 0.0),
+        },
         None => (AuxBinding::Dummy, 0.0),
     }
 }
@@ -266,6 +266,9 @@ pub(crate) fn build_perspective_composite_instance(
     }
     let has_mat = filter.has_color_matrix();
     let m = filter.to_color_matrix_4x5();
+    if has_mat && !m.iter().flatten().all(|v| v.is_finite()) {
+        return None;
+    }
     Some(SdfQuadInstance {
         screen_bounds: [x0, y0, x1, y1],
         center_and_vp: [

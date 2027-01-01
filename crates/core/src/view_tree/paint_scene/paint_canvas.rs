@@ -70,31 +70,40 @@ pub(crate) fn refresh_dirty_canvases(tree: &ViewTree) {
                 let vp = inner.dirty.current_paint_viewport();
                 let mut scroll_x = 0.0_f32;
                 let mut scroll_y = 0.0_f32;
-                let mut has_tx =
-                    node.style.paint.has_non_identity_transform() || node.has_unbounded_visual();
+                let mut skip_cull = node.style.paint.has_non_identity_transform()
+                    || node.has_unbounded_visual()
+                    || node.is_dialog()
+                    || inner.dom.open_popovers().contains(&nid)
+                    || inner.dirty.has_compositor_anim_for(nid)
+                    || matches!(
+                        node.style.layout.position,
+                        krui_style::PositionMode::Fixed | krui_style::PositionMode::Sticky
+                    );
                 let mut cur = node.parent;
                 while let Some(aid) = cur {
                     let anc = inner.node(aid)?;
-                    if anc.style.layout.is_scroll_container()
+                    if !skip_cull
+                        && anc.style.layout.is_scroll_container()
                         && let Some(sc) = inner.scroll(aid)
                     {
                         scroll_x += sc.scroll_x;
                         scroll_y += sc.scroll_y;
                     }
-                    if anc.style.paint.has_non_identity_transform() {
-                        has_tx = true;
+                    if anc.style.paint.has_non_identity_transform()
+                        || anc.has_unbounded_visual()
+                        || anc.is_dialog()
+                        || inner.dom.open_popovers().contains(&aid)
+                        || inner.dirty.has_compositor_anim_for(aid)
+                        || matches!(
+                            anc.style.layout.position,
+                            krui_style::PositionMode::Fixed | krui_style::PositionMode::Sticky
+                        )
+                    {
+                        skip_cull = true;
                     }
                     cur = anc.parent;
                 }
-                if vp.width > 0.0
-                    && !cv.canvas_dirty
-                    && token_gen.is_none()
-                    && !has_tx
-                    && !matches!(
-                        node.style.layout.position,
-                        krui_style::PositionMode::Fixed | krui_style::PositionMode::Sticky
-                    )
-                {
+                if vp.width > 0.0 && !cv.canvas_dirty && token_gen.is_none() && !skip_cull {
                     let sx = node.world_rect.x - scroll_x;
                     let sy = node.world_rect.y - scroll_y;
                     if sx + node.world_rect.width < vp.x - 2.0

@@ -2,7 +2,9 @@
 
 mod measure;
 
-pub(crate) use measure::{ParagraphMeasureInput, measure_paragraph_metrics, wrap_cached_paragraph};
+pub(crate) use measure::{
+    ClusterSpans, ParagraphMeasureInput, measure_paragraph_metrics, wrap_cached_paragraph,
+};
 
 use crate::font_metrics::CachedFaceMeta;
 use crate::font_stacks::is_cjk_or_hangul;
@@ -50,14 +52,25 @@ fn can_break_after_char(chars: &[char], c_end: usize, word_break: WordBreakMode)
     }
 }
 
+pub(super) struct HardLineSliceInput<'a> {
+    pub(super) lines: &'a [TextLineMetrics],
+    pub(super) char_x_offsets: &'a [f32],
+    pub(super) chars: &'a [char],
+    pub(super) clusters: ClusterSpans<'a>,
+}
+
 pub(super) fn split_hard_line_slices(
-    lines: &[TextLineMetrics],
-    char_x_offsets: &[f32],
-    chars: &[char],
+    input: HardLineSliceInput<'_>,
     hl_idx: usize,
     max_w: f32,
     style: &TextStyle,
 ) -> Vec<VisualSlice> {
+    let HardLineSliceInput {
+        lines,
+        char_x_offsets,
+        chars,
+        clusters,
+    } = input;
     let hl = &lines[hl_idx];
     if hl.start_char >= hl.end_char || !style.white_space.allows_wrap() {
         return vec![VisualSlice {
@@ -81,6 +94,28 @@ pub(super) fn split_hard_line_slices(
         char_cursor += g.chars().count();
         if let Some(slot) = grapheme_breaks.get_mut(char_cursor) {
             *slot = true;
+        }
+    }
+    // [Domain Why]: Keep multi-char shaped glyph clusters (ligatures, conjuncts) unbreakable.
+    let mut mark_unbreakable = |gs: usize, ge: usize| {
+        if ge > gs + 1 && gs >= hl.start_char && ge <= hl.end_char {
+            for inner in (gs + 1)..ge {
+                if let Some(slot) = grapheme_breaks.get_mut(inner - hl.start_char) {
+                    *slot = false;
+                }
+            }
+        }
+    };
+    match clusters {
+        ClusterSpans::Glyphs(glyphs) => {
+            for g in glyphs {
+                mark_unbreakable(g.char_start as usize, g.char_end as usize);
+            }
+        }
+        ClusterSpans::Spans(spans) => {
+            for &(gs, ge) in spans {
+                mark_unbreakable(gs as usize, ge as usize);
+            }
         }
     }
     let mut out = Vec::new();

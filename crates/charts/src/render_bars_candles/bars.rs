@@ -167,15 +167,20 @@ fn bar_series_width_and_offset(
         layout.x_domain.max(),
     );
     let slot_px = compute_slot_width(cols, &vis, layout, x_range);
+    let ratio = if bs.width_ratio.is_finite() {
+        bs.width_ratio.clamp(0.2, 0.92)
+    } else {
+        0.72
+    };
     match bs.mode {
         BarMode::Grouped => {
-            let total_w = slot_px * bs.width_ratio.clamp(0.2, 0.92);
+            let total_w = slot_px * ratio;
             let bw = (total_w / grouped_count as f32).max(2.0);
             let off = -total_w * 0.5 + (*grouped_ordinal as f32 + 0.5) * bw;
             *grouped_ordinal += 1;
             (bw, off)
         }
-        _ => ((slot_px * bs.width_ratio.clamp(0.2, 0.92)).max(2.0), 0.0),
+        _ => ((slot_px * ratio).max(2.0), 0.0),
     }
 }
 
@@ -354,11 +359,26 @@ fn compute_slot_width(
     x_range: PixelRange,
 ) -> f32 {
     if vis.len() >= 2 {
-        let p0 = layout.x_scale.to_px(cols.x()[vis.start], x_range);
-        let p1 = layout.x_scale.to_px(cols.x()[vis.start + 1], x_range);
-        (p1 - p0).abs().clamp(4.0, 96.0)
+        let xs = cols.x();
+        for idx in vis.start..vis.end.saturating_sub(1) {
+            if let (Some(&x0), Some(&x1)) = (xs.get(idx), xs.get(idx + 1))
+                && x0.is_finite()
+                && x1.is_finite()
+            {
+                let p0 = layout.x_scale.to_px(x0, x_range);
+                let p1 = layout.x_scale.to_px(x1, x_range);
+                let raw = (p1 - p0).abs();
+                if raw.is_finite() {
+                    return raw.clamp(4.0, 96.0);
+                }
+            }
+        }
+    }
+    let span = x_range.span().abs();
+    if span.is_finite() {
+        (span / (cols.len().max(1) as f32)).clamp(8.0, 80.0)
     } else {
-        (x_range.span().abs() / (cols.len().max(1) as f32)).clamp(8.0, 80.0)
+        16.0
     }
 }
 

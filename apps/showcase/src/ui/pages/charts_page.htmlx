@@ -15,14 +15,14 @@
         <button type="button" class="ch-theme-btn" :class.is-active="theme_sel.idx == 0" @click="select_m3">Material 3 Expressive</button>
         <button type="button" class="ch-theme-btn" :class.is-active="theme_sel.idx == 1" @click="select_tailwind">Tailwind CSS</button>
         <button type="button" class="ch-theme-btn" :class.is-active="theme_sel.idx == 2" @click="select_glass">Liquid Glass</button>
-        <span class="ch-status-pill">{{ state.chart_zoom }}</span>
+        <span class="ch-status-pill">{{ state.c2d.zoom }}</span>
       </div>
     </header>
 
     <article class="ui-card ui-card-elevated ch-card">
       <div class="ch-card-head">
         <span class="ch-card-title">2D Financial &amp; Analytical Charts</span>
-        <span class="ch-readout">{{ state.chart_summary }}</span>
+        <span class="ch-readout">{{ state.c2d.summary }}</span>
       </div>
       <div class="ch-toolbar">
         <button type="button" class="ch-btn" :class.is-active="chart_preset == 0" @click="preset_ohlc">OHLC + BB + Vol</button>
@@ -38,17 +38,17 @@
         <button type="button" class="ch-btn" :class.is-active="minimap_on" @click="toggle_minimap">Minimap</button>
       </div>
       <div class="ch-legend">
-        <template if="state.legends.s0.present">
-          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.legends.s0.visible" @click="toggle_legend_0">{{ state.legends.s0.name }}</button>
+        <template if="state.c2d.legends.s0.present">
+          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.c2d.legends.s0.visible" @click="toggle_legend_0">{{ state.c2d.legends.s0.name }}</button>
         </template>
-        <template if="state.legends.s1.present">
-          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.legends.s1.visible" @click="toggle_legend_1">{{ state.legends.s1.name }}</button>
+        <template if="state.c2d.legends.s1.present">
+          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.c2d.legends.s1.visible" @click="toggle_legend_1">{{ state.c2d.legends.s1.name }}</button>
         </template>
-        <template if="state.legends.s2.present">
-          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.legends.s2.visible" @click="toggle_legend_2">{{ state.legends.s2.name }}</button>
+        <template if="state.c2d.legends.s2.present">
+          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.c2d.legends.s2.visible" @click="toggle_legend_2">{{ state.c2d.legends.s2.name }}</button>
         </template>
-        <template if="state.legends.s3.present">
-          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.legends.s3.visible" @click="toggle_legend_3">{{ state.legends.s3.name }}</button>
+        <template if="state.c2d.legends.s3.present">
+          <button type="button" class="ch-legend-chip" :class.is-hidden="!state.c2d.legends.s3.visible" @click="toggle_legend_3">{{ state.c2d.legends.s3.name }}</button>
         </template>
       </div>
       <div class="ch-stage-frame">
@@ -60,47 +60,47 @@
           @wheel.prevent="on_chart_wheel($event)"
         >
           <div class="ch-layer">
-            <chart-canvas-widget :draw="state.chart_data_draw" :redraw-mode="state.redraw_mode" />
+            <chart-canvas-widget :draw="state.c2d.data_draw" :redraw-mode="state.redraw_mode" />
           </div>
           <div class="ch-layer ch-layer-overlay">
-            <chart-canvas-widget :draw="state.chart_overlay_draw" :redraw-mode="state.redraw_mode" />
+            <chart-canvas-widget :draw="state.c2d.overlay_draw" :redraw-mode="state.redraw_mode" />
           </div>
-          <template if="state.chart_tt.visible">
-            <div class="ch-tooltip" :style.--tt-x="state.chart_tt.x_css" :style.--tt-y="state.chart_tt.y_css">
-              <span class="ch-tt-title">{{ state.chart_tt.title }}</span>
-              <template if="state.chart_tt.r0.present">
+          <template if="state.c2d.tooltip.visible">
+            <div class="ch-tooltip" :style.--tt-x="state.c2d.tooltip.x_css" :style.--tt-y="state.c2d.tooltip.y_css">
+              <span class="ch-tt-title">{{ state.c2d.tooltip.title }}</span>
+              <template if="state.c2d.tooltip.r0.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart_tt.r0.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart_tt.r0.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart_tt.r0.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c2d.tooltip.r0.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c2d.tooltip.r0.label }}</span>
+                  <span class="ch-tt-val">{{ state.c2d.tooltip.r0.value }}</span>
                 </div>
               </template>
-              <template if="state.chart_tt.r1.present">
+              <template if="state.c2d.tooltip.r1.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart_tt.r1.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart_tt.r1.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart_tt.r1.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c2d.tooltip.r1.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c2d.tooltip.r1.label }}</span>
+                  <span class="ch-tt-val">{{ state.c2d.tooltip.r1.value }}</span>
                 </div>
               </template>
-              <template if="state.chart_tt.r2.present">
+              <template if="state.c2d.tooltip.r2.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart_tt.r2.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart_tt.r2.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart_tt.r2.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c2d.tooltip.r2.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c2d.tooltip.r2.label }}</span>
+                  <span class="ch-tt-val">{{ state.c2d.tooltip.r2.value }}</span>
                 </div>
               </template>
-              <template if="state.chart_tt.r3.present">
+              <template if="state.c2d.tooltip.r3.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart_tt.r3.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart_tt.r3.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart_tt.r3.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c2d.tooltip.r3.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c2d.tooltip.r3.label }}</span>
+                  <span class="ch-tt-val">{{ state.c2d.tooltip.r3.value }}</span>
                 </div>
               </template>
-              <template if="state.chart_tt.r4.present">
+              <template if="state.c2d.tooltip.r4.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart_tt.r4.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart_tt.r4.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart_tt.r4.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c2d.tooltip.r4.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c2d.tooltip.r4.label }}</span>
+                  <span class="ch-tt-val">{{ state.c2d.tooltip.r4.value }}</span>
                 </div>
               </template>
             </div>
@@ -112,7 +112,7 @@
     <article class="ui-card ui-card-elevated ch-card">
       <div class="ch-card-head">
         <span class="ch-card-title">Interactive BI Pivot Chart</span>
-        <span class="ch-readout">{{ state.pivot_summary }}</span>
+        <span class="ch-readout">{{ state.pivot.summary }}</span>
       </div>
       <div class="ch-toolbar">
         <button type="button" class="ch-btn" :class.is-active="pivot_agg == 0" @click="pivot_agg_sum">Sum</button>
@@ -136,47 +136,47 @@
           @wheel.prevent="on_pivot_wheel($event)"
         >
           <div class="ch-layer">
-            <chart-canvas-widget :draw="state.pivot_data_draw" :redraw-mode="state.redraw_mode" />
+            <chart-canvas-widget :draw="state.pivot.data_draw" :redraw-mode="state.redraw_mode" />
           </div>
           <div class="ch-layer ch-layer-overlay">
-            <chart-canvas-widget :draw="state.pivot_overlay_draw" :redraw-mode="state.redraw_mode" />
+            <chart-canvas-widget :draw="state.pivot.overlay_draw" :redraw-mode="state.redraw_mode" />
           </div>
-          <template if="state.pivot_tt.visible">
-            <div class="ch-tooltip" :style.--tt-x="state.pivot_tt.x_css" :style.--tt-y="state.pivot_tt.y_css">
-              <span class="ch-tt-title">{{ state.pivot_tt.title }}</span>
-              <template if="state.pivot_tt.r0.present">
+          <template if="state.pivot.tooltip.visible">
+            <div class="ch-tooltip" :style.--tt-x="state.pivot.tooltip.x_css" :style.--tt-y="state.pivot.tooltip.y_css">
+              <span class="ch-tt-title">{{ state.pivot.tooltip.title }}</span>
+              <template if="state.pivot.tooltip.r0.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.pivot_tt.r0.color_css"></span>
-                  <span class="ch-tt-label">{{ state.pivot_tt.r0.label }}</span>
-                  <span class="ch-tt-val">{{ state.pivot_tt.r0.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.pivot.tooltip.r0.color_css"></span>
+                  <span class="ch-tt-label">{{ state.pivot.tooltip.r0.label }}</span>
+                  <span class="ch-tt-val">{{ state.pivot.tooltip.r0.value }}</span>
                 </div>
               </template>
-              <template if="state.pivot_tt.r1.present">
+              <template if="state.pivot.tooltip.r1.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.pivot_tt.r1.color_css"></span>
-                  <span class="ch-tt-label">{{ state.pivot_tt.r1.label }}</span>
-                  <span class="ch-tt-val">{{ state.pivot_tt.r1.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.pivot.tooltip.r1.color_css"></span>
+                  <span class="ch-tt-label">{{ state.pivot.tooltip.r1.label }}</span>
+                  <span class="ch-tt-val">{{ state.pivot.tooltip.r1.value }}</span>
                 </div>
               </template>
-              <template if="state.pivot_tt.r2.present">
+              <template if="state.pivot.tooltip.r2.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.pivot_tt.r2.color_css"></span>
-                  <span class="ch-tt-label">{{ state.pivot_tt.r2.label }}</span>
-                  <span class="ch-tt-val">{{ state.pivot_tt.r2.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.pivot.tooltip.r2.color_css"></span>
+                  <span class="ch-tt-label">{{ state.pivot.tooltip.r2.label }}</span>
+                  <span class="ch-tt-val">{{ state.pivot.tooltip.r2.value }}</span>
                 </div>
               </template>
-              <template if="state.pivot_tt.r3.present">
+              <template if="state.pivot.tooltip.r3.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.pivot_tt.r3.color_css"></span>
-                  <span class="ch-tt-label">{{ state.pivot_tt.r3.label }}</span>
-                  <span class="ch-tt-val">{{ state.pivot_tt.r3.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.pivot.tooltip.r3.color_css"></span>
+                  <span class="ch-tt-label">{{ state.pivot.tooltip.r3.label }}</span>
+                  <span class="ch-tt-val">{{ state.pivot.tooltip.r3.value }}</span>
                 </div>
               </template>
-              <template if="state.pivot_tt.r4.present">
+              <template if="state.pivot.tooltip.r4.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.pivot_tt.r4.color_css"></span>
-                  <span class="ch-tt-label">{{ state.pivot_tt.r4.label }}</span>
-                  <span class="ch-tt-val">{{ state.pivot_tt.r4.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.pivot.tooltip.r4.color_css"></span>
+                  <span class="ch-tt-label">{{ state.pivot.tooltip.r4.label }}</span>
+                  <span class="ch-tt-val">{{ state.pivot.tooltip.r4.value }}</span>
                 </div>
               </template>
             </div>
@@ -188,7 +188,7 @@
     <article class="ui-card ui-card-elevated ch-card">
       <div class="ch-card-head">
         <span class="ch-card-title">3D Analytical Charts (Surface · Bars · Scatter)</span>
-        <span class="ch-readout">{{ state.chart3d_summary }}</span>
+        <span class="ch-readout">{{ state.c3d.summary }}</span>
       </div>
       <div class="ch-toolbar">
         <button type="button" class="ch-btn" :class.is-active="c3d.model_kind == 0" @click="mode_surface">Surface 40x40</button>
@@ -200,10 +200,10 @@
         <button type="button" class="ch-btn" @click="cam_front">Front-Side</button>
         <span class="ch-sep"></span>
         <span class="ch-status-pill">
-          <template if="state.use_gpu_3d">wgpu 4x MSAA</template>
+          <template if="state.c3d.use_gpu">wgpu 4x MSAA</template>
           <template else>CPU Fallback</template>
         </span>
-        <span class="ch-status-pill">{{ state.chart3d_cam_status }}</span>
+        <span class="ch-status-pill">{{ state.c3d.cam_status }}</span>
       </div>
       <div class="ch-toolbar">
         <button type="button" class="ch-btn" :class.is-active="c3d.color_map_idx == 0" @click="cmap_scichart">SciChart</button>
@@ -227,38 +227,38 @@
           @wheel.prevent="on_3d_wheel($event)"
         >
           <div class="ch-layer">
-            <template if="state.use_gpu_3d">
-              <viewport class="krui-3d-gpu-viewport" :texture="state.gpu_tex_id" :viewport-size="state.gpu_vp_size" />
+            <template if="state.c3d.use_gpu">
+              <viewport class="krui-3d-gpu-viewport" :texture="state.c3d.gpu_tex_id" :viewport-size="state.c3d.gpu_vp_size" />
             </template>
             <template else>
-              <chart-canvas-widget :draw="state.chart3d_data_draw" :redraw-mode="state.redraw_mode" />
+              <chart-canvas-widget :draw="state.c3d.data_draw" :redraw-mode="state.redraw_mode" />
             </template>
           </div>
           <div class="ch-layer ch-layer-overlay">
-            <chart-canvas-widget :draw="state.chart3d_overlay_draw" :redraw-mode="state.redraw_mode" />
+            <chart-canvas-widget :draw="state.c3d.overlay_draw" :redraw-mode="state.redraw_mode" />
           </div>
-          <template if="state.chart3d_tt.visible">
-            <div class="ch-tooltip" :style.--tt-x="state.chart3d_tt.x_css" :style.--tt-y="state.chart3d_tt.y_css">
-              <span class="ch-tt-title">{{ state.chart3d_tt.title }}</span>
-              <template if="state.chart3d_tt.r0.present">
+          <template if="state.c3d.tooltip.visible">
+            <div class="ch-tooltip" :style.--tt-x="state.c3d.tooltip.x_css" :style.--tt-y="state.c3d.tooltip.y_css">
+              <span class="ch-tt-title">{{ state.c3d.tooltip.title }}</span>
+              <template if="state.c3d.tooltip.r0.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart3d_tt.r0.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart3d_tt.r0.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart3d_tt.r0.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c3d.tooltip.r0.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c3d.tooltip.r0.label }}</span>
+                  <span class="ch-tt-val">{{ state.c3d.tooltip.r0.value }}</span>
                 </div>
               </template>
-              <template if="state.chart3d_tt.r1.present">
+              <template if="state.c3d.tooltip.r1.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart3d_tt.r1.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart3d_tt.r1.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart3d_tt.r1.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c3d.tooltip.r1.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c3d.tooltip.r1.label }}</span>
+                  <span class="ch-tt-val">{{ state.c3d.tooltip.r1.value }}</span>
                 </div>
               </template>
-              <template if="state.chart3d_tt.r2.present">
+              <template if="state.c3d.tooltip.r2.present">
                 <div class="ch-tt-row">
-                  <span class="ch-tt-dot" :style.--dot-c="state.chart3d_tt.r2.color_css"></span>
-                  <span class="ch-tt-label">{{ state.chart3d_tt.r2.label }}</span>
-                  <span class="ch-tt-val">{{ state.chart3d_tt.r2.value }}</span>
+                  <span class="ch-tt-dot" :style.--dot-c="state.c3d.tooltip.r2.color_css"></span>
+                  <span class="ch-tt-label">{{ state.c3d.tooltip.r2.label }}</span>
+                  <span class="ch-tt-val">{{ state.c3d.tooltip.r2.value }}</span>
                 </div>
               </template>
             </div>

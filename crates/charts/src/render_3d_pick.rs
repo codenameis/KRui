@@ -131,8 +131,16 @@ pub(crate) fn resolve_chart3d_y_bounds(spec: &Chart3dSpec, ds: &Chart3dDataset) 
     }
     let lo = (raw_lo / step).floor() * step;
     let hi = (raw_hi / step).ceil() * step;
+    if !lo.is_finite() || !hi.is_finite() {
+        return (dom.min(), dom.max());
+    }
     if (hi - lo).abs() <= 1e-12 {
-        (lo, lo + step)
+        let hi_next = lo + step;
+        if hi_next.is_finite() {
+            (lo, hi_next)
+        } else {
+            (dom.min(), dom.max())
+        }
     } else {
         (lo, hi)
     }

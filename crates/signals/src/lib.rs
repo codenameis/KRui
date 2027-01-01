@@ -24,11 +24,10 @@ mod derived;
 mod frame_clock;
 mod read_signal;
 pub(crate) mod runtime;
-mod signal_ops;
+mod signal;
 mod spring;
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub(crate) mod tokio_bridge;
-mod update_guard;
 mod waker;
 
 pub use callback::Callback;
@@ -48,12 +47,13 @@ pub use runtime::{
 };
 #[cfg(all(feature = "tokio", not(target_arch = "wasm32")))]
 pub use tokio_bridge::{
-    AsyncRuntimeMode, init_async_runtime_mode, try_tokio_handle, try_tokio_runtime,
+    AsyncRuntimeError, AsyncRuntimeMode, init_async_runtime_mode, try_tokio_handle,
+    try_tokio_runtime,
 };
 pub use waker::{WakeCallback, set_wake_callback, wake_ui_loop};
 
 use runtime::{RUNTIME, ensure_signal_up_to_date};
-use signal_ops::{SignalReadGuard, allocate_signal_slot, record_active_subscription};
+use signal::{SignalReadGuard, allocate_signal_slot, record_active_subscription};
 use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
@@ -245,5 +245,3 @@ impl<T: 'static> Signal<T> {
         Some(f(val_ref))
     }
 }
-
-mod signal_methods;

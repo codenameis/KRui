@@ -6,7 +6,7 @@ use crate::color_parse::ColorCtx;
 use crate::computed_style::ComputedNodeStyle;
 use crate::prop_layout::apply_layout_prop;
 use crate::prop_paint::apply_paint_prop;
-use crate::prop_text::apply_text_prop;
+use crate::prop_text::{FontInheritCtx, apply_text_prop};
 mod supports;
 
 #[cfg(test)]
@@ -145,8 +145,14 @@ pub(crate) fn supports_property_value(prop: &str, val: &str, atoms: &mut AtomPoo
     let mut scratch = ComputedNodeStyle::default();
     let calc_ctx = CalcEvalCtx::default();
     let color_ctx = ColorCtx::default();
-    apply_text_prop(&pl, v, 16.0, calc_ctx, color_ctx, &mut scratch)
-        || apply_paint_prop(&pl, v, calc_ctx, color_ctx, &mut scratch)
+    apply_text_prop(
+        &pl,
+        v,
+        FontInheritCtx::new(16.0, 400),
+        calc_ctx,
+        color_ctx,
+        &mut scratch,
+    ) || apply_paint_prop(&pl, v, calc_ctx, color_ctx, &mut scratch)
         || apply_layout_prop(&pl, v, calc_ctx, atoms, &mut scratch)
 }
 

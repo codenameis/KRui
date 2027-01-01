@@ -1,8 +1,11 @@
 //! Pointer, wheel, mouse button, focus, and touch event dispatch on `StandardWindowHost`.
 
-use super::{should_skip_redundant_cursor_move, wheel_delta_to_logical};
+use super::{StandardWindowHost, WindowEventHooks};
+use crate::cursor_routing::{
+    button_capture_bit, is_same_logical_pos, should_skip_redundant_cursor_move,
+    wheel_delta_to_logical,
+};
 use crate::frame_pacing::mouse_button_code;
-use crate::window_loop::{StandardWindowHost, WindowEventHooks};
 use krui_host_api::HostedApp;
 use krui_ui_types::{PointerButton, TouchPhaseKind};
 use winit::dpi::PhysicalPosition;
@@ -295,16 +298,6 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
             self.request_redraw_only();
         }
     }
-}
-
-#[inline]
-pub(super) const fn button_capture_bit(code: u8) -> u8 {
-    if code < 8 { 1u8 << code } else { 0 }
-}
-
-#[inline]
-pub(super) fn is_same_logical_pos(a: (f32, f32), b: (f32, f32)) -> bool {
-    (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4
 }
 
 #[cfg(all(test, target_os = "windows"))]

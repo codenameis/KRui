@@ -16,6 +16,21 @@ pub(crate) struct ReplaceChildrenReport {
 }
 
 impl DomArena {
+    pub(crate) fn is_slot_empty(&self, idx: u32) -> bool {
+        let Some(slot) = self.slots.get(idx as usize) else {
+            return true;
+        };
+        let mut cur = slot.first_child();
+        while let Some(cid) = cur {
+            let cs = &self.slots[cid as usize];
+            if cs.is_element() || cs.is_text_non_empty() {
+                return false;
+            }
+            cur = cs.next_sibling();
+        }
+        true
+    }
+
     pub(crate) fn set_root_element(&mut self, root: CssNodeId) {
         let prev = self.root_element;
         let next = self.resolve_live(root);

@@ -81,8 +81,14 @@ impl KioskInputRouter {
     ) -> bool {
         match event {
             EvdevInputEvent::TouchDown { slot, raw_x, raw_y } => {
-                self.flush_hangul_to_app(app);
+                if !raw_x.is_finite() || !raw_y.is_finite() {
+                    return false;
+                }
                 let (x, y) = self.calibration.map_point(raw_x, raw_y);
+                if !x.is_finite() || !y.is_finite() {
+                    return false;
+                }
+                self.flush_hangul_to_app(app);
                 self.send(
                     app,
                     HostInputEvent::Touch {
@@ -100,7 +106,18 @@ impl KioskInputRouter {
                 raw_y,
                 dt_secs,
             } => {
+                if !raw_x.is_finite() || !raw_y.is_finite() {
+                    return false;
+                }
                 let (x, y) = self.calibration.map_point(raw_x, raw_y);
+                if !x.is_finite() || !y.is_finite() {
+                    return false;
+                }
+                let dt = if dt_secs.is_finite() && dt_secs >= 0.0 {
+                    dt_secs
+                } else {
+                    0.0
+                };
                 self.send(
                     app,
                     HostInputEvent::Touch {
@@ -108,12 +125,18 @@ impl KioskInputRouter {
                         phase: TouchPhaseKind::Moved,
                         x,
                         y,
-                        dt_secs,
+                        dt_secs: dt,
                     },
                 )
             }
             EvdevInputEvent::TouchUp { slot, raw_x, raw_y } => {
+                if !raw_x.is_finite() || !raw_y.is_finite() {
+                    return false;
+                }
                 let (x, y) = self.calibration.map_point(raw_x, raw_y);
+                if !x.is_finite() || !y.is_finite() {
+                    return false;
+                }
                 self.send(
                     app,
                     HostInputEvent::Touch {
@@ -199,6 +222,12 @@ impl KioskInputRouter {
             if is_password {
                 self.hangul = Hangul2BulsikAutomaton::new();
             }
+            let mut buf = [0_u8; 4];
+            let s = ch.encode_utf8(&mut buf).to_string();
+            return self.send(app, HostInputEvent::TextInput(s));
+        }
+        if !ch.is_ascii_alphabetic() {
+            self.flush_hangul_to_app(app);
             let mut buf = [0_u8; 4];
             let s = ch.encode_utf8(&mut buf).to_string();
             return self.send(app, HostInputEvent::TextInput(s));

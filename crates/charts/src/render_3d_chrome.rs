@@ -193,8 +193,9 @@ pub(crate) fn draw_orientation_triad(
     texts: &mut Vec<DeferredText3d>,
 ) {
     let anchor = [40.0_f32, (size.height - 38.0).max(44.0)];
-    let yaw = cam.yaw_deg.to_radians();
-    let pitch = cam.pitch_deg.clamp(5.0, 86.0).to_radians();
+    let (safe_yaw, safe_pitch, _) = cam.sanitized_pose();
+    let yaw = safe_yaw.to_radians();
+    let pitch = safe_pitch.clamp(5.0, 86.0).to_radians();
     let axes = [
         ([1.0_f32, 0.0, 0.0], rgba(0xef, 0x44, 0x44, 255), "X"),
         ([0.0, 1.0, 0.0], rgba(0x22, 0xc5, 0x5e, 255), "Y"),

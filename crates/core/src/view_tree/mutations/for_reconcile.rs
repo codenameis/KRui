@@ -81,16 +81,17 @@ impl ViewTree {
     /// Allocates a non-layout, non-visual anchor marker node in `parent`.
     pub fn create_anchor_node(&mut self, parent: Option<NodeId>) -> NodeId {
         let mut inner = self.inner.borrow_mut();
+        let valid_parent = parent.filter(|&pid| inner.node(pid).is_some());
         let node_id = inner
             .dom
-            .alloc_node(|node_id| ElementNode::new_anchor(node_id, parent));
+            .alloc_node(|node_id| ElementNode::new_anchor(node_id, valid_parent));
         let _ = inner.ensure_anchor(node_id);
 
-        if let Some(pid) = parent {
+        if let Some(pid) = valid_parent {
             if let Some(pnode) = inner.node_mut(pid) {
                 pnode.children.push(node_id);
             }
-        } else {
+        } else if parent.is_none() {
             inner.dom.push_root(node_id);
         }
         node_id

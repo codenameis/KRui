@@ -53,9 +53,9 @@ pub fn renderer_config_from_env() -> RendererRuntimeConfig {
 fn build_desktop_session<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(
     ctx: Ctx,
     config: RendererRuntimeConfig,
-) -> Result<EngineSession<NativeApp<V, Ctx, Ctx>>, &'static str> {
+) -> Result<EngineSession<NativeApp<V, Ctx, Ctx>>, String> {
     let handle = krui_signals::try_tokio_handle()
-        .map_err(|_| "failed to initialize shared tokio runtime")?;
+        .map_err(|err| format!("failed to initialize shared tokio runtime: {err}"))?;
     let app = NativeApp::<V, Ctx, Ctx>::builder(ctx)
         .asset_loader(Arc::new(krui_assets::FsAssetLoader::new()))
         .with_tokio_handle(handle)
@@ -85,7 +85,7 @@ pub fn launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(title: &str, 
 pub fn try_launch_with_title<V: ViewRoot<Ctx> + 'static, Ctx: 'static>(
     title: &str,
     ctx: Ctx,
-) -> Result<(), &'static str> {
+) -> Result<(), String> {
     let session = build_desktop_session::<V, Ctx>(ctx, renderer_config_from_env())?;
     run_app_window(title, session);
     Ok(())
@@ -108,7 +108,7 @@ pub fn try_launch_with_title_and_hooks<V, Ctx, H>(
     title: &str,
     ctx: Ctx,
     hooks: H,
-) -> Result<(), &'static str>
+) -> Result<(), String>
 where
     V: ViewRoot<Ctx> + 'static,
     Ctx: 'static,
@@ -120,9 +120,9 @@ where
 }
 
 /// Runs a headless software-rendered frontend session for `frames` frames without opening a window.
-pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(), &'static str> {
+pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(), String> {
     let handle = krui_signals::try_tokio_handle()
-        .map_err(|_| "failed to initialize shared tokio runtime")?;
+        .map_err(|err| format!("failed to initialize shared tokio runtime: {err}"))?;
     let app = NativeApp::<V, Ctx, &Ctx>::builder(ctx)
         .asset_loader(Arc::new(krui_assets::FsAssetLoader::new()))
         .with_tokio_handle(handle)

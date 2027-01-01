@@ -1,6 +1,7 @@
 //! High-level data-oriented [`ChartController`] uniting 3-layer Data, Overlay, and Chrome UI.
 
-use crate::controller_ops::{
+use crate::controller_runtime::{
+    CoreStateSignals, HoverCacheSignals, InputSignalRefs, TooltipChromeSignals, TooltipTextSignals,
     build_input_handlers, draw_data_layer_pass, draw_overlay_layer_pass, format_idle_summary,
     format_zoom_badge,
 };
@@ -105,12 +106,31 @@ impl ChartController {
             measured: sig_measured,
         });
         let (on_pointer_down, on_pointer_move, on_pointer_up, on_wheel) =
-            build_input_handlers(crate::controller_ops::InputSignalRefs {
-                core: (sig_spec, sig_data, sig_vp, sig_inter, sig_theme),
+            build_input_handlers(InputSignalRefs {
+                core: CoreStateSignals {
+                    spec: sig_spec,
+                    dataset: sig_data,
+                    viewport: sig_vp,
+                    interaction: sig_inter,
+                    theme: sig_theme,
+                },
                 measured: sig_measured,
-                chrome: (sig_tt_vis, sig_tt_op, sig_tt_x, sig_tt_y),
-                texts: (sig_tt_title, sig_tt_items, sig_docked, sig_vp_status),
-                cache: (sig_hover_key, sig_hover_rev),
+                chrome: TooltipChromeSignals {
+                    visible: sig_tt_vis,
+                    opacity: sig_tt_op,
+                    x: sig_tt_x,
+                    y: sig_tt_y,
+                },
+                texts: TooltipTextSignals {
+                    title: sig_tt_title,
+                    items: sig_tt_items,
+                    docked_summary: sig_docked,
+                    viewport_status: sig_vp_status,
+                },
+                cache: HoverCacheSignals {
+                    key: sig_hover_key,
+                    rev: sig_hover_rev,
+                },
             });
 
         Self {
@@ -333,7 +353,13 @@ fn build_layer_draws(s: LayerSignals) -> (CanvasDraw, CanvasDraw) {
         draw_data_layer_pass(
             ctx,
             size,
-            (spec, dataset, viewport, interaction, theme),
+            CoreStateSignals {
+                spec,
+                dataset,
+                viewport,
+                interaction,
+                theme,
+            },
             scratch,
             measured,
         );
@@ -342,7 +368,13 @@ fn build_layer_draws(s: LayerSignals) -> (CanvasDraw, CanvasDraw) {
         draw_overlay_layer_pass(
             ctx,
             size,
-            (spec, dataset, viewport, interaction, theme),
+            CoreStateSignals {
+                spec,
+                dataset,
+                viewport,
+                interaction,
+                theme,
+            },
             measured,
         );
     });

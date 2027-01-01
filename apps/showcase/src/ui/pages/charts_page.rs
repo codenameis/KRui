@@ -19,38 +19,49 @@ use krui::{
 };
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 use ui::{StylesheetSlot, Use, View};
 
 const DEFAULT_VP3D_SIZE: (u32, u32) = (640, 440);
+
+struct Chart2dCardState {
+    ctrl: ChartController,
+    data_draw: CanvasDraw,
+    overlay_draw: CanvasDraw,
+    summary: String,
+    zoom: String,
+    legends: LegendChips,
+    tooltip: FloatingTooltipState,
+}
+
+struct PivotCardState {
+    ctrl: PivotChartController,
+    data_draw: CanvasDraw,
+    overlay_draw: CanvasDraw,
+    summary: String,
+    tooltip: FloatingTooltipState,
+}
+
+struct Chart3dCardState {
+    ctrl: Chart3dController,
+    is_dark: Rc<Cell<bool>>,
+    data_draw: CanvasDraw,
+    overlay_draw: CanvasDraw,
+    summary: String,
+    cam_status: String,
+    tooltip: FloatingTooltipState,
+    use_gpu: bool,
+    gpu_tex_id: ExternalTextureId,
+    gpu_vp_size: (u32, u32),
+}
 
 struct ScopedChartsState {
     scope: Option<Scope>,
     reg_id_2d: u64,
     reg_id_3d: u64,
-    chart: ChartController,
-    pivot: PivotChartController,
-    chart3d: Chart3dController,
-    is_dark_3d: Rc<Cell<bool>>,
-    chart_data_draw: CanvasDraw,
-    chart_overlay_draw: CanvasDraw,
-    pivot_data_draw: CanvasDraw,
-    pivot_overlay_draw: CanvasDraw,
-    chart3d_data_draw: CanvasDraw,
-    chart3d_overlay_draw: CanvasDraw,
     redraw_mode: CanvasRedrawMode,
-    chart_summary: String,
-    chart_zoom: String,
-    pivot_summary: String,
-    chart3d_summary: String,
-    chart3d_cam_status: String,
-    legends: LegendChips,
-    chart_tt: FloatingTooltipState,
-    pivot_tt: FloatingTooltipState,
-    chart3d_tt: FloatingTooltipState,
-    use_gpu_3d: bool,
-    gpu_tex_id: ExternalTextureId,
-    gpu_vp_size: (u32, u32),
+    c2d: Chart2dCardState,
+    pivot: PivotCardState,
+    c3d: Chart3dCardState,
 }
 
 impl Default for ScopedChartsState {
@@ -79,47 +90,44 @@ impl Default for ScopedChartsState {
             chart3d.clone(),
             Rc::clone(&is_dark_3d),
             CHART3D_TEX_ID,
-            Arc::new(ShowcaseRuntimeFlags::new(use_gpu_3d)),
+            chart_bridge::shared_runtime(use_gpu_3d),
         );
-        let chart_data_draw = chart.data_draw.clone();
-        let chart_overlay_draw = chart.overlay_draw.clone();
-        let pivot_data_draw = pivot.chart.data_draw.clone();
-        let pivot_overlay_draw = pivot.chart.overlay_draw.clone();
-        let chart3d_data_draw = chart3d.data_draw.clone();
-        let chart3d_overlay_draw = chart3d.overlay_draw.clone();
-        let chart_summary = chart.docked_summary.get_untracked();
-        let chart_zoom = chart.viewport_status.get_untracked();
-        let pivot_summary = pivot.summary_label.get_untracked();
-        let chart3d_summary = chart3d.docked_summary.get_untracked();
-        let chart3d_cam_status = chart3d.camera_status.get_untracked();
-        let legends = LegendChips::from_chart(&chart);
+        let c2d = Chart2dCardState {
+            data_draw: chart.data_draw.clone(),
+            overlay_draw: chart.overlay_draw.clone(),
+            summary: chart.docked_summary.get_untracked(),
+            zoom: chart.viewport_status.get_untracked(),
+            legends: LegendChips::from_chart(&chart),
+            tooltip: FloatingTooltipState::default(),
+            ctrl: chart,
+        };
+        let pivot_card = PivotCardState {
+            data_draw: pivot.chart.data_draw.clone(),
+            overlay_draw: pivot.chart.overlay_draw.clone(),
+            summary: pivot.summary_label.get_untracked(),
+            tooltip: FloatingTooltipState::default(),
+            ctrl: pivot,
+        };
+        let c3d = Chart3dCardState {
+            data_draw: chart3d.data_draw.clone(),
+            overlay_draw: chart3d.overlay_draw.clone(),
+            summary: chart3d.docked_summary.get_untracked(),
+            cam_status: chart3d.camera_status.get_untracked(),
+            tooltip: FloatingTooltipState::default(),
+            is_dark: is_dark_3d,
+            use_gpu: use_gpu_3d,
+            gpu_tex_id: CHART3D_TEX_ID,
+            gpu_vp_size: DEFAULT_VP3D_SIZE,
+            ctrl: chart3d,
+        };
         Self {
             scope: Some(scope),
             reg_id_2d,
             reg_id_3d,
-            chart,
-            pivot,
-            chart3d,
-            is_dark_3d,
-            chart_data_draw,
-            chart_overlay_draw,
-            pivot_data_draw,
-            pivot_overlay_draw,
-            chart3d_data_draw,
-            chart3d_overlay_draw,
             redraw_mode: CanvasRedrawMode::Reactive,
-            chart_summary,
-            chart_zoom,
-            pivot_summary,
-            chart3d_summary,
-            chart3d_cam_status,
-            legends,
-            chart_tt: FloatingTooltipState::default(),
-            pivot_tt: FloatingTooltipState::default(),
-            chart3d_tt: FloatingTooltipState::default(),
-            use_gpu_3d,
-            gpu_tex_id: CHART3D_TEX_ID,
-            gpu_vp_size: DEFAULT_VP3D_SIZE,
+            c2d,
+            pivot: pivot_card,
+            c3d,
         }
     }
 }
@@ -200,7 +208,7 @@ impl ChartsPage {
         let (_, theme_cmap, _) = chart_bridge::chart_theme_for(theme, scheme);
         if !self.c3d.cmap_custom {
             self.c3d.color_map_idx = color_map_index(theme_cmap);
-            self.state.chart3d.set_color_map(theme_cmap);
+            self.state.c3d.ctrl.set_color_map(theme_cmap);
         }
         self.sync_all_chrome();
     }
@@ -225,26 +233,26 @@ impl ChartsPage {
     }
 
     fn sync_chart_chrome(&mut self) {
-        self.state.chart_summary = self.state.chart.docked_summary.get_untracked();
-        self.state.chart_zoom = self.state.chart.viewport_status.get_untracked();
-        self.state.legends = LegendChips::from_chart(&self.state.chart);
-        self.state.chart_tt = FloatingTooltipState::from_chart(&self.state.chart);
+        self.state.c2d.summary = self.state.c2d.ctrl.docked_summary.get_untracked();
+        self.state.c2d.zoom = self.state.c2d.ctrl.viewport_status.get_untracked();
+        self.state.c2d.legends = LegendChips::from_chart(&self.state.c2d.ctrl);
+        self.state.c2d.tooltip = FloatingTooltipState::from_chart(&self.state.c2d.ctrl);
     }
 
     fn sync_pivot_chrome(&mut self) {
-        self.state.pivot_summary = self.state.pivot.summary_label.get_untracked();
-        self.state.pivot_tt = FloatingTooltipState::from_chart(&self.state.pivot.chart);
+        self.state.pivot.summary = self.state.pivot.ctrl.summary_label.get_untracked();
+        self.state.pivot.tooltip = FloatingTooltipState::from_chart(&self.state.pivot.ctrl.chart);
     }
 
     fn sync_3d_chrome(&mut self) {
-        self.state.chart3d_summary = self.state.chart3d.docked_summary.get_untracked();
-        self.state.chart3d_cam_status = self.state.chart3d.camera_status.get_untracked();
-        self.state.chart3d_tt = FloatingTooltipState::from_chart3d(&self.state.chart3d);
-        self.state.use_gpu_3d =
+        self.state.c3d.summary = self.state.c3d.ctrl.docked_summary.get_untracked();
+        self.state.c3d.cam_status = self.state.c3d.ctrl.camera_status.get_untracked();
+        self.state.c3d.tooltip = FloatingTooltipState::from_chart3d(&self.state.c3d.ctrl);
+        self.state.c3d.use_gpu =
             self.runtime.is_gpu_3d_available() && chart_bridge::gpu_3d_enabled();
-        let measured = self.state.chart3d.measured_size();
+        let measured = self.state.c3d.ctrl.measured_size();
         if measured.width >= 1.0 && measured.height >= 1.0 {
-            self.state.gpu_vp_size = (
+            self.state.c3d.gpu_vp_size = (
                 measured.width.round().max(1.0) as u32,
                 measured.height.round().max(1.0) as u32,
             );
@@ -257,12 +265,12 @@ impl ChartsPage {
                 ColorScheme::Light
             },
         );
-        self.state.is_dark_3d.set(eff_scheme == ColorScheme::Dark);
+        self.state.c3d.is_dark.set(eff_scheme == ColorScheme::Dark);
     }
 
     fn apply_preset(&mut self, preset: u8) {
         self.chart_preset = preset;
-        let theme = self.state.chart.theme.get_untracked();
+        let theme = self.state.c2d.ctrl.theme.get_untracked();
         let (mut spec, ds) = match preset {
             1 => build_line_area_model(),
             2 => build_grouped_bar_model(),
@@ -274,7 +282,7 @@ impl ChartsPage {
         if self.minimap_on && matches!(preset, 0..=2) {
             spec.minimap = MinimapMode::Always;
         }
-        self.state.chart.set_model(spec, ds, true);
+        self.state.c2d.ctrl.set_model(spec, ds, true);
         self.sync_chart_chrome();
     }
 
@@ -298,15 +306,15 @@ impl ChartsPage {
     }
 
     fn zoom_in(&mut self) {
-        self.state.chart.zoom_center(0.75);
+        self.state.c2d.ctrl.zoom_center(0.75);
         self.sync_chart_chrome();
     }
     fn zoom_out(&mut self) {
-        self.state.chart.zoom_center(1.35);
+        self.state.c2d.ctrl.zoom_center(1.35);
         self.sync_chart_chrome();
     }
     fn reset_zoom(&mut self) {
-        self.state.chart.reset_zoom();
+        self.state.c2d.ctrl.reset_zoom();
         self.sync_chart_chrome();
     }
 
@@ -317,14 +325,14 @@ impl ChartsPage {
         } else {
             MinimapMode::Hidden
         };
-        self.state.chart.set_minimap_mode(mode);
+        self.state.c2d.ctrl.set_minimap_mode(mode);
         self.sync_chart_chrome();
     }
 
     fn toggle_legend_slot(&mut self, slot: usize) {
-        let items = self.state.chart.legend_items.get_untracked();
+        let items = self.state.c2d.ctrl.legend_items.get_untracked();
         if let Some(item) = items.get(slot) {
-            self.state.chart.toggle_series(item.id);
+            self.state.c2d.ctrl.toggle_series(item.id);
             self.sync_chart_chrome();
         }
     }
@@ -342,82 +350,85 @@ impl ChartsPage {
     }
 
     fn on_chart_down(&mut self, ev: PointerEvent) {
-        self.state.chart.on_pointer_down.call(ev);
+        self.state.c2d.ctrl.on_pointer_down.call(ev);
         self.sync_chart_chrome();
     }
     fn on_chart_move(&mut self, ev: PointerEvent) {
-        self.state.chart.on_pointer_move.call(ev);
+        self.state.c2d.ctrl.on_pointer_move.call(ev);
         self.sync_chart_chrome();
     }
     fn on_chart_up(&mut self, ev: PointerEvent) {
-        self.state.chart.on_pointer_up.call(ev);
+        self.state.c2d.ctrl.on_pointer_up.call(ev);
         self.sync_chart_chrome();
     }
     fn on_chart_wheel(&mut self, ev: WheelEvent) {
-        let _ = self.state.chart.on_wheel.call(ev);
+        let _ = self.state.c2d.ctrl.on_wheel.call(ev);
         self.sync_chart_chrome();
     }
 
     fn pivot_agg_sum(&mut self) {
         self.pivot_agg = 0;
-        self.state.pivot.set_agg(AggFn::Sum);
+        self.state.pivot.ctrl.set_agg(AggFn::Sum);
         self.sync_pivot_chrome();
     }
     fn pivot_agg_avg(&mut self) {
         self.pivot_agg = 1;
-        self.state.pivot.set_agg(AggFn::Avg);
+        self.state.pivot.ctrl.set_agg(AggFn::Avg);
         self.sync_pivot_chrome();
     }
     fn pivot_agg_max(&mut self) {
         self.pivot_agg = 2;
-        self.state.pivot.set_agg(AggFn::Max);
+        self.state.pivot.ctrl.set_agg(AggFn::Max);
         self.sync_pivot_chrome();
     }
     fn pivot_view_grouped(&mut self) {
         self.pivot_view = 0;
-        self.state.pivot.set_view(PivotChartView::GroupedBar);
+        self.state.pivot.ctrl.set_view(PivotChartView::GroupedBar);
         self.sync_pivot_chrome();
     }
     fn pivot_view_stacked(&mut self) {
         self.pivot_view = 1;
-        self.state.pivot.set_view(PivotChartView::StackedBar);
+        self.state.pivot.ctrl.set_view(PivotChartView::StackedBar);
         self.sync_pivot_chrome();
     }
     fn pivot_view_heatmap(&mut self) {
         self.pivot_view = 2;
-        self.state.pivot.set_view(PivotChartView::Heatmap);
+        self.state.pivot.ctrl.set_view(PivotChartView::Heatmap);
         self.sync_pivot_chrome();
     }
     fn pivot_norm_raw(&mut self) {
         self.pivot_norm = 0;
-        self.state.pivot.set_normalize(NormalizeMode::None);
+        self.state.pivot.ctrl.set_normalize(NormalizeMode::None);
         self.sync_pivot_chrome();
     }
     fn pivot_norm_pct(&mut self) {
         self.pivot_norm = 1;
-        self.state.pivot.set_normalize(NormalizeMode::PercentOfRow);
+        self.state
+            .pivot
+            .ctrl
+            .set_normalize(NormalizeMode::PercentOfRow);
         self.sync_pivot_chrome();
     }
     fn pivot_toggle_flip(&mut self) {
         self.pivot_flipped = !self.pivot_flipped;
-        self.state.pivot.toggle_axis_flip();
+        self.state.pivot.ctrl.toggle_axis_flip();
         self.sync_pivot_chrome();
     }
 
     fn on_pivot_down(&mut self, ev: PointerEvent) {
-        self.state.pivot.chart.on_pointer_down.call(ev);
+        self.state.pivot.ctrl.chart.on_pointer_down.call(ev);
         self.sync_pivot_chrome();
     }
     fn on_pivot_move(&mut self, ev: PointerEvent) {
-        self.state.pivot.chart.on_pointer_move.call(ev);
+        self.state.pivot.ctrl.chart.on_pointer_move.call(ev);
         self.sync_pivot_chrome();
     }
     fn on_pivot_up(&mut self, ev: PointerEvent) {
-        self.state.pivot.chart.on_pointer_up.call(ev);
+        self.state.pivot.ctrl.chart.on_pointer_up.call(ev);
         self.sync_pivot_chrome();
     }
     fn on_pivot_wheel(&mut self, ev: WheelEvent) {
-        let _ = self.state.pivot.chart.on_wheel.call(ev);
+        let _ = self.state.pivot.ctrl.chart.on_wheel.call(ev);
         self.sync_pivot_chrome();
     }
 
@@ -429,7 +440,7 @@ impl ChartsPage {
             2 => build_scatter3d_model(cmap, self.c3d.overlays, self.c3d.floor_on),
             _ => build_surface_model(cmap, self.c3d.overlays, self.c3d.floor_on),
         };
-        self.state.chart3d.set_model(spec, ds);
+        self.state.c3d.ctrl.set_model(spec, ds);
         self.sync_3d_chrome();
     }
 
@@ -444,19 +455,22 @@ impl ChartsPage {
     }
     fn cam_iso(&mut self) {
         self.state
-            .chart3d
+            .c3d
+            .ctrl
             .set_camera_preset(CameraPreset3d::Isometric);
         self.sync_3d_chrome();
     }
     fn cam_top(&mut self) {
         self.state
-            .chart3d
+            .c3d
+            .ctrl
             .set_camera_preset(CameraPreset3d::TopDown);
         self.sync_3d_chrome();
     }
     fn cam_front(&mut self) {
         self.state
-            .chart3d
+            .c3d
+            .ctrl
             .set_camera_preset(CameraPreset3d::FrontSide);
         self.sync_3d_chrome();
     }
@@ -465,7 +479,8 @@ impl ChartsPage {
         self.c3d.cmap_custom = true;
         self.c3d.color_map_idx = idx;
         self.state
-            .chart3d
+            .c3d
+            .ctrl
             .set_color_map(ColorMap3d::from_code(i32::from(idx)));
         self.sync_3d_chrome();
     }
@@ -487,44 +502,44 @@ impl ChartsPage {
 
     fn toggle_wireframe(&mut self) {
         self.c3d.overlays.wireframe = !self.c3d.overlays.wireframe;
-        self.state.chart3d.toggle_wireframe();
+        self.state.c3d.ctrl.toggle_wireframe();
         self.sync_3d_chrome();
     }
     fn toggle_contours(&mut self) {
         self.c3d.overlays.contours = !self.c3d.overlays.contours;
-        self.state.chart3d.toggle_contours();
+        self.state.c3d.ctrl.toggle_contours();
         self.sync_3d_chrome();
     }
     fn toggle_floor(&mut self) {
         self.c3d.floor_on = !self.c3d.floor_on;
-        self.state.chart3d.toggle_floor_projection();
+        self.state.c3d.ctrl.toggle_floor_projection();
         self.sync_3d_chrome();
     }
     fn toggle_auto_orbit(&mut self) {
         self.c3d.motion.auto_orbit = !self.c3d.motion.auto_orbit;
-        self.state.chart3d.toggle_auto_orbit();
+        self.state.c3d.ctrl.toggle_auto_orbit();
         self.sync_3d_chrome();
     }
     fn toggle_live_wave(&mut self) {
         self.c3d.motion.live_wave = !self.c3d.motion.live_wave;
-        self.state.chart3d.toggle_live_wave();
+        self.state.c3d.ctrl.toggle_live_wave();
         self.sync_3d_chrome();
     }
 
     fn on_3d_down(&mut self, ev: PointerEvent) {
-        self.state.chart3d.on_pointer_down.call(ev);
+        self.state.c3d.ctrl.on_pointer_down.call(ev);
         self.sync_3d_chrome();
     }
     fn on_3d_move(&mut self, ev: PointerEvent) {
-        self.state.chart3d.on_pointer_move.call(ev);
+        self.state.c3d.ctrl.on_pointer_move.call(ev);
         self.sync_3d_chrome();
     }
     fn on_3d_up(&mut self, ev: PointerEvent) {
-        self.state.chart3d.on_pointer_up.call(ev);
+        self.state.c3d.ctrl.on_pointer_up.call(ev);
         self.sync_3d_chrome();
     }
     fn on_3d_wheel(&mut self, ev: WheelEvent) {
-        let _ = self.state.chart3d.on_wheel.call(ev);
+        let _ = self.state.c3d.ctrl.on_wheel.call(ev);
         self.sync_3d_chrome();
     }
 }

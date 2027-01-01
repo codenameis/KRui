@@ -99,8 +99,12 @@ impl WgpuRenderer {
         limits: GpuResourceLimits,
     ) -> Self {
         let limits = limits.normalized();
-        let vw = width.clamp(1, limits.max_viewport_dimension);
-        let vh = height.clamp(1, limits.max_viewport_dimension);
+        let max_dim = limits
+            .max_viewport_dimension
+            .max(1)
+            .min(context.device().limits().max_texture_dimension_2d.max(1));
+        let vw = width.clamp(1, max_dim);
+        let vh = height.clamp(1, max_dim);
         Self {
             context,
             resources: None,
@@ -227,6 +231,16 @@ impl WgpuRenderer {
         self.render_to_view_internal(scene, view, size, scale_factor, false)
     }
 
+    fn effective_max_dim(&self) -> u32 {
+        self.limits.max_viewport_dimension.max(1).min(
+            self.context
+                .device()
+                .limits()
+                .max_texture_dimension_2d
+                .max(1),
+        )
+    }
+
     fn render_to_view_internal(
         &mut self,
         scene: &PaintScene,
@@ -235,7 +249,7 @@ impl WgpuRenderer {
         scale_factor: f32,
         clear_root: bool,
     ) -> FrameRenderStats {
-        let max_dim = self.limits.max_viewport_dimension.max(1);
+        let max_dim = self.effective_max_dim();
         let vw = size.0.clamp(1, max_dim);
         let vh = size.1.clamp(1, max_dim);
         let surface_scale = crate::radii::sanitize_scale(scale_factor);
@@ -499,7 +513,7 @@ impl WgpuRenderer {
         dirty: &[DamageRect],
         scroll_shifts: &[ScrollShiftHint],
     ) -> FrameRenderStats {
-        let max_dim = self.limits.max_viewport_dimension.max(1);
+        let max_dim = self.effective_max_dim();
         let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
         let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);
@@ -645,7 +659,7 @@ impl RendererBackend for WgpuRenderer {
 
     fn render_scene(&mut self, scene: &PaintScene) -> FrameRenderStats {
         self.anim_state = ComposeAnimState::Idle;
-        let max_dim = self.limits.max_viewport_dimension.max(1);
+        let max_dim = self.effective_max_dim();
         let scale = crate::radii::sanitize_scale(scene.scale_factor);
         let vw = ((scene.width as f32 * scale).round() as u32).clamp(1, max_dim);
         let vh = ((scene.height as f32 * scale).round() as u32).clamp(1, max_dim);

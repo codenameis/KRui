@@ -40,6 +40,12 @@ impl CssEngine {
                     let next_sib = self.dom.slots[idx as usize].next_sibling();
                     self.dom.detach_index(idx);
                     self.restyle.clear_slot(idx);
+                    self.restyle.ensure_capacity(self.dom.slots.len());
+                    crate::restyle::mark_subtree_dirty(
+                        &mut self.dom,
+                        &mut self.restyle.has_dirty_descendant,
+                        idx,
+                    );
                     self.mark_detached_neighbors(parent_opt, prev_sib, next_sib);
                 }
             }
@@ -65,7 +71,7 @@ impl CssEngine {
         let old_parent = self.dom.slots[c_idx as usize].parent();
         let old_prev = self.dom.slots[c_idx as usize].prev_sibling();
         let old_next = self.dom.slots[c_idx as usize].next_sibling();
-        let prev_empty_parent = self.dom.slots[p_idx as usize].first_child().is_none();
+        let prev_empty_parent = self.dom.is_slot_empty(p_idx);
         if is_insert {
             self.dom.insert_before(p_idx, c_idx, before, &self.atoms);
         } else {
@@ -162,7 +168,7 @@ impl CssEngine {
                     ch = next;
                 }
             }
-            if deps.uses_empty() && self.dom.slots[p as usize].first_child().is_none() {
+            if deps.uses_empty() && self.dom.is_slot_empty(p) {
                 mark_single_node_dirty(&mut self.dom, has_dirty, p);
                 if deps.sibling_deps.tracks_empty() {
                     mark_next_siblings_dirty(&mut self.dom, has_dirty, p);

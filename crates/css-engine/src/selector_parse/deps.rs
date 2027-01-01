@@ -162,6 +162,7 @@ impl SelectorDeps {
     const FLAG_USES_EMPTY: u8 = 1 << 3;
     const FLAG_USES_DESCENDANTS: u8 = 1 << 4;
     const FLAG_USES_REVERSE_STRUCTURAL: u8 = 1 << 5;
+    const FLAG_USES_ANY_ATTR: u8 = 1 << 6;
 
     #[inline]
     pub(crate) const fn tracks_class_attr(&self) -> bool {
@@ -195,7 +196,11 @@ impl SelectorDeps {
 
     #[inline]
     pub(crate) fn watches_attr(&self, attr: AtomId) -> bool {
-        self.attrs.contains(&attr)
+        (self.flags & Self::FLAG_USES_ANY_ATTR) != 0 || self.attrs.contains(&attr)
+    }
+
+    pub(crate) fn mark_any_attr(&mut self) {
+        self.flags |= Self::FLAG_USES_ANY_ATTR;
     }
 
     #[inline]

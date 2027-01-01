@@ -87,28 +87,33 @@ pub fn run_taffy_layout_standalone(
             t.host.can_skip_round_subtree(nid, px, py)
         });
     } else {
-        copy_unrounded_standalone(&mut tree, root);
+        let mut visited = HashSet::new();
+        copy_unrounded_standalone(&mut tree, root, &mut visited);
     }
 }
 
 fn copy_unrounded_standalone<H: TaffyLayoutHost>(
     tree: &mut StandaloneTaffyTree<'_, H>,
     node_id: NodeId,
+    visited: &mut HashSet<NodeId>,
 ) {
+    if !visited.insert(node_id) {
+        return;
+    }
     let layout = *tree.host.unrounded_layout(node_id);
     tree.host.set_final_layout(node_id, &layout);
     let children: Vec<NodeId> = tree.host.layout_children(node_id).to_vec();
     for child in children {
-        copy_unrounded_standalone(tree, child);
+        copy_unrounded_standalone(tree, child, visited);
     }
     if let Some(persisted) = tree.host.persisted_hoisted_children(node_id) {
         let copy: Vec<NodeId> = persisted.to_vec();
         for child in copy {
-            copy_unrounded_standalone(tree, child);
+            copy_unrounded_standalone(tree, child, visited);
         }
     } else if let Some(hoisted) = tree.hoisted_children.get(&node_id).cloned() {
         for child in hoisted {
-            copy_unrounded_standalone(tree, child);
+            copy_unrounded_standalone(tree, child, visited);
         }
     }
 }
@@ -163,6 +168,8 @@ impl<H: TaffyLayoutHost> StandaloneTaffyTree<'_, H> {
         block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
+            self.hoisted_children.remove(&node_id);
+            self.host.clear_persisted_hoisted_children(node_id);
             self.host.mark_node_layout_recomputed(node_id);
             self.host.set_final_layout(node_id, &Layout::with_order(0));
             return taffy::compute_hidden_layout(self, node_id);
@@ -195,6 +202,8 @@ fn compute_standalone_node_layout<H: TaffyLayoutHost>(
         (CoreStyle::box_generation_mode(st_ref), st_ref.display)
     };
     if box_gen == BoxGenerationMode::None {
+        tree.hoisted_children.remove(&id);
+        tree.host.clear_persisted_hoisted_children(id);
         return taffy::compute_hidden_layout(tree, id);
     }
     match (display, has_in_flow_child) {

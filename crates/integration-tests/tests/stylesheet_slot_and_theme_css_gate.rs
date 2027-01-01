@@ -197,6 +197,7 @@ fn material3_button_press_morphs_smoothly_without_stray_borders_and_themes_suppo
     drop(tree.build_paint_scene(800, 400));
     let _ = tree.tick_transitions(0.05);
     let (mid_scene, _) = tree.build_paint_scene(800, 400);
+    let mut matched_btn = false;
     for prim in &mid_scene.primitives {
         if let DrawPrimitive::StyledBox {
             rect,
@@ -207,16 +208,22 @@ fn material3_button_press_morphs_smoothly_without_stray_borders_and_themes_suppo
         } = prim
             && *background_color == rest_btn.paint.background_color
         {
+            matched_btn = true;
             assert_eq!(
                 *border_width, 0.0,
                 "M3 primary button must have zero border on press"
             );
             assert!(
-                corner_radii[0] >= 8.0 && corner_radii[0] <= 22.0,
-                "expected smooth pill->squircle corner morph, got {corner_radii:?} at {rect:?}"
+                corner_radii[0] >= 10.0 && corner_radii[0] < rest_btn.paint.border_radius - 0.5,
+                "expected smooth pill->squircle corner morph below {}, got {corner_radii:?} at {rect:?}",
+                rest_btn.paint.border_radius - 0.5
             );
         }
     }
+    assert!(
+        matched_btn,
+        "expected mid-transition M3 primary button StyledBox"
+    );
     let active_btn = tree.node_effective_paint(btn).expect("m3 active paint");
     assert_eq!(
         active_btn.outline_width, 0.0,

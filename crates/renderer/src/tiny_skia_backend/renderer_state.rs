@@ -125,10 +125,16 @@ impl TinySkiaRenderer {
             if input.anims.is_empty() || input.scene.prim_layer_ids.is_empty() {
                 let report = if had_active {
                     let stats = crate::RendererBackend::render_scene(self, input.scene);
+                    let full_rect = krui_ui_types::DamageRect::new(
+                        0,
+                        0,
+                        self.physical_width(),
+                        self.physical_height(),
+                    );
                     crate::DamagedRenderReport {
                         stats,
                         did_full_redraw: true,
-                        rendered_rects: Vec::new(),
+                        rendered_rects: vec![full_rect],
                     }
                 } else {
                     self.render_scene_damaged_with_shifts_report(input.scene, dirty, scroll_shifts)
@@ -151,10 +157,16 @@ impl TinySkiaRenderer {
                 );
                 let report = if active || had_active {
                     let stats = crate::RendererBackend::render_scene(self, &scratch);
+                    let full_rect = krui_ui_types::DamageRect::new(
+                        0,
+                        0,
+                        self.physical_width(),
+                        self.physical_height(),
+                    );
                     crate::DamagedRenderReport {
                         stats,
                         did_full_redraw: true,
-                        rendered_rects: Vec::new(),
+                        rendered_rects: vec![full_rect],
                     }
                 } else {
                     self.render_scene_damaged_with_shifts_report(&scratch, dirty, scroll_shifts)
@@ -169,7 +181,11 @@ impl TinySkiaRenderer {
                 pending_glyphs: self.glyph_budget.pending,
                 active_anims,
                 readiness: crate::SurfaceReadiness::Ready,
-                status: crate::PresentStatus::Presented,
+                status: if self.has_rendered && self.pixmap.is_some() {
+                    crate::PresentStatus::Presented
+                } else {
+                    crate::PresentStatus::Deferred
+                },
                 stats: report.stats,
             },
             report,

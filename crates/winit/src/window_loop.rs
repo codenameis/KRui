@@ -3,8 +3,11 @@
 
 mod app_handler;
 pub(crate) mod host;
-mod redraw_ops;
+mod pointer_dispatch;
+#[cfg(test)]
+mod tests;
 
+use crate::EngineSession;
 pub use crate::frame_pacing::{
     AnimationActivity, CARET_BLINK_IDLE_TIMEOUT, CaretBlinkState, IdlePacingInput, KruiWinitEvent,
     ResizeCoalescer, WindowEventHooks, compute_paced_idle_control_flow, key_info_from_logical_key,
@@ -14,14 +17,18 @@ use crate::frame_pacing::{
     IdleRedrawQuery, RetryBackoff, decide_idle_redraw, merge_deadline_control_flow,
     merge_resize_control_flow,
 };
+use crate::softbuffer_presenter::DesktopWindowPresenter;
 pub(crate) use host::StandardWindowHost;
 use krui_host_api::{
     ClipboardRequest, ColdBudget, HostInputEvent, HostedApp, InputOutcome, NextFrame,
     PlatformOutput, PollOutcome,
 };
+use krui_ui_types::Timestamp;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::event::KeyEvent;
 use winit::event_loop::ActiveEventLoop;
+use winit::window::Window;
 
 impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
     pub(crate) fn apply_hook_effect(&mut self, effect: Option<Option<String>>) {
@@ -331,5 +338,221 @@ impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
         );
         let flow = merge_deadline_control_flow(flow, self.pacing.idle_trim_deadline());
         event_loop.set_control_flow(flow);
+    }
+}
+
+impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
+    pub(crate) fn sync_and_redraw(&mut self) {
+        self.pacing.mark_needs_ui_commit();
+        self.sync_ime_only();
+        self.request_redraw_only();
+    }
+
+    pub(crate) fn drain_async_tasks_after_input(&mut self) {
+        drop(self.poll_and_absorb(Instant::now()));
+        let _ = self.hooks.on_turn_flush(&mut self.session);
+    }
+
+    #[inline]
+    pub(crate) fn request_redraw_only(&self) {
+        if self.is_occluded_or_zero_sized() {
+            return;
+        }
+        self.platform.request_redraw();
+    }
+
+    pub(crate) fn apply_resize(&mut self, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            #[cfg(feature = "gpu")]
+            self.pacing.reset_wgpu_upgrade_state();
+            self.session
+                .set_physical_size(width, height, self.session.scale_factor);
+            self.pacing.mark_needs_ui_commit();
+            self.platform.resize_presenter(width, height);
+        }
+    }
+
+    pub(crate) fn update_caret_blink(&mut self, now: Instant) -> bool {
+        if !self.session.last_platform.focused_input_present {
+            return false;
+        }
+        let idle = now.duration_since(self.ime_focus.last_caret_activity);
+        let focused = self.ime_focus.visibility.is_focused();
+        let blink_on = if focused && idle < crate::CARET_BLINK_IDLE_TIMEOUT {
+            (idle.as_millis() / 500).is_multiple_of(2)
+        } else {
+            focused
+        };
+        if self
+            .dispatch_app_input(crate::input_translate::set_caret_visible(blink_on))
+            .handled
+            && !self.session.last_compose.needs_retry()
+        {
+            self.platform.request_redraw();
+        }
+        true
+    }
+
+    pub(crate) fn handle_coalesced_resize(&mut self, width: u32, height: u32) {
+        if self.pacing.queue_resize(width, height, Instant::now()) {
+            self.request_redraw_only();
+        }
+    }
+
+    pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {
+        let focused = self.ime_focus.visibility.is_focused();
+        let want_lock = focused && self.session.last_platform.pointer_state.is_locked();
+        let next_cursor = self.session.last_platform.cursor;
+        self.platform.sync_cursor_and_pointer_lock(
+            &mut self.pointer,
+            crate::window_loop::host::CursorLockSyncSpec {
+                focused,
+                want_lock,
+                next_cursor,
+            },
+        );
+    }
+
+    pub(crate) fn handle_device_mouse_motion(&mut self, dx: f64, dy: f64) {
+        if !self.ime_focus.visibility.is_focused() || !self.pointer.is_locked() {
+            return;
+        }
+        let (fx, fy) = (dx as f32, dy as f32);
+        if !fx.is_finite() || !fy.is_finite() {
+            return;
+        }
+        let mods = self.pointer.mods;
+        let outcome = self.dispatch_app_input(crate::input_translate::relative_pointer_motion(
+            fx, fy, mods,
+        ));
+        if outcome.needs_frame {
+            self.platform.request_redraw();
+        }
+    }
+}
+
+pub(super) fn present_scene_and_check_upgrade<A: HostedApp>(
+    session: &mut EngineSession<A>,
+    presenter: &mut Option<DesktopWindowPresenter>,
+    now: Timestamp,
+) -> (bool, NextFrame, krui_host_api::PlatformOutput) {
+    session.present_frame(now, |renderer, commit, dirty, shifts| {
+        let input = krui_renderer::CompositorSceneInput {
+            scene: &commit.scene,
+            layers: &commit.layers,
+            anims: &commit.anims,
+            now,
+        };
+        if let Some(presenter) = presenter {
+            // [Domain Why]: Hold the previous presented frame until device/surface recovery finishes (I7).
+            if presenter.needs_prewarm() {
+                presenter.prewarm();
+                return (
+                    false,
+                    krui_renderer::ComposeOutcome {
+                        presented_at: now,
+                        readiness: krui_renderer::SurfaceReadiness::NeedsPrewarm,
+                        status: krui_renderer::PresentStatus::Deferred,
+                        ..krui_renderer::ComposeOutcome::default()
+                    },
+                );
+            }
+            #[cfg(feature = "gpu")]
+            let is_softbuffer = presenter.is_softbuffer();
+            #[cfg(feature = "gpu")]
+            let present_start = Instant::now();
+            let outcome = presenter.present_scene_with_anims_damaged(input, dirty, shifts);
+            let presented = outcome.was_presented();
+            #[cfg(feature = "gpu")]
+            let upgrade = if presented && is_softbuffer {
+                let present_us = present_start.elapsed().as_micros();
+                renderer.observe_external_cpu_frame(&commit.scene, present_us);
+                renderer.poll_gpu_upgrade()
+            } else {
+                false
+            };
+            #[cfg(not(feature = "gpu"))]
+            let upgrade = {
+                let _ = (presented, renderer);
+                false
+            };
+            (upgrade, outcome)
+        } else {
+            let outcome = renderer.compose_scene_with_anims_damaged(input, dirty, shifts);
+            (false, outcome)
+        }
+    })
+}
+
+pub(super) fn compose_only_and_check_upgrade<A: HostedApp>(
+    session: &mut EngineSession<A>,
+    presenter: &mut Option<DesktopWindowPresenter>,
+    now: Timestamp,
+) -> bool {
+    session.compose_only_frame(now, |renderer, commit, ts| {
+        let input = krui_renderer::CompositorSceneInput {
+            scene: &commit.scene,
+            layers: &commit.layers,
+            anims: &commit.anims,
+            now: ts,
+        };
+        if let Some(presenter) = presenter {
+            if presenter.needs_prewarm() {
+                presenter.prewarm();
+                return (
+                    false,
+                    krui_renderer::ComposeOutcome {
+                        presented_at: ts,
+                        readiness: krui_renderer::SurfaceReadiness::NeedsPrewarm,
+                        status: krui_renderer::PresentStatus::Deferred,
+                        ..krui_renderer::ComposeOutcome::default()
+                    },
+                );
+            }
+            (
+                false,
+                presenter.present_scene_with_anims_damaged(input, &[], &[]),
+            )
+        } else {
+            (
+                false,
+                renderer.compose_scene_with_anims_damaged(input, &[], &[]),
+            )
+        }
+    })
+}
+
+pub(super) fn sync_a11y_tree_if_ready<A: HostedApp>(
+    session: &mut EngineSession<A>,
+    a11y_adapter: &mut Option<accesskit_winit::Adapter>,
+    a11y_dirty: &mut bool,
+    has_pending_resize: bool,
+) {
+    if let Some(adapter) = a11y_adapter
+        && *a11y_dirty
+        && !has_pending_resize
+        && !session.last_platform.ime.state.has_preedit()
+    {
+        adapter.update_if_active(|| session.app_mut().semantics().into_accesskit_update());
+        *a11y_dirty = false;
+    }
+}
+
+pub(super) fn refresh_window_title<A: HostedApp, H: WindowEventHooks<A>>(
+    hooks: &mut H,
+    session: &EngineSession<A>,
+    title_target: Option<(&Arc<Window>, &mut String)>,
+    last_resize_event: Option<Instant>,
+    (frame_us, reload_count): (u128, u64),
+) {
+    if last_resize_event.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(120)) {
+        return;
+    }
+    if let Some(new_title) = hooks.on_after_frame(session, frame_us, reload_count)
+        && let Some((win, last_title)) = title_target
+        && new_title != *last_title
+    {
+        win.set_title(&new_title);
+        *last_title = new_title;
     }
 }

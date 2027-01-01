@@ -122,11 +122,8 @@ fn tiny_skia_consecutive_damage_and_scroll_shift_matches_full_redraw() {
 #[cfg(feature = "gpu")]
 #[test]
 fn wgpu_consecutive_damage_and_scroll_shift_matches_full_redraw() {
-    let Some(mut inc) =
-        krui_renderer::WgpuRenderer::try_new(VP_W, VP_H, GpuResourceLimits::default())
-    else {
-        return;
-    };
+    let mut inc = krui_renderer::WgpuRenderer::try_new(VP_W, VP_H, GpuResourceLimits::default())
+        .expect("wgpu adapter required");
     let f0 = scroll_scene(0.0, Color::rgb(100, 120, 240));
     let f1 = scroll_scene(SCROLL_DY as f32, Color::rgb(220, 80, 90));
     let f2 = scroll_scene((SCROLL_DY * 2) as f32, Color::rgb(40, 200, 120));
@@ -141,7 +138,15 @@ fn wgpu_consecutive_damage_and_scroll_shift_matches_full_redraw() {
 
     inc.render_scene(&f0);
     inc.render_scene_damaged(&f1, &[strip, badge], &[shift]);
+    assert!(
+        !inc.last_damage_summary().did_full_redraw,
+        "frame 1 must stay on partial damage path"
+    );
     inc.render_scene_damaged(&f2, &[strip, badge], &[shift]);
+    assert!(
+        !inc.last_damage_summary().did_full_redraw,
+        "frame 2 must stay on partial damage path"
+    );
 
     let mut full = krui_renderer::WgpuRenderer::try_new(VP_W, VP_H, GpuResourceLimits::default())
         .expect("wgpu adapter");

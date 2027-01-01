@@ -23,8 +23,11 @@ fn repo_root() -> PathBuf {
     root
 }
 
-fn read_packets(stream: &mut TcpStream, deadline: Instant) -> Vec<(u8, Vec<u8>)> {
-    let mut raw = Vec::new();
+fn read_packets(
+    stream: &mut TcpStream,
+    raw: &mut Vec<u8>,
+    deadline: Instant,
+) -> Vec<(u8, Vec<u8>)> {
     let mut buf = [0_u8; 8192];
     let mut packets = Vec::new();
     while Instant::now() < deadline {
@@ -48,6 +51,28 @@ fn read_packets(stream: &mut TcpStream, deadline: Instant) -> Vec<(u8, Vec<u8>)>
     packets
 }
 
+fn wait_for_json_packet(
+    host: &mut StandalonePanelStudioHost,
+    bridge: &mut PanelBridgeServer,
+    client: &mut TcpStream,
+    rx_raw: &mut Vec<u8>,
+    must_contain: &[&str],
+) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        host.tick(bridge);
+        for (op, body) in read_packets(client, rx_raw, Instant::now() + Duration::from_millis(20)) {
+            if op == OP_SERVER_JSON
+                && let Ok(txt) = String::from_utf8(body)
+                && must_contain.iter().all(|needle| txt.contains(needle))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[test]
 fn panel_tcp_streams_krfr_state_studio_and_handles_commands() {
     let root = repo_root();
@@ -69,39 +94,25 @@ fn panel_tcp_streams_krfr_state_studio_and_handles_commands() {
     let mut client = TcpStream::connect(addr).expect("connect client");
     client.set_nonblocking(true).expect("nonblocking client");
 
-    host.tick(&mut bridge);
-    let mut received_krfr = false;
-    let mut received_state = false;
-    let mut received_studio = false;
     let mut rx_raw = Vec::new();
-    let mut chunk = [0_u8; 16384];
+    host.tick(&mut bridge);
+    let (mut received_krfr, mut received_state, mut received_studio) = (false, false, false);
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && !(received_krfr && received_state && received_studio) {
         host.tick(&mut bridge);
-        match client.read(&mut chunk) {
-            Ok(n) if n > 0 => rx_raw.extend_from_slice(&chunk[..n]),
-            Ok(_) | Err(_) => {}
-        }
-        while rx_raw.len() >= 4 {
-            let len = u32::from_le_bytes([rx_raw[0], rx_raw[1], rx_raw[2], rx_raw[3]]) as usize;
-            if rx_raw.len() < 4 + len {
-                break;
-            }
-            let op = rx_raw[4];
-            let body = rx_raw[5..4 + len].to_vec();
-            rx_raw.drain(..4 + len);
+        for (op, body) in read_packets(
+            &mut client,
+            &mut rx_raw,
+            Instant::now() + Duration::from_millis(20),
+        ) {
             if op == OP_SERVER_KRFR {
                 let (_seq, w, h, rgba) = decode_rle_rgba_frame(&body).expect("valid KRFR");
                 assert!(w >= 240 && h >= 200 && rgba.len() == usize::from(w) * usize::from(h) * 4);
                 received_krfr = true;
             } else if op == OP_SERVER_JSON {
                 let txt = String::from_utf8(body).expect("utf8 json");
-                if txt.contains(r#""kind":"stateSync""#) {
-                    received_state = true;
-                }
-                if txt.contains(r#""kind":"studioSync""#) {
-                    received_studio = true;
-                }
+                received_state |= txt.contains(r#""kind":"stateSync""#);
+                received_studio |= txt.contains(r#""kind":"studioSync""#);
             }
         }
     }
@@ -109,13 +120,23 @@ fn panel_tcp_streams_krfr_state_studio_and_handles_commands() {
     assert!(received_state, "expected stateSync JSON");
     assert!(received_studio, "expected studioSync JSON");
 
-    // Send theme change, buffer update, switch target, and shutdown.
     client
         .write_all(&encode_framed_packet(
             OP_CMD_STUDIO_JSON,
             br#"{"cmd":"setTheme","slug":"tailwind"}"#,
         ))
         .expect("send setTheme");
+    assert!(
+        wait_for_json_packet(
+            &mut host,
+            &mut bridge,
+            &mut client,
+            &mut rx_raw,
+            &[r#""kind":"studioSync""#, r#""theme":"tailwind""#],
+        ),
+        "expected studioSync with theme tailwind"
+    );
+
     let path_str = common.to_string_lossy();
     let path_bytes = path_str.as_bytes();
     let mut upd = Vec::with_capacity(4 + path_bytes.len() + 32);
@@ -125,25 +146,46 @@ fn panel_tcp_streams_krfr_state_studio_and_handles_commands() {
     client
         .write_all(&encode_framed_packet(OP_CMD_BUFFER_UPDATE, &upd))
         .expect("send buffer update");
+    assert!(
+        wait_for_json_packet(
+            &mut host,
+            &mut bridge,
+            &mut client,
+            &mut rx_raw,
+            &[r#""kind":"compileOk""#],
+        ),
+        "expected compileOk after OP_CMD_BUFFER_UPDATE"
+    );
+
     client
         .write_all(&encode_framed_packet(
             OP_CMD_SWITCH_TARGET,
             main.to_string_lossy().as_bytes(),
         ))
         .expect("send switch target");
+    assert!(
+        wait_for_json_packet(
+            &mut host,
+            &mut bridge,
+            &mut client,
+            &mut rx_raw,
+            &[
+                r#""kind":"studioSync""#,
+                r#""visualTree""#,
+                "main_page.htmlx"
+            ],
+        ),
+        "expected visualTree to contain main_page.htmlx after SWITCH_TARGET"
+    );
+
     client
         .write_all(&encode_framed_packet(OP_CMD_SHUTDOWN, &[]))
         .expect("send shutdown");
-
     for _ in 0..10 {
         host.tick(&mut bridge);
         if host.should_shutdown() {
             break;
         }
     }
-    drop(read_packets(
-        &mut client,
-        Instant::now() + Duration::from_millis(50),
-    ));
     assert!(host.should_shutdown(), "expected SHUTDOWN to stop loop");
 }

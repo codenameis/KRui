@@ -51,12 +51,24 @@ pub struct FrameTick {
 pub(crate) fn register_session_frame_callback(callback: impl FnMut(f32) + 'static) {
     let scope_id = current_scope_id();
     let sess = active_session();
-    let mut list = sess.inner.frame_callbacks.borrow_mut();
-    list.retain(|entry| is_scope_alive(entry.scope_id));
-    list.push(ScopedDtCallback {
-        scope_id,
-        callback: Box::new(callback),
-    });
+    let dead = {
+        let mut list = sess.inner.frame_callbacks.borrow_mut();
+        let mut dead = Vec::new();
+        let mut idx = 0_usize;
+        while idx < list.len() {
+            if is_scope_alive(list[idx].scope_id) {
+                idx += 1;
+            } else {
+                dead.push(list.swap_remove(idx));
+            }
+        }
+        list.push(ScopedDtCallback {
+            scope_id,
+            callback: Box::new(callback),
+        });
+        dead
+    };
+    drop(dead);
 }
 
 fn run_session_frame_callbacks(dt_seconds: f32) {

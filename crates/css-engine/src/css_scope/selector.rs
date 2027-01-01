@@ -122,8 +122,12 @@ fn append_scoped_compound(compound: &str, kebab_tag: &str, dests: &mut Vec<Strin
         return;
     }
     let prev = std::mem::take(dests);
+    const MAX_SCOPED_BRANCHES: usize = 64;
     for p in &prev {
         for e in &expanded {
+            if dests.len() >= MAX_SCOPED_BRANCHES {
+                return;
+            }
             let mut combined = String::with_capacity(p.len() + e.len());
             combined.push_str(p);
             combined.push_str(e);

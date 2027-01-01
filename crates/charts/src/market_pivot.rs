@@ -174,12 +174,15 @@ pub fn detect_swing_pivots(
 ) -> Vec<SwingPivot> {
     let n = ohlc.len();
     let mut out = Vec::new();
-    if left_bars == 0 || right_bars == 0 || n <= left_bars + right_bars {
+    if left_bars == 0 || right_bars == 0 || n <= left_bars.saturating_add(right_bars) {
         return out;
     }
     for i in left_bars..(n - right_bars) {
         let h_i = ohlc.high()[i];
         let l_i = ohlc.low()[i];
+        if !(h_i.is_finite() && l_i.is_finite() && ohlc.time()[i].is_finite()) {
+            continue;
+        }
         let is_high = ((i - left_bars)..i).all(|k| ohlc.high()[k] < h_i)
             && ((i + 1)..=(i + right_bars)).all(|k| ohlc.high()[k] <= h_i);
         if is_high {

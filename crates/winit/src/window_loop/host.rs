@@ -321,12 +321,7 @@ impl WindowPlatformHandles {
         a11y_dirty: &mut bool,
         pending_resize: bool,
     ) {
-        super::redraw_ops::sync_a11y_tree_if_ready(
-            session,
-            &mut self.a11y_adapter,
-            a11y_dirty,
-            pending_resize,
-        );
+        super::sync_a11y_tree_if_ready(session, &mut self.a11y_adapter, a11y_dirty, pending_resize);
     }
 
     pub(crate) fn present_frame<A: HostedApp>(
@@ -334,7 +329,7 @@ impl WindowPlatformHandles {
         session: &mut EngineSession<A>,
         now_ts: Timestamp,
     ) -> (bool, NextFrame, PlatformOutput) {
-        super::redraw_ops::present_scene_and_check_upgrade(session, &mut self.presenter, now_ts)
+        super::present_scene_and_check_upgrade(session, &mut self.presenter, now_ts)
     }
 
     pub(crate) fn compose_only_frame<A: HostedApp>(
@@ -342,7 +337,7 @@ impl WindowPlatformHandles {
         session: &mut EngineSession<A>,
         now_ts: Timestamp,
     ) -> bool {
-        super::redraw_ops::compose_only_and_check_upgrade(session, &mut self.presenter, now_ts)
+        super::compose_only_and_check_upgrade(session, &mut self.presenter, now_ts)
     }
 
     pub(crate) fn refresh_title<A: HostedApp, H: WindowEventHooks<A>>(
@@ -356,13 +351,7 @@ impl WindowPlatformHandles {
             .window
             .as_ref()
             .map(|w| (w, &mut self.last_window_title));
-        super::redraw_ops::refresh_window_title(
-            hooks,
-            session,
-            target,
-            last_resize_event,
-            (frame_us, 0),
-        );
+        super::refresh_window_title(hooks, session, target, last_resize_event, (frame_us, 0));
     }
 
     pub(crate) fn sync_cursor_and_pointer_lock(

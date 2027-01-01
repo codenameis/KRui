@@ -184,18 +184,20 @@ impl ShowcaseApp {
     #[must_use]
     pub fn with_options(gpu_3d: bool, city_file: Option<String>) -> Self {
         ACTIVE_SHOWCASE_THEME_IDX.with(|c| c.set(0));
+        let runtime = Arc::new(ShowcaseRuntimeFlags::with_city_file(gpu_3d, city_file));
         #[cfg(feature = "charts")]
         {
+            chart_bridge::set_shared_runtime(Arc::clone(&runtime));
             chart_bridge::set_gpu_3d_enabled(gpu_3d);
-            chart_bridge::set_city_file_override(city_file.clone());
+            chart_bridge::set_city_file_override(
+                runtime.city_file_override().map(ToOwned::to_owned),
+            );
             chart_bridge::sync_showcase_theme(
                 BuiltInTheme::Material3Expressive,
                 krui::ColorScheme::Light,
             );
         }
-        Self {
-            runtime: Arc::new(ShowcaseRuntimeFlags::with_city_file(gpu_3d, city_file)),
-        }
+        Self { runtime }
     }
 
     /// Returns the shared [`ShowcaseRuntimeFlags`] handle.

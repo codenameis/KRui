@@ -9,8 +9,7 @@ use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-pub(crate) const CLEANUP_PRUNE_THRESHOLD: usize = 32;
-const MAX_SCOPE_PAUSE_WALK_DEPTH: usize = 1024;
+pub(crate) const MAX_SCOPE_PAUSE_WALK_DEPTH: usize = 1024;
 
 pub(crate) struct ResetCleanups {
     pub(crate) scope: Vec<Rc<dyn Fn()>>,
@@ -48,7 +47,7 @@ pub(crate) struct ReactiveRuntime {
 impl Drop for ReactiveRuntime {
     fn drop(&mut self) {
         for slot in &mut self.scopes {
-            for (_, cb) in std::mem::take(&mut slot.cleanups) {
+            for cb in std::mem::take(&mut slot.cleanups) {
                 cb();
             }
         }
@@ -127,9 +126,7 @@ impl ReactiveRuntime {
     pub(crate) fn reset_in_place(&mut self) -> (Self, ResetCleanups) {
         let mut scope = Vec::new();
         for slot in &mut self.scopes {
-            for (_, cb) in std::mem::take(&mut slot.cleanups) {
-                scope.push(cb);
-            }
+            scope.extend(std::mem::take(&mut slot.cleanups));
         }
         let deferred = std::mem::take(&mut self.deferred_cleanups);
         let (tag_bits, next_gen) = if self.runtime_tag_bits != 0 {
@@ -306,13 +303,11 @@ impl ReactiveRuntime {
             let slot = &mut self.scopes[idx as usize];
             slot.alive = true;
             slot.paused = false;
-            slot.paused_flag = None;
             slot.parent = effective_parent;
             slot.owned_signals.clear();
             slot.owned_subscribers.clear();
             slot.owned_callbacks.clear();
             slot.owned_children.clear();
-            slot.contexts.clear();
             (idx, slot.generation)
         } else {
             let idx = self.scopes.len() as u32;
@@ -345,26 +340,16 @@ impl ReactiveRuntime {
         let scope_slot = &mut self.scopes[scope_id.index as usize];
         scope_slot.alive = false;
         scope_slot.paused = false;
-        scope_slot.paused_flag = None;
         scope_slot.generation = next_scope_gen;
         let parent_id = scope_slot.parent.take();
         let children = std::mem::take(&mut scope_slot.owned_children);
         let subs = std::mem::take(&mut scope_slot.owned_subscribers);
         let cbs = std::mem::take(&mut scope_slot.owned_callbacks);
         let sigs = std::mem::take(&mut scope_slot.owned_signals);
-        let ctxs = std::mem::take(&mut scope_slot.contexts);
         let cleanups = std::mem::take(&mut scope_slot.cleanups);
         self.record_bumped_gen(next_scope_gen);
-        for (_, val) in ctxs {
-            self.deferred_value_drops.push(val);
-        }
-        for (active_opt, cb) in cleanups {
-            if active_opt
-                .as_ref()
-                .is_none_or(|a| a.load(std::sync::atomic::Ordering::Acquire))
-            {
-                self.deferred_cleanups.push(cb);
-            }
+        for cb in cleanups {
+            self.deferred_cleanups.push(cb);
         }
         if !scope_saturated {
             self.free_scopes.push(scope_id.index);
@@ -386,7 +371,7 @@ impl ReactiveRuntime {
             self.dispose_subscriber(sub_id);
         }
         self.dispose_owned_callbacks(cbs);
-        self.dispose_owned_signals_and_cleanups(scope_id, sigs);
+        self.dispose_owned_signals_and_cleanups(sigs);
     }
 
     fn dispose_owned_callbacks(&mut self, cbs: Vec<CallbackId>) {
@@ -412,7 +397,7 @@ impl ReactiveRuntime {
         }
     }
 
-    fn dispose_owned_signals_and_cleanups(&mut self, scope_id: ScopeId, sigs: Vec<SignalId>) {
+    fn dispose_owned_signals_and_cleanups(&mut self, sigs: Vec<SignalId>) {
         let mut bumped_sigs = Vec::new();
         for sig_id in sigs {
             let prev_opt = self
@@ -436,6 +421,5 @@ impl ReactiveRuntime {
         for next_sig_gen in bumped_sigs {
             self.record_bumped_gen(next_sig_gen);
         }
-        let _ = scope_id;
     }
 }

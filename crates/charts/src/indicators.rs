@@ -112,31 +112,122 @@ fn find_first_finite_window(values: &[f64], period: usize) -> Option<usize> {
     None
 }
 
-/// Computes Bollinger Bands (`middle = window mean`, `upper/lower = middle ± std_mult * stddev`).
+#[derive(Clone, Copy)]
+struct WelfordStats {
+    count: usize,
+    mean: f64,
+    m2: f64,
+    has_non_finite: bool,
+}
+
+impl WelfordStats {
+    const EMPTY: Self = Self {
+        count: 0,
+        mean: 0.0,
+        m2: 0.0,
+        has_non_finite: false,
+    };
+
+    fn single(x: f64) -> Self {
+        if x.is_finite() {
+            Self {
+                count: 1,
+                mean: x,
+                m2: 0.0,
+                has_non_finite: false,
+            }
+        } else {
+            Self {
+                count: 1,
+                mean: 0.0,
+                m2: 0.0,
+                has_non_finite: true,
+            }
+        }
+    }
+
+    fn merge(a: Self, b: Self) -> Self {
+        if a.count == 0 {
+            return b;
+        }
+        if b.count == 0 {
+            return a;
+        }
+        if a.has_non_finite || b.has_non_finite {
+            return Self {
+                count: a.count + b.count,
+                mean: 0.0,
+                m2: 0.0,
+                has_non_finite: true,
+            };
+        }
+        let n = a.count + b.count;
+        let delta = b.mean - a.mean;
+        let na = a.count as f64;
+        let nb = b.count as f64;
+        let nf = n as f64;
+        let mean = if delta.is_finite() {
+            a.mean + delta * (nb / nf)
+        } else {
+            a.mean * (na / nf) + b.mean * (nb / nf)
+        };
+        let m2 = a.m2 + b.m2 + delta * delta * (na * nb / nf);
+        Self {
+            count: n,
+            mean,
+            m2,
+            has_non_finite: false,
+        }
+    }
+}
+
+/// Computes Bollinger Bands (`middle = window mean`, `upper/lower = middle ± std_mult * stddev`)
+/// in `O(N)` via a two-stack queue using Chan's parallel variance merge.
 pub fn bollinger_bands(values: &[f64], period: usize, std_mult: f64) -> BollingerOutput {
     let n = values.len();
-    if period == 0 || n < period || !std_mult.is_finite() {
-        return BollingerOutput {
-            upper: vec![f64::NAN; n],
-            middle: vec![f64::NAN; n],
-            lower: vec![f64::NAN; n],
-        };
-    }
-    let mut middle = sma(values, period);
+    let mut middle = vec![f64::NAN; n];
     let mut upper = vec![f64::NAN; n];
     let mut lower = vec![f64::NAN; n];
-    let p_f = period as f64;
-    for i in (period - 1)..n {
-        if !middle[i].is_finite() {
-            continue;
+    if period == 0 || n < period || !std_mult.is_finite() || std_mult < 0.0 {
+        return BollingerOutput {
+            upper,
+            middle,
+            lower,
+        };
+    }
+    let mut in_stack: Vec<(WelfordStats, WelfordStats)> = Vec::with_capacity(period);
+    let mut out_stack: Vec<(WelfordStats, WelfordStats)> = Vec::with_capacity(period);
+    let mut in_agg = WelfordStats::EMPTY;
+    for (i, &v) in values.iter().enumerate() {
+        let item = WelfordStats::single(v);
+        in_agg = WelfordStats::merge(in_agg, item);
+        in_stack.push((item, in_agg));
+        if in_stack.len() + out_stack.len() > period {
+            if out_stack.is_empty() {
+                let mut agg = WelfordStats::EMPTY;
+                while let Some((val, _)) = in_stack.pop() {
+                    agg = WelfordStats::merge(val, agg);
+                    out_stack.push((val, agg));
+                }
+                in_agg = WelfordStats::EMPTY;
+            }
+            let _ = out_stack.pop();
         }
-        let win = &values[(i + 1 - period)..=i];
-        let mean = win.iter().copied().sum::<f64>() / p_f;
-        let var = (win.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / p_f).max(0.0);
-        let sd = var.sqrt() * std_mult;
-        middle[i] = mean;
-        upper[i] = mean + sd;
-        lower[i] = mean - sd;
+        if i + 1 >= period {
+            let out_agg = out_stack.last().map_or(WelfordStats::EMPTY, |&(_, a)| a);
+            let win = WelfordStats::merge(out_agg, in_agg);
+            if !win.has_non_finite && win.count == period {
+                let var = (win.m2 / period as f64).max(0.0);
+                let sd = if std_mult == 0.0 {
+                    0.0
+                } else {
+                    var.sqrt() * std_mult
+                };
+                middle[i] = win.mean;
+                upper[i] = win.mean + sd;
+                lower[i] = win.mean - sd;
+            }
+        }
     }
     BollingerOutput {
         upper,

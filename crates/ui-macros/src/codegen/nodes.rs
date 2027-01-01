@@ -174,7 +174,7 @@ fn emit_element_into(
     emit_element_classes(ctx, el, &target, is_root, out);
     emit_element_text(ctx, el, &target, out);
     let mut invalidate_on_input = emit_element_attrs_and_vars(ctx, el, &target, scope.span, out)?;
-    emit_element_two_way_binds(el, &target, &mut invalidate_on_input, out);
+    emit_element_two_way_binds(el, &target, scope.span, &mut invalidate_on_input, out)?;
     let mut seen_events = ::std::collections::HashSet::new();
     for (eidx, ev) in el.attrs.events.iter().enumerate() {
         if !seen_events.insert(ev.kebab_name.as_str()) {
@@ -402,12 +402,17 @@ fn emit_element_attrs_and_vars(
 fn emit_element_two_way_binds(
     el: &ElementIr,
     t: &ElemTarget<'_>,
+    span: proc_macro2::Span,
     invalidate_on_input: &mut Vec<syn::Ident>,
     out: &mut GeneratedBlock,
-) {
+) -> syn::Result<()> {
     let (id, el_f, state_ts) = (t.id, t.el_f, t.state_ts);
     for (bidx, bind) in el.attrs.two_way_binds.iter().enumerate() {
-        let idents: Vec<syn::Ident> = bind.path.iter().map(|p| format_ident!("{p}")).collect();
+        let idents: Vec<syn::Ident> = bind
+            .path
+            .iter()
+            .map(|p| super::parse_ident(p, span))
+            .collect::<syn::Result<Vec<_>>>()?;
         let bind_f = format_ident!("bind_{id}_{bidx}");
         let ev_f = format_ident!("bind_ev_{id}_{bidx}");
         invalidate_on_input.push(bind_f.clone());
@@ -471,6 +476,7 @@ fn emit_element_two_way_binds(
             }
         }
     }
+    Ok(())
 }
 
 struct MediaBindExprs<'a> {

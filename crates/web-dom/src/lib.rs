@@ -39,7 +39,6 @@ pub mod canvas_stream;
 pub mod events;
 pub mod mock_backend;
 mod mock_dispatch;
-mod retained;
 pub(crate) mod svg_attr_policy;
 pub mod tree;
 pub mod ua_css;

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const DEFAULT_EACH_ITEMS: usize = 2;
 const MAX_DESIGN_EACH_COUNT: usize = 64;
+const MAX_PATH_DEPTH: usize = 16;
 
 /// Dynamic runtime value held inside the preview state store.
 #[derive(Clone, Debug, PartialEq)]
@@ -194,13 +195,16 @@ impl PreviewStateStore {
 
     /// Appends one synthesized item to a list field used by `<template each>`.
     pub fn push_list_item(&mut self, path: &str) -> bool {
-        self.next_item_seq = self.next_item_seq.saturating_add(1);
-        let seq = self.next_item_seq;
         let schema = self.list_templates.get(path).cloned().unwrap_or_default();
+        let next_seq = self.next_item_seq.saturating_add(1);
         let Some(PreviewValue::List(items)) = self.get_path_mut(path) else {
             return false;
         };
-        items.push(make_sample_item(seq, &schema));
+        if items.len() >= MAX_DESIGN_EACH_COUNT {
+            return false;
+        }
+        items.push(make_sample_item(next_seq, &schema));
+        self.next_item_seq = next_seq;
         true
     }
 
@@ -229,6 +233,9 @@ impl PreviewStateStore {
 
     pub fn set_path(&mut self, path: &str, value: PreviewValue) {
         let segs: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+        if segs.len() > MAX_PATH_DEPTH {
+            return;
+        }
         let Some((first, rest)) = segs.split_first() else {
             return;
         };

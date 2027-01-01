@@ -69,7 +69,7 @@ pub(super) fn render_polyline_skia(
     (dash, dash_offset): (&[f32], f32),
     c: SkiaPaintCtx<'_>,
 ) {
-    if points.len() < 2 {
+    if points.len() < 2 || !line_width.is_finite() || line_width <= 0.0 {
         return;
     }
     let mut pb = tiny_skia::PathBuilder::new();
@@ -93,8 +93,21 @@ pub(super) fn render_polyline_skia(
             paint.shader = shader;
         }
     }
-    let stroke_dash = (!dash.is_empty())
-        .then(|| tiny_skia::StrokeDash::new(dash.to_vec(), dash_offset))
+    let mut pat: Vec<f32> = dash
+        .iter()
+        .copied()
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .collect();
+    if pat.len() % 2 == 1 {
+        pat.extend_from_within(..);
+    }
+    let safe_offset = if dash_offset.is_finite() {
+        dash_offset
+    } else {
+        0.0
+    };
+    let stroke_dash = (!pat.is_empty())
+        .then(|| tiny_skia::StrokeDash::new(pat, safe_offset))
         .flatten();
     let stroke = tiny_skia::Stroke {
         width: line_width,

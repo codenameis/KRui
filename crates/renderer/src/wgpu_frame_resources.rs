@@ -259,13 +259,17 @@ impl EncoderSegment {
         root_clear: Option<Color>,
         _pass_scissor: Option<[u32; 4]>,
     ) -> Option<&mut Vec<PassDrawItem>> {
-        let needs_new = !matches!(
-            self.ops.last(),
-            Some(SegmentOp::DrawPass { target_id: tid, .. }) if *tid == target_id
-        );
+        let is_uninit = !initialized.get(target_id).copied().unwrap_or(false);
+        let needs_new = is_uninit
+            || !matches!(
+                self.ops.last(),
+                Some(SegmentOp::DrawPass { target_id: tid, .. }) if *tid == target_id
+            );
         if needs_new {
-            let clear = if !initialized[target_id] {
-                initialized[target_id] = true;
+            let clear = if let Some(slot) = initialized.get_mut(target_id)
+                && !*slot
+            {
+                *slot = true;
                 if target_id == 0 {
                     root_clear
                 } else {
@@ -506,6 +510,9 @@ impl WgpuFrameResources {
         if !keep_blur_targets && self.blur_targets.chain.is_some() {
             self.blur_targets.destroy_idle();
             self.invalidate_root_blur_bg();
+            freed = true;
+        }
+        if self.gradient_luts.trim_idle() > 0 {
             freed = true;
         }
         if freed {

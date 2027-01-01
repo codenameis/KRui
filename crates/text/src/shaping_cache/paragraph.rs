@@ -1,6 +1,6 @@
 //! Paragraph-level L1 shaping metadata, glyph range indexing, and cached ellipsis shaping.
 
-use crate::arithmetic_wrap::{ParagraphMeasureInput, measure_paragraph_metrics};
+use crate::arithmetic_wrap::{ClusterSpans, ParagraphMeasureInput, measure_paragraph_metrics};
 use crate::cache::{QuantizedVariations, quantize_font_size, quantize_scale, quantize_variations};
 use crate::font_metrics::CachedFaceMeta;
 use crate::font_stacks::{FontContext, SanitizedRichSpan, shape_rich_cosmic_buffer};
@@ -25,6 +25,7 @@ pub(super) struct L1ParaMetrics<'a> {
     pub(super) sanitized_text: &'a str,
     pub(super) lines: &'a [TextLineMetrics],
     pub(super) char_x_offsets: &'a [f32],
+    pub(super) clusters: ClusterSpans<'a>,
     pub(super) dims: (f32, f32),
     pub(super) meta: (&'a CachedFaceMeta, &'a CachedFaceMeta),
     pub(super) has_rtl: bool,
@@ -51,6 +52,7 @@ pub(super) fn eval_l1_para_or_none(
         sanitized_text: para.sanitized_text,
         lines: para.lines,
         char_x_offsets: para.char_x_offsets,
+        clusters: para.clusters,
         unwrapped_dims: para.dims,
         strut_meta: para.meta.0,
         line_meta: para.meta.1,
@@ -81,6 +83,7 @@ pub(crate) struct CachedMeasuredParagraph {
     pub(crate) measured_width: f32,
     pub(crate) measured_height: f32,
     pub(crate) char_x_offsets: Arc<[f32]>,
+    pub(crate) cluster_spans: Arc<[(u32, u32)]>,
     pub(crate) lines: Arc<[TextLineMetrics]>,
     pub(crate) strut_meta: CachedFaceMeta,
     pub(crate) line_meta: CachedFaceMeta,

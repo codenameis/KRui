@@ -1,17 +1,18 @@
-//! Pointer routing helpers for `StandardWindowHost` (pointer capture bezel mapping,
-//! `CursorLeft`, multi-click timestamps, mouse wheel, and drag release).
+//! Pure stateless pointer & wheel coordinate math helpers for `winit` hosts.
 
-mod pointer_dispatch;
-#[cfg(test)]
-use pointer_dispatch::button_capture_bit;
-use pointer_dispatch::is_same_logical_pos;
-
-use crate::window_loop::{StandardWindowHost, WindowEventHooks};
-use krui_host_api::HostedApp;
-use std::time::Instant;
 use winit::event::MouseScrollDelta;
 
 pub(crate) const WHEEL_LINE_STEP_PX: f32 = 40.0;
+
+#[inline]
+pub(crate) fn is_same_logical_pos(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4
+}
+
+#[inline]
+pub(crate) fn button_capture_bit(code: u8) -> u8 {
+    if code < 8 { 1_u8 << code } else { 0 }
+}
 
 #[inline]
 pub(crate) fn wheel_delta_to_logical(
@@ -47,95 +48,6 @@ pub(crate) fn should_skip_redundant_cursor_move(
     cur_pos: (f32, f32),
 ) -> bool {
     !pointer_captured && is_same_logical_pos(prev_pos, cur_pos)
-}
-
-impl<A: HostedApp, H: WindowEventHooks<A>> StandardWindowHost<A, H> {
-    pub(crate) fn sync_and_redraw(&mut self) {
-        self.pacing.mark_needs_ui_commit();
-        self.sync_ime_only();
-        self.request_redraw_only();
-    }
-
-    pub(crate) fn drain_async_tasks_after_input(&mut self) {
-        drop(self.poll_and_absorb(Instant::now()));
-        let _ = self.hooks.on_turn_flush(&mut self.session);
-    }
-
-    #[inline]
-    pub(crate) fn request_redraw_only(&self) {
-        if self.is_occluded_or_zero_sized() {
-            return;
-        }
-        self.platform.request_redraw();
-    }
-
-    pub(crate) fn apply_resize(&mut self, width: u32, height: u32) {
-        if width > 0 && height > 0 {
-            #[cfg(feature = "gpu")]
-            self.pacing.reset_wgpu_upgrade_state();
-            self.session
-                .set_physical_size(width, height, self.session.scale_factor);
-            self.platform.resize_presenter(width, height);
-        }
-    }
-
-    pub(crate) fn update_caret_blink(&mut self, now: Instant) -> bool {
-        if !self.session.last_platform.focused_input_present {
-            return false;
-        }
-        let idle = now.duration_since(self.ime_focus.last_caret_activity);
-        let focused = self.ime_focus.visibility.is_focused();
-        let blink_on = if focused && idle < crate::CARET_BLINK_IDLE_TIMEOUT {
-            (idle.as_millis() / 500).is_multiple_of(2)
-        } else {
-            focused
-        };
-        if self
-            .dispatch_app_input(crate::input_translate::set_caret_visible(blink_on))
-            .handled
-            && !self.session.last_compose.needs_retry()
-        {
-            self.platform.request_redraw();
-        }
-        true
-    }
-
-    pub(crate) fn handle_coalesced_resize(&mut self, width: u32, height: u32) {
-        if self.pacing.queue_resize(width, height, Instant::now()) {
-            self.request_redraw_only();
-        }
-    }
-
-    pub(crate) fn sync_window_cursor_and_pointer_lock(&mut self) {
-        let focused = self.ime_focus.visibility.is_focused();
-        let want_lock = focused && self.session.last_platform.pointer_state.is_locked();
-        let next_cursor = self.session.last_platform.cursor;
-        self.platform.sync_cursor_and_pointer_lock(
-            &mut self.pointer,
-            crate::window_loop::host::CursorLockSyncSpec {
-                focused,
-                want_lock,
-                next_cursor,
-            },
-        );
-    }
-
-    pub(crate) fn handle_device_mouse_motion(&mut self, dx: f64, dy: f64) {
-        if !self.ime_focus.visibility.is_focused() || !self.pointer.is_locked() {
-            return;
-        }
-        let (fx, fy) = (dx as f32, dy as f32);
-        if !fx.is_finite() || !fy.is_finite() {
-            return;
-        }
-        let mods = self.pointer.mods;
-        let outcome = self.dispatch_app_input(crate::input_translate::relative_pointer_motion(
-            fx, fy, mods,
-        ));
-        if outcome.needs_frame {
-            self.platform.request_redraw();
-        }
-    }
 }
 
 #[cfg(test)]

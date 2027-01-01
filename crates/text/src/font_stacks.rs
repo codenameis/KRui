@@ -27,6 +27,7 @@ pub(crate) const GLYPH_BITMAP_CACHE_CAPACITY: usize = 4_096;
 pub(crate) const GLYPH_METRICS_CACHE_CAPACITY: usize = 4_096;
 const MAX_RESOLVED_FONT_STACKS: usize = 512;
 const MAX_PENDING_COLD_FAMILIES: usize = 64;
+const MAX_PENDING_FONT_FACE_RULES: usize = 64;
 
 fn evict_half<K, V>(map: &mut HashMap<K, V>) {
     let target = map.len() / 2;
@@ -106,6 +107,7 @@ pub(crate) struct FontContext {
     pub(crate) resolved_stacks: HashMap<FontFamilyStack, ResolvedFontStack>,
     pub(crate) face_meta_cache: HashMap<FontId, CachedFaceMeta>,
     pub(crate) custom_faces: Vec<RegisteredFontFace>,
+    pub(crate) pending_font_face_rules: Vec<krui_style::FontFaceRule>,
     system_families: HashMap<String, Vec<SystemFaceEntry>>,
     cmap_cache: HashMap<(FontId, char), bool>,
     pub(crate) font_face_epoch: u64,
@@ -568,6 +570,87 @@ impl FontContext {
             }
             self.cmap_cache.shrink_to_fit();
         }
+    }
+
+    pub(crate) fn retain_unresolved_font_face_rules(&mut self, rules: &[krui_style::FontFaceRule]) {
+        for rule in rules {
+            let has_local = rule
+                .sources
+                .iter()
+                .any(|s| matches!(s, krui_style::FontFaceSource::Local(_)));
+            if !has_local
+                || crate::font_metrics::is_font_face_rule_registered(&self.custom_faces, rule)
+                || self
+                    .pending_font_face_rules
+                    .iter()
+                    .any(|p| crate::font_metrics::font_face_rules_eq(p, rule))
+            {
+                continue;
+            }
+            if self.pending_font_face_rules.len() >= MAX_PENDING_FONT_FACE_RULES {
+                self.pending_font_face_rules.drain(..1);
+            }
+            self.pending_font_face_rules.push(rule.clone());
+        }
+    }
+
+    #[cfg(feature = "system-fonts")]
+    pub(super) fn finalize_deferred_family_load(
+        &mut self,
+        prev_faces: &HashSet<cosmic_text::fontdb::ID>,
+        replayed: bool,
+    ) {
+        let new_faces: Vec<(cosmic_text::fontdb::ID, Vec<String>)> = self
+            .font_system
+            .db()
+            .faces()
+            .filter(|f| !prev_faces.contains(&f.id))
+            .map(|f| {
+                let fams = f
+                    .families
+                    .iter()
+                    .map(|(n, _)| n.to_ascii_lowercase())
+                    .collect();
+                (f.id, fams)
+            })
+            .collect();
+        let missing_snapshot: Vec<char> = self.missing_chars.iter().copied().collect();
+        let resolved_missing = !missing_snapshot.is_empty()
+            && new_faces.iter().any(|(fid, _)| {
+                missing_snapshot
+                    .iter()
+                    .any(|&ch| self.face_covers_char(*fid, ch))
+            });
+        if replayed || self.epoch_tracker.needs_epoch_bump(&new_faces) || resolved_missing {
+            self.missing_chars.clear();
+            self.epoch_tracker.reset_flags();
+            for (_, fams) in &new_faces {
+                for f in fams {
+                    self.epoch_tracker.remove_failed_family(f);
+                }
+            }
+            self.bump_font_face_epoch(false);
+        } else if !self.remaining_system_fonts_loaded
+            && !self.deferred_font_paths.is_empty()
+            && missing_snapshot.iter().any(|c| !c.is_ascii())
+        {
+            self.queue_cold_family(loader::REMAINING_SYSTEM_FONTS_TOKEN);
+        }
+    }
+
+    pub(crate) fn replay_pending_font_face_rules(&mut self) -> bool {
+        if self.pending_font_face_rules.is_empty() {
+            return false;
+        }
+        let pending = std::mem::take(&mut self.pending_font_face_rules);
+        let changed = crate::font_metrics::register_font_face_rules(
+            &mut self.font_system,
+            &mut self.face_meta_cache,
+            &mut self.custom_faces,
+            &pending,
+        );
+        self.retain_unresolved_font_face_rules(&pending);
+        changed
     }
 }
 

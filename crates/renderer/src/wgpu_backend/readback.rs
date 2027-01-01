@@ -44,14 +44,14 @@ pub(super) fn ensure_offscreen_target_ref<'t>(
     }
     offscreen_target.get_or_insert_with(|| {
         let alloc_w = if exact_size {
-            vw
+            vw.clamp(1, max_dim)
         } else {
-            ((vw + 63) & !63).clamp(vw, max_dim)
+            (vw.saturating_add(63) & !63).clamp(vw.min(max_dim), max_dim)
         };
         let alloc_h = if exact_size {
-            vh
+            vh.clamp(1, max_dim)
         } else {
-            ((vh + 63) & !63).clamp(vh, max_dim)
+            (vh.saturating_add(63) & !63).clamp(vh.min(max_dim), max_dim)
         };
         let target = create_offscreen_color_target(context.device(), alloc_w, alloc_h);
         *backing_size = (alloc_w, alloc_h);

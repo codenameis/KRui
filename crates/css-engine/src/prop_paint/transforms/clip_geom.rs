@@ -47,18 +47,16 @@ pub(super) fn parse_clip_radius(tok: &str, ctx: CalcEvalCtx) -> Option<ClipRadiu
     }
 }
 
-pub(super) fn parse_clip_center(at_part: &str, ctx: CalcEvalCtx) -> (ClipCoord, ClipCoord) {
-    let toks = split_top_level_ws(at_part.trim());
+pub(super) fn parse_clip_center(at_part: &str, ctx: CalcEvalCtx) -> Option<(ClipCoord, ClipCoord)> {
+    let trimmed = at_part.trim();
+    if trimmed.is_empty() {
+        return Some((ClipCoord::frac(0.5), ClipCoord::frac(0.5)));
+    }
+    let toks = split_top_level_ws(trimmed);
     match toks.as_slice() {
-        [x] => (
-            parse_clip_coord(x, ctx).unwrap_or(ClipCoord::frac(0.5)),
-            ClipCoord::frac(0.5),
-        ),
-        [x, y] => (
-            parse_clip_coord(x, ctx).unwrap_or(ClipCoord::frac(0.5)),
-            parse_clip_coord(y, ctx).unwrap_or(ClipCoord::frac(0.5)),
-        ),
-        _ => (ClipCoord::frac(0.5), ClipCoord::frac(0.5)),
+        [x] => Some((parse_clip_coord(x, ctx)?, ClipCoord::frac(0.5))),
+        [x, y] => Some((parse_clip_coord(x, ctx)?, parse_clip_coord(y, ctx)?)),
+        _ => None,
     }
 }
 
@@ -78,17 +76,46 @@ pub(super) fn parse_clip_coord(tok: &str, ctx: CalcEvalCtx) -> Option<ClipCoord>
 }
 
 pub(super) fn split_at_opt(s: &str) -> (&str, &str) {
-    if let Some((a, b)) = s.split_once(" at ") {
-        (a.trim(), b.trim())
-    } else if let Some(rest) = s.trim_start().strip_prefix("at ") {
-        ("", rest.trim())
-    } else {
-        (s.trim(), "")
+    let bytes = s.as_bytes();
+    let mut depth = 0_usize;
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ if depth == 0
+                && i + 2 <= bytes.len()
+                && bytes[i..i + 2].eq_ignore_ascii_case(b"at")
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+                && bytes.get(i + 2).is_some_and(u8::is_ascii_whitespace) =>
+            {
+                return (s[..i].trim(), s[i + 2..].trim());
+            }
+            _ => {}
+        }
     }
+    (s.trim(), "")
 }
 
 pub(super) fn split_round_opt(s: &str) -> Option<(&str, &str)> {
-    s.split_once(" round ")
+    let bytes = s.as_bytes();
+    let mut depth = 0_usize;
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ if depth == 0
+                && i + 5 <= bytes.len()
+                && bytes[i..i + 5].eq_ignore_ascii_case(b"round")
+                && i.checked_sub(1)
+                    .is_some_and(|p| bytes[p].is_ascii_whitespace())
+                && bytes.get(i + 5).is_some_and(u8::is_ascii_whitespace) =>
+            {
+                return Some((s[..i].trim(), s[i + 5..].trim()));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 pub(super) fn split_fn(s: &str) -> Option<(&str, &str)> {

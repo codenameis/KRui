@@ -1,7 +1,24 @@
 //! Intrinsic text and media leaf measurement helpers for Taffy 0.15 callbacks.
 
-use crate::layout::TextContext;
+use std::sync::Arc;
 use taffy::prelude::{AvailableSpace, Size};
+
+/// Text and media measurement context attached to leaf nodes in [`crate::layout::LayoutEngine`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextContext {
+    /// Measured plain text string (shared via `Arc<str>` to deduplicate repeated DOM labels).
+    pub text: Arc<str>,
+    /// Typography configuration used for shaping and wrapping.
+    pub text_style: krui_style::TextStyle,
+    /// Reserves at least one full line height when `text` is empty.
+    pub min_line_height: bool,
+    /// Restricts measurement to a single unwrapped line.
+    pub single_line: bool,
+    /// Optional intrinsic media dimensions (`<img>`, `<svg>`, `ExternalTexture`) for aspect-preserving `Auto` layout.
+    pub intrinsic_size: Option<(f32, f32)>,
+    /// Optional multi-span rich paragraph runs for unified single-paragraph wrapping and sizing.
+    pub rich_spans: Option<Arc<[krui_style::StyledTextSpan]>>,
+}
 
 /// Minimum font size (logical px) used when calculating intrinsic line height for empty inputs/buttons.
 pub const MIN_MEASURED_FONT_SIZE_PX: f32 = 8.0;

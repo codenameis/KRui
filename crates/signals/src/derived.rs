@@ -112,7 +112,7 @@ impl<T: Clone + 'static> Computed<T> {
             Rc::new(move || {
                 RUNTIME.with(|rt| rt.borrow_mut().batch_depth += 1);
                 let _batch = BatchDepthGuard {
-                    flush_on_zero: true,
+                    flush_on_zero: false,
                 };
                 let next_val = run_computed_tracking(sub_id, &compute);
                 inner_signal.set_computed_output(next_val);
@@ -139,7 +139,7 @@ impl<T: Clone + 'static> Computed<T> {
             Rc::new(move || {
                 RUNTIME.with(|rt| rt.borrow_mut().batch_depth += 1);
                 let _batch = BatchDepthGuard {
-                    flush_on_zero: true,
+                    flush_on_zero: false,
                 };
                 let next_val = run_computed_tracking(sub_id, &compute);
                 inner_signal.set_computed_output_if_changed(next_val);

@@ -418,6 +418,9 @@ impl ExternalViewport {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            let (w, h) = targets.size;
+            pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+            pass.set_scissor_rect(0, 0, w, h);
             draw(&mut pass);
         });
     }

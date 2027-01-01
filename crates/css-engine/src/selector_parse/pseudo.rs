@@ -4,6 +4,30 @@ use super::{PseudoClass, SelectorList, parse_relative_selector_list, parse_selec
 use crate::atoms::AtomPool;
 use crate::{DomElementState, PseudoElementKind};
 use cssparser::{ParseError, Parser, Token};
+use std::cell::Cell;
+
+const MAX_SELECTOR_NESTING_DEPTH: usize = 64;
+
+thread_local! {
+    static SELECTOR_DEPTH: Cell<usize> = const { Cell::new(0) };
+    static IN_HAS_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+struct DepthGuard(&'static std::thread::LocalKey<Cell<usize>>);
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        self.0.with(|c| c.set(c.get().saturating_sub(1)));
+    }
+}
+
+fn enter_depth(key: &'static std::thread::LocalKey<Cell<usize>>, max: usize) -> Option<DepthGuard> {
+    let cur = key.with(Cell::get);
+    if cur >= max {
+        return None;
+    }
+    key.with(|c| c.set(cur + 1));
+    Some(DepthGuard(key))
+}
 
 pub(super) fn parse_pseudo_element<'i>(
     parser: &mut Parser<'i>,
@@ -139,6 +163,11 @@ fn parse_fn_pseudo_class<'i>(
             Ok(Some(PseudoClass::Not(list)))
         }
         "has" => {
+            if IN_HAS_DEPTH.with(Cell::get) > 0 {
+                return Err(());
+            }
+            let _has_guard = enter_depth(&IN_HAS_DEPTH, 1).ok_or(())?;
+            let _depth_guard = enter_depth(&SELECTOR_DEPTH, MAX_SELECTOR_NESTING_DEPTH).ok_or(())?;
             let Ok(rels) = parser.parse_nested_block(|p| {
                 parse_relative_selector_list(p, atoms).map_err(|()| ParseError::<()>::custom(()))
             }) else {
@@ -164,6 +193,7 @@ fn parse_nested_list<'i>(
     atoms: &mut AtomPool,
     forgiving: bool,
 ) -> Result<SelectorList, ()> {
+    let _depth_guard = enter_depth(&SELECTOR_DEPTH, MAX_SELECTOR_NESTING_DEPTH).ok_or(())?;
     let mut list = parser
         .parse_nested_block(|p| {
             parse_selector_list(p, atoms, forgiving).map_err(|()| ParseError::<()>::custom(()))

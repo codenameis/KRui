@@ -20,7 +20,11 @@ use crate::easing::lerp_f32;
 /// preserving visible RGB endpoints across transparent transitions.
 #[inline]
 pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let clamp_u8 = |x: f32| x.round().clamp(0.0, 255.0) as u8;
     if a.a == 0 && b.a == 0 {
         return Color::TRANSPARENT;
@@ -135,6 +139,7 @@ pub fn apply_masked_lerp_with_size(
     (box_w, box_h): (f32, f32),
     out: &mut PaintStyle,
 ) {
+    let eased_t = if eased_t.is_finite() { eased_t } else { 0.0 };
     let clamped_t = eased_t.clamp(0.0, 1.0);
     if mask.contains(TransitionMask::TRANSFORM) {
         out.transform = lerp_transform(from.transform, to.transform, eased_t);

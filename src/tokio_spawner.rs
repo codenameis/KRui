@@ -18,10 +18,10 @@ impl TokioTaskSpawner {
     }
 
     /// Creates a spawner reusing KRui's shared Tokio runtime handle.
-    pub fn try_default() -> Result<Self, &'static str> {
+    pub fn try_default() -> Result<Self, String> {
         krui_signals::try_tokio_handle()
             .map(Self::new)
-            .map_err(|_| "failed to initialize shared tokio runtime")
+            .map_err(|err| format!("failed to initialize shared tokio runtime: {err}"))
     }
 
     /// Attaches a host callback invoked by [`TaskSpawner::wake_ui`].

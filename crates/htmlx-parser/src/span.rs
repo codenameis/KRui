@@ -107,8 +107,10 @@ impl<'a> LineIndex<'a> {
     /// Builds a [`SourceSpan`] covering `start_byte..end_byte`.
     #[must_use]
     pub fn span(&self, start_byte: usize, end_byte: usize) -> SourceSpan {
-        let lo = start_byte.min(self.src.len());
-        let hi = end_byte.max(lo).min(self.src.len());
+        let lo = self.src.floor_char_boundary(start_byte.min(self.src.len()));
+        let hi = self
+            .src
+            .ceil_char_boundary(end_byte.max(lo).min(self.src.len()));
         let (line, column) = self.line_col_utf16(lo);
         let (end_line, end_column) = self.line_col_utf16(hi);
         SourceSpan {

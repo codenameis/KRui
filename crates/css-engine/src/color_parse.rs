@@ -35,8 +35,27 @@ pub(super) const fn srgb(r: u8, g: u8, b: u8) -> Color {
     Color { r, g, b, a: 255 }
 }
 
+const MAX_COLOR_NESTING_DEPTH: usize = 64;
+
+thread_local! {
+    static COLOR_PARSE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct ColorDepthGuard;
+impl Drop for ColorDepthGuard {
+    fn drop(&mut self) {
+        COLOR_PARSE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 /// Parses a CSS color value with context for `currentColor` and `light-dark()`.
 pub(crate) fn parse_color_with_ctx(raw: &str, ctx: ColorCtx) -> Option<Color> {
+    let cur = COLOR_PARSE_DEPTH.with(|d| d.get());
+    if cur >= MAX_COLOR_NESTING_DEPTH {
+        return None;
+    }
+    COLOR_PARSE_DEPTH.with(|d| d.set(cur + 1));
+    let _guard = ColorDepthGuard;
     let s = raw.trim();
     if s.is_empty() {
         return None;

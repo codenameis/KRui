@@ -5,38 +5,53 @@
 
 use krui_host_api::{HostedApp, WidgetSnapshotApp};
 use krui_ui_types::WidgetRenderConfig;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Rust-side factory creating a [`HostedApp`] for JNI `nativeSessionOp(CREATE)`.
 pub type AndroidAppFactory =
-    Box<dyn Fn(u32, u32, f32, bool) -> Box<dyn HostedApp> + Send + 'static>;
+    Box<dyn Fn(u32, u32, f32, bool) -> Box<dyn HostedApp> + Send + Sync + 'static>;
 
 /// Rust-side factory creating a [`WidgetSnapshotApp`] for JNI `nativeWidgetOp(CREATE)`.
 pub type AndroidWidgetFactory =
-    Box<dyn Fn(WidgetRenderConfig) -> Box<dyn WidgetSnapshotApp> + Send + 'static>;
+    Box<dyn Fn(WidgetRenderConfig) -> Box<dyn WidgetSnapshotApp> + Send + Sync + 'static>;
 
-fn app_factory_slot() -> &'static Mutex<Option<AndroidAppFactory>> {
-    static SLOT: OnceLock<Mutex<Option<AndroidAppFactory>>> = OnceLock::new();
+type SharedAppFactory =
+    Arc<dyn Fn(u32, u32, f32, bool) -> Box<dyn HostedApp> + Send + Sync + 'static>;
+type SharedWidgetFactory =
+    Arc<dyn Fn(WidgetRenderConfig) -> Box<dyn WidgetSnapshotApp> + Send + Sync + 'static>;
+
+fn app_factory_slot() -> &'static Mutex<Option<SharedAppFactory>> {
+    static SLOT: OnceLock<Mutex<Option<SharedAppFactory>>> = OnceLock::new();
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
-fn widget_factory_slot() -> &'static Mutex<Option<AndroidWidgetFactory>> {
-    static SLOT: OnceLock<Mutex<Option<AndroidWidgetFactory>>> = OnceLock::new();
+fn widget_factory_slot() -> &'static Mutex<Option<SharedWidgetFactory>> {
+    static SLOT: OnceLock<Mutex<Option<SharedWidgetFactory>>> = OnceLock::new();
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
 /// Registers the Rust-side [`HostedApp`] factory invoked by `create_registered_session`.
 pub fn set_android_app_factory(factory: AndroidAppFactory) {
-    let mut guard = app_factory_slot().lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(factory);
+    let wrapped: SharedAppFactory = Arc::from(factory);
+    let prev = {
+        let mut guard = app_factory_slot().lock().unwrap_or_else(|e| e.into_inner());
+        guard.replace(wrapped)
+    };
+    app_factory_slot().clear_poison();
+    drop(prev);
 }
 
 /// Registers the Rust-side [`WidgetSnapshotApp`] factory invoked by `create_registered_widget_host`.
 pub fn set_android_widget_factory(factory: AndroidWidgetFactory) {
-    let mut guard = widget_factory_slot()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    *guard = Some(factory);
+    let wrapped: SharedWidgetFactory = Arc::from(factory);
+    let prev = {
+        let mut guard = widget_factory_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.replace(wrapped)
+    };
+    widget_factory_slot().clear_poison();
+    drop(prev);
 }
 
 pub(crate) fn build_default_app(
@@ -45,19 +60,21 @@ pub(crate) fn build_default_app(
     scale_factor: f32,
     prefer_gpu: bool,
 ) -> Option<Box<dyn HostedApp>> {
-    let guard = app_factory_slot().lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .as_ref()
-        .map(|f| f(width_px, height_px, scale_factor, prefer_gpu))
+    let factory = app_factory_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
+    Some(factory(width_px, height_px, scale_factor, prefer_gpu))
 }
 
 pub(crate) fn build_default_widget(
     config: WidgetRenderConfig,
 ) -> Option<Box<dyn WidgetSnapshotApp>> {
-    let guard = widget_factory_slot()
+    let factory = widget_factory_slot()
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().map(|f| f(config))
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
+    Some(factory(config))
 }
 
 #[inline]
