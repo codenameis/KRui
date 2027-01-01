@@ -21,11 +21,17 @@ const {
   createSourceHighlighter,
 } = require("./source_sync");
 const { createHtmlxDefinitionProvider } = require("./definition_provider");
+const { LSP_TRIGGER_CHARS, createKruiLspClient } = require("./lsp_client");
 
 const MANUAL_CLOSE_COOLDOWN_MS = 800;
 let activeSession = null;
+let lspClient = null;
 let lastClosedTargetPath = "";
 let suppressAutoOpenUntil = 0;
+
+function isLanguageServerEnabled() {
+  return Boolean(vscode.workspace.getConfiguration("krui").get("enableLanguageServer", true));
+}
 
 function isAutoOpenEnabled() {
   return Boolean(vscode.workspace.getConfiguration("krui").get("autoOpenPreview", true));
@@ -127,18 +133,35 @@ function isRangeSelection(sel) {
 
 function registerEditorSubscriptions(deps, echoGuard) {
   const { context, selectionDispatcher, highlighter } = deps;
+  const openSub = vscode.workspace.onDidOpenTextDocument((doc) => {
+    if (lspClient && isLanguageServerEnabled()) {
+      lspClient.ensureStartedForDoc(doc);
+      lspClient.openDocument(doc);
+    }
+  });
   const changeSub = vscode.workspace.onDidChangeTextDocument((e) => {
     if (activeSession && e.document.uri.scheme === "file" && isLiveSourceFile(e.document.fileName)) {
       activeSession.sendBufferUpdate(e.document.fileName, e.document.getText());
     }
+    if (lspClient && isLanguageServerEnabled()) {
+      lspClient.queueChangeDocument(e.document);
+    }
   });
   const saveSub = vscode.workspace.onDidSaveTextDocument((doc) => {
+    if (lspClient && isLanguageServerEnabled()) {
+      lspClient.saveDocument(doc);
+    }
     if (!activeSession || doc.uri.scheme !== "file") return;
     if (isLiveSourceFile(doc.fileName)) {
       activeSession.sendBufferUpdate(doc.fileName, doc.getText());
       activeSession.sendBufferSaved(doc.fileName);
     } else if (doc.fileName.endsWith(".rs")) {
       activeSession.sendBufferSaved(doc.fileName);
+    }
+  });
+  const closeSub = vscode.workspace.onDidCloseTextDocument((doc) => {
+    if (lspClient && isLanguageServerEnabled()) {
+      lspClient.closeDocument(doc);
     }
   });
   const selSub = vscode.window.onDidChangeTextEditorSelection((e) => {
@@ -172,16 +195,77 @@ function registerEditorSubscriptions(deps, echoGuard) {
     if (e.affectsConfiguration("krui.autoOpenPreview") && activeSession && !activeSession.isExited()) {
       activeSession.postTargetState();
     }
+    if (e.affectsConfiguration("krui.enableLanguageServer") && lspClient) {
+      if (isLanguageServerEnabled()) {
+        const ed = vscode.window.activeTextEditor;
+        if (ed && ed.document.uri.scheme === "file") lspClient.ensureStartedForDoc(ed.document);
+      } else {
+        lspClient.dispose();
+        lspClient = createKruiLspClient({
+          vscode,
+          output: deps.output,
+          diagnostics: deps.lspDiagnostics,
+          buildCliCommand,
+          findWorkspaceRoot,
+        });
+      }
+    }
   });
+  const fallbackDef = createHtmlxDefinitionProvider(vscode, findWorkspaceRoot);
   const defSub = vscode.languages.registerDefinitionProvider(
     { language: "htmlx" },
-    createHtmlxDefinitionProvider(vscode, findWorkspaceRoot)
+    {
+      async provideDefinition(doc, pos, token) {
+        if (lspClient && lspClient.isRunning()) {
+          const lspLoc = await lspClient.provideDefinition(doc, pos);
+          if (lspLoc) return lspLoc;
+        }
+        return fallbackDef.provideDefinition(doc, pos, token);
+      },
+    }
   );
-  context.subscriptions.push(changeSub, saveSub, selSub, editorSub, visibleSub, cfgSub, defSub);
+  const selector = { language: "htmlx", scheme: "file" };
+  const compSub = vscode.languages.registerCompletionItemProvider(
+    selector,
+    {
+      provideCompletionItems(doc, pos) {
+        if (!lspClient || !lspClient.isRunning()) return [];
+        return lspClient.provideCompletionItems(doc, pos);
+      },
+    },
+    ...LSP_TRIGGER_CHARS
+  );
+  const hoverSub = vscode.languages.registerHoverProvider(selector, {
+    provideHover(doc, pos) {
+      if (!lspClient || !lspClient.isRunning()) return null;
+      return lspClient.provideHover(doc, pos);
+    },
+  });
+  const actionSub = vscode.languages.registerCodeActionsProvider(selector, {
+    provideCodeActions(doc, range) {
+      if (!lspClient || !lspClient.isRunning()) return [];
+      return lspClient.provideCodeActions(doc, range);
+    },
+  });
+  context.subscriptions.push(
+    openSub,
+    changeSub,
+    saveSub,
+    closeSub,
+    selSub,
+    editorSub,
+    visibleSub,
+    cfgSub,
+    defSub,
+    compSub,
+    hoverSub,
+    actionSub
+  );
 }
 
 function activate(context) {
   const diagnostics = vscode.languages.createDiagnosticCollection("krui");
+  const lspDiagnostics = vscode.languages.createDiagnosticCollection("krui-lsp");
   const output = vscode.window.createOutputChannel("KRui Live Preview");
   const echoGuard = createEchoGuard(180);
   const highlighter = createSourceHighlighter(vscode, echoGuard, output);
@@ -190,8 +274,15 @@ function activate(context) {
       activeSession.sendSelectAtSource(pos.file, pos.line, pos.column);
     }
   }, 16);
-  const deps = { context, diagnostics, output, highlighter, selectionDispatcher };
-  context.subscriptions.push(diagnostics, output, highlighter, selectionDispatcher);
+  lspClient = createKruiLspClient({
+    vscode,
+    output,
+    diagnostics: lspDiagnostics,
+    buildCliCommand,
+    findWorkspaceRoot,
+  });
+  const deps = { context, diagnostics, lspDiagnostics, output, highlighter, selectionDispatcher };
+  context.subscriptions.push(diagnostics, lspDiagnostics, output, highlighter, selectionDispatcher, lspClient);
 
   const openCmd = vscode.commands.registerCommand("krui.openLivePreview", (uriArg) => {
     const editor = vscode.window.activeTextEditor;
@@ -223,11 +314,23 @@ function activate(context) {
     vscode.window.setStatusBarMessage(`KRui Auto-Open Preview: ${next ? "ON" : "OFF"}`, 2500);
   });
 
-  context.subscriptions.push(openCmd, toggleAutoCmd);
+  const restartLspCmd = vscode.commands.registerCommand("krui.restartLanguageServer", async () => {
+    if (!lspClient) return;
+    const ed = vscode.window.activeTextEditor;
+    const rootHint =
+      ed && ed.document.uri.scheme === "file" ? findWorkspaceRoot(ed.document.fileName) : "";
+    await lspClient.restart(rootHint);
+    vscode.window.setStatusBarMessage("KRui Language Server restarted", 2500);
+  });
+
+  context.subscriptions.push(openCmd, toggleAutoCmd, restartLspCmd);
   registerEditorSubscriptions(deps, echoGuard);
 
   const initialEditor = vscode.window.activeTextEditor;
   if (initialEditor && initialEditor.document.uri.scheme === "file") {
+    if (isLanguageServerEnabled()) {
+      lspClient.ensureStartedForDoc(initialEditor.document);
+    }
     openOrSwitchForTarget(deps, initialEditor.document.fileName, initialEditor, {
       explicit: false,
       preserveFocus: true,
@@ -236,6 +339,10 @@ function activate(context) {
 }
 
 function deactivate() {
+  if (lspClient) {
+    lspClient.dispose();
+    lspClient = null;
+  }
   if (activeSession) {
     activeSession.dispose();
     activeSession = null;
@@ -347,17 +454,19 @@ function attachChildStreams(ctx) {
 
 function handleServerJson(ctx, msg) {
   if (msg.kind === "compileError") {
-    const absFile = ctx.resolveDocPath(msg.file);
-    const line = Math.max(0, Number(msg.line || 1) - 1);
-    const col = Math.max(0, Number(msg.column || 1) - 1);
-    const range = new vscode.Range(line, col, line, col + 20);
-    ctx.diagnostics.set(vscode.Uri.file(absFile), [
-      new vscode.Diagnostic(
-        range,
-        String(msg.message || "Compile error"),
-        vscode.DiagnosticSeverity.Error
-      ),
-    ]);
+    if (!(lspClient && lspClient.isRunning())) {
+      const absFile = ctx.resolveDocPath(msg.file);
+      const line = Math.max(0, Number(msg.line || 1) - 1);
+      const col = Math.max(0, Number(msg.column || 1) - 1);
+      const range = new vscode.Range(line, col, line, col + 20);
+      ctx.diagnostics.set(vscode.Uri.file(absFile), [
+        new vscode.Diagnostic(
+          range,
+          String(msg.message || "Compile error"),
+          vscode.DiagnosticSeverity.Error
+        ),
+      ]);
+    }
     ctx.postToWebview(msg);
     return;
   }

@@ -20,7 +20,10 @@ mod reader;
 mod rules;
 mod span;
 
-pub use attr_safety::{DesignAttrs, is_standard_html_tag};
+pub use attr_safety::{
+    DesignAttrs, DomEventPayloadKind, DomEventSpec, design_attr_names, find_dom_event,
+    is_standard_html_tag, legacy_layout_attrs, standard_dom_events, standard_html_tags,
+};
 pub use expr_parse::{BinOp, Expr, FieldValidator};
 pub use rules::{
     EventArg, EventBinding, ParsedAttrs, TwoWayBind, TwoWayBindKind, is_valid_custom_tag,

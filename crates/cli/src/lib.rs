@@ -15,6 +15,8 @@
 )]
 
 pub mod args;
+pub mod lsp_json;
+pub mod lsp_server;
 pub mod panel_bridge;
 pub mod panel_codec;
 pub mod panel_json;

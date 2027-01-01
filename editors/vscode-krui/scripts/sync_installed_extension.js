@@ -8,7 +8,7 @@ const path = require("path");
 const EXTENSION_ROOT = path.resolve(__dirname, "..");
 const EXTENSION_DIR_PREFIX = "krui.vscode-krui";
 const SYNC_FILES = ["package.json", "language-configuration.json", "README.md"];
-const SYNC_DIRS = ["src", "media", "syntaxes"];
+const SYNC_DIRS = ["src", "media", "syntaxes", "snippets"];
 
 function discoverInstalledExtensionDirs(homeDir) {
   const roots = [

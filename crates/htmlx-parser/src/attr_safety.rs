@@ -163,6 +163,173 @@ pub(super) fn is_void_tag(tag: &str) -> bool {
     VOID_HTML_TAGS.contains(&tag)
 }
 
+/// Payload shape delivered to a standard HTML DOM `@event` handler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DomEventPayloadKind {
+    None,
+    StringValue,
+    Key,
+    Pointer,
+    Wheel,
+}
+
+/// Metadata for a standard HTML DOM `@event` shared by `ui-macros` and `krui-preview`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DomEventSpec {
+    pub name: &'static str,
+    pub payload: DomEventPayloadKind,
+    pub allows_stop: bool,
+    pub allows_prevent: bool,
+    pub summary: &'static str,
+}
+
+const DESIGN_ATTR_NAMES: &[&str] = &["d:text", "d:src", "d:value", "d:if", "d:count", "d:class."];
+
+const STANDARD_DOM_EVENTS: &[DomEventSpec] = &[
+    DomEventSpec {
+        name: "click",
+        payload: DomEventPayloadKind::None,
+        allows_stop: true,
+        allows_prevent: false,
+        summary: "Fired when the element is clicked. Supports `.stop` modifier.",
+    },
+    DomEventSpec {
+        name: "input",
+        payload: DomEventPayloadKind::StringValue,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired on every text value change. Passes current string as `$value`.",
+    },
+    DomEventSpec {
+        name: "change",
+        payload: DomEventPayloadKind::StringValue,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a form value is committed. Passes current string as `$value`.",
+    },
+    DomEventSpec {
+        name: "keydown",
+        payload: DomEventPayloadKind::Key,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a key is pressed. Passes key payload as `$event`.",
+    },
+    DomEventSpec {
+        name: "keyup",
+        payload: DomEventPayloadKind::Key,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a key is released. Passes key payload as `$event`.",
+    },
+    DomEventSpec {
+        name: "focus",
+        payload: DomEventPayloadKind::None,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when the element receives focus.",
+    },
+    DomEventSpec {
+        name: "blur",
+        payload: DomEventPayloadKind::None,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when the element loses focus.",
+    },
+    DomEventSpec {
+        name: "submit",
+        payload: DomEventPayloadKind::None,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a `<form>` is submitted.",
+    },
+    DomEventSpec {
+        name: "reset",
+        payload: DomEventPayloadKind::None,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a `<form>` is reset.",
+    },
+    DomEventSpec {
+        name: "pointerdown",
+        payload: DomEventPayloadKind::Pointer,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a pointer becomes active. Passes pointer payload as `$event`.",
+    },
+    DomEventSpec {
+        name: "pointermove",
+        payload: DomEventPayloadKind::Pointer,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a pointer moves. Passes pointer payload as `$event`.",
+    },
+    DomEventSpec {
+        name: "pointerup",
+        payload: DomEventPayloadKind::Pointer,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a pointer is released. Passes pointer payload as `$event`.",
+    },
+    DomEventSpec {
+        name: "pointercancel",
+        payload: DomEventPayloadKind::Pointer,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired when a pointer interaction is cancelled. Passes pointer payload as `$event`.",
+    },
+    DomEventSpec {
+        name: "dblclick",
+        payload: DomEventPayloadKind::Pointer,
+        allows_stop: false,
+        allows_prevent: false,
+        summary: "Fired on double click. Passes pointer payload as `$event`.",
+    },
+    DomEventSpec {
+        name: "contextmenu",
+        payload: DomEventPayloadKind::Pointer,
+        allows_stop: false,
+        allows_prevent: true,
+        summary: "Fired on context menu request. Passes pointer payload as `$event` and supports `.prevent`.",
+    },
+    DomEventSpec {
+        name: "wheel",
+        payload: DomEventPayloadKind::Wheel,
+        allows_stop: false,
+        allows_prevent: true,
+        summary: "Fired on scroll wheel input. Passes wheel payload as `$event` and supports `.prevent`.",
+    },
+];
+
+/// Returns all standard HTML DOM `@event` specs supported by KRui.
+#[must_use]
+pub fn standard_dom_events() -> &'static [DomEventSpec] {
+    STANDARD_DOM_EVENTS
+}
+
+/// Looks up a standard HTML DOM `@event` spec by kebab-case name.
+#[must_use]
+pub fn find_dom_event(name: &str) -> Option<&'static DomEventSpec> {
+    STANDARD_DOM_EVENTS.iter().find(|spec| spec.name == name)
+}
+
+/// Returns the complete allowlist of standard HTML5 tags recognized in `.htmlx`.
+#[must_use]
+pub fn standard_html_tags() -> &'static [&'static str] {
+    STANDARD_HTML_TAGS
+}
+
+/// Returns legacy inline layout attributes disallowed in `.htmlx`.
+#[must_use]
+pub fn legacy_layout_attrs() -> &'static [&'static str] {
+    LEGACY_LAYOUT_ATTRS
+}
+
+/// Returns supported XAML-style design-time `d:*` attribute names and prefixes.
+#[must_use]
+pub fn design_attr_names() -> &'static [&'static str] {
+    DESIGN_ATTR_NAMES
+}
+
 /// Returns `true` when `tag` is a standard HTML5 tag (excluding `<template>`).
 #[must_use]
 pub fn is_standard_html_tag(tag: &str) -> bool {
@@ -297,5 +464,25 @@ mod tests {
             "data:image/svg+xml;base64,PHN2Zz4="
         ));
         assert!(!is_unsafe_url_attr("src", "data:image/png;base64,AAAA"));
+    }
+
+    #[test]
+    fn exposes_ssot_dom_events_tags_and_attr_tables() {
+        let events = standard_dom_events();
+        assert_eq!(events.len(), 16);
+        let click = find_dom_event("click").expect("click spec");
+        assert_eq!(click.payload, DomEventPayloadKind::None);
+        assert!(click.allows_stop && !click.allows_prevent);
+        let wheel = find_dom_event("wheel").expect("wheel spec");
+        assert_eq!(wheel.payload, DomEventPayloadKind::Wheel);
+        assert!(!wheel.allows_stop && wheel.allows_prevent);
+        assert_eq!(
+            find_dom_event("input").map(|e| e.payload),
+            Some(DomEventPayloadKind::StringValue)
+        );
+        assert!(find_dom_event("hover").is_none());
+        assert!(standard_html_tags().contains(&"div"));
+        assert!(legacy_layout_attrs().contains(&"style"));
+        assert!(design_attr_names().contains(&"d:count"));
     }
 }

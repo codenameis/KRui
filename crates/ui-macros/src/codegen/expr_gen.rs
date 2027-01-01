@@ -176,71 +176,29 @@ pub(super) struct HtmlEventSpec {
 }
 
 pub(super) fn parse_html_event_spec(name: &str, span: Span) -> syn::Result<HtmlEventSpec> {
-    let (ek, pv, payload_kind, allows_stop, allows_prevent) = match name {
-        "click" => ("Click", "Click", EventPayloadKind::None, true, false),
-        "input" => (
-            "Input",
-            "Input",
-            EventPayloadKind::StringValue,
-            false,
-            false,
-        ),
-        "change" => (
-            "Change",
-            "Change",
-            EventPayloadKind::StringValue,
-            false,
-            false,
-        ),
-        "keydown" => ("KeyDown", "KeyDown", EventPayloadKind::Key, false, false),
-        "keyup" => ("KeyUp", "KeyUp", EventPayloadKind::Key, false, false),
-        "focus" => ("Focus", "Focus", EventPayloadKind::None, false, false),
-        "blur" => ("Blur", "Blur", EventPayloadKind::None, false, false),
-        "submit" => ("Submit", "Submit", EventPayloadKind::None, false, false),
-        "reset" => ("Reset", "Reset", EventPayloadKind::None, false, false),
-        "pointerdown" => (
-            "PointerDown",
-            "PointerDown",
-            EventPayloadKind::Pointer,
-            false,
-            false,
-        ),
-        "pointermove" => (
-            "PointerMove",
-            "PointerMove",
-            EventPayloadKind::Pointer,
-            false,
-            false,
-        ),
-        "pointerup" => (
-            "PointerUp",
-            "PointerUp",
-            EventPayloadKind::Pointer,
-            false,
-            false,
-        ),
-        "pointercancel" => (
-            "PointerCancel",
-            "PointerCancel",
-            EventPayloadKind::Pointer,
-            false,
-            false,
-        ),
-        "dblclick" => (
-            "DblClick",
-            "DblClick",
-            EventPayloadKind::Pointer,
-            false,
-            false,
-        ),
-        "contextmenu" => (
-            "ContextMenu",
-            "ContextMenu",
-            EventPayloadKind::Pointer,
-            false,
-            true,
-        ),
-        "wheel" => ("Wheel", "Wheel", EventPayloadKind::Wheel, false, true),
+    let Some(dom) = krui_htmlx_parser::find_dom_event(name) else {
+        return Err(syn::Error::new(
+            span,
+            format!("unsupported DOM event `@{name}` on standard HTML element"),
+        ));
+    };
+    let variant = match dom.name {
+        "click" => "Click",
+        "input" => "Input",
+        "change" => "Change",
+        "keydown" => "KeyDown",
+        "keyup" => "KeyUp",
+        "focus" => "Focus",
+        "blur" => "Blur",
+        "submit" => "Submit",
+        "reset" => "Reset",
+        "pointerdown" => "PointerDown",
+        "pointermove" => "PointerMove",
+        "pointerup" => "PointerUp",
+        "pointercancel" => "PointerCancel",
+        "dblclick" => "DblClick",
+        "contextmenu" => "ContextMenu",
+        "wheel" => "Wheel",
         _ => {
             return Err(syn::Error::new(
                 span,
@@ -248,12 +206,19 @@ pub(super) fn parse_html_event_spec(name: &str, span: Span) -> syn::Result<HtmlE
             ));
         }
     };
+    let payload_kind = match dom.payload {
+        krui_htmlx_parser::DomEventPayloadKind::None => EventPayloadKind::None,
+        krui_htmlx_parser::DomEventPayloadKind::StringValue => EventPayloadKind::StringValue,
+        krui_htmlx_parser::DomEventPayloadKind::Key => EventPayloadKind::Key,
+        krui_htmlx_parser::DomEventPayloadKind::Pointer => EventPayloadKind::Pointer,
+        krui_htmlx_parser::DomEventPayloadKind::Wheel => EventPayloadKind::Wheel,
+    };
     Ok(HtmlEventSpec {
-        event_kind_variant: format_ident!("{ek}"),
-        payload_variant: format_ident!("{pv}"),
+        event_kind_variant: format_ident!("{variant}"),
+        payload_variant: format_ident!("{variant}"),
         payload_kind,
-        allows_stop,
-        allows_prevent,
+        allows_stop: dom.allows_stop,
+        allows_prevent: dom.allows_prevent,
     })
 }
 

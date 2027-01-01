@@ -18,7 +18,7 @@
   ],
   "main": "./src/extension.js",
   "scripts": {
-    "test": "node --test test/protocol_parity.test.js",
+    "test": "node --test test/protocol_parity.test.js test/lsp_client.test.js",
     "sync-local": "node scripts/sync_installed_extension.js"
   },
   "contributes": {
@@ -42,6 +42,12 @@
         "path": "./syntaxes/htmlx.tmLanguage.json"
       }
     ],
+    "snippets": [
+      {
+        "language": "htmlx",
+        "path": "./snippets/htmlx.json"
+      }
+    ],
     "commands": [
       {
         "command": "krui.openLivePreview",
@@ -51,6 +57,10 @@
       {
         "command": "krui.toggleAutoOpenPreview",
         "title": "KRui: Toggle Auto-Open Live Preview"
+      },
+      {
+        "command": "krui.restartLanguageServer",
+        "title": "KRui: Restart Language Server"
       }
     ],
     "keybindings": [
@@ -84,6 +94,11 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically open KRui Live Preview beside newly opened .htmlx files when no preview session is active."
+        },
+        "krui.enableLanguageServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the zero-dependency `krui lsp` server for real-time .htmlx syntax/semantic/CSS diagnostics, autocomplete, hover, definitions, and quick fixes."
         },
         "krui.cliPath": {
           "type": "string",

@@ -321,13 +321,20 @@ function createFakeVscodeEnv(firstFile) {
   const mockVscode = {
     workspace: {
       textDocuments: [],
-      getConfiguration: () => ({ get: (k, d) => (k === "autoOpenPreview" ? true : d), inspect: () => ({}), update: async () => {} }),
+      getConfiguration: () => ({
+        get: (k, d) =>
+          k === "autoOpenPreview" ? true : k === "enableLanguageServer" ? false : d,
+        inspect: () => ({}),
+        update: async () => {},
+      }),
       openTextDocument: async (u) => {
         state.openedDocs.push(u.fsPath);
         return { fileName: u.fsPath, lineCount: 1, lineAt: () => ({ text: "", range: { end: { line: 0, character: 0 } } }) };
       },
+      onDidOpenTextDocument: () => ({ dispose: () => {} }),
       onDidChangeTextDocument: () => ({ dispose: () => {} }),
       onDidSaveTextDocument: () => ({ dispose: () => {} }),
+      onDidCloseTextDocument: () => ({ dispose: () => {} }),
       onDidChangeConfiguration: () => ({ dispose: () => {} }),
       getWorkspaceFolder: (u) => ({ uri: { fsPath: path.dirname(u.fsPath) } }),
     },
@@ -337,6 +344,9 @@ function createFakeVscodeEnv(firstFile) {
         state.providers.push({ sel, provider });
         return { dispose: () => {} };
       },
+      registerCompletionItemProvider: () => ({ dispose: () => {} }),
+      registerHoverProvider: () => ({ dispose: () => {} }),
+      registerCodeActionsProvider: () => ({ dispose: () => {} }),
     },
     window: win.windowObj,
     commands: { registerCommand: (id, cb) => { state.commands[id] = cb; return { dispose: () => {} }; } },

@@ -2,7 +2,7 @@
 
 use krui_controls::themes::BuiltInTheme;
 use krui_htmlx_parser::{kebab_to_pascal, kebab_to_snake, pascal_to_kebab};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +18,26 @@ pub enum SeedLiteral {
     Str(String),
 }
 
+/// Derive macro role detected on a component's sibling `.rs` struct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComponentKindMeta {
+    Widget,
+    View,
+}
+
+/// Extended symbol metadata used by IDE diagnostics, completions, hover, and definitions.
+#[derive(Clone, Debug, Default)]
+pub struct SiblingSymbolMeta {
+    pub component_kind: Option<ComponentKindMeta>,
+    pub emit_fields: BTreeMap<String, String>,
+    pub node_ref_fields: BTreeSet<String>,
+    pub non_expr_fields: BTreeSet<String>,
+    pub field_lines: BTreeMap<String, u32>,
+    pub action_lines: BTreeMap<String, u32>,
+    pub action_params: BTreeMap<String, Option<String>>,
+    pub local_struct_fields: BTreeMap<String, Vec<(String, String)>>,
+}
+
 /// Lightweight metadata extracted from a component's sibling `.rs` file without running `rustc`.
 #[derive(Clone, Debug, Default)]
 pub struct SiblingRsMeta {
@@ -29,6 +49,7 @@ pub struct SiblingRsMeta {
     pub detected_theme: Option<BuiltInTheme>,
     pub actions: Vec<String>,
     pub use_imports: BTreeMap<String, String>,
+    pub symbols: SiblingSymbolMeta,
 }
 
 /// Resolved files backing one `.htmlx` component or page template.
@@ -223,11 +244,36 @@ pub fn parse_sibling_rs_meta(src: &str) -> SiblingRsMeta {
     }
 
     parse_use_imports(src, &mut meta.use_imports);
-    if let Some((comp_name, body)) = find_component_struct(src, &struct_bodies) {
+    if let Some((comp_name, body, body_start_line, kind)) =
+        find_component_struct(src, &struct_bodies)
+    {
         meta.struct_name = Some(comp_name.clone());
         meta.scope_tag = Some(pascal_to_kebab(comp_name));
-        parse_component_fields(comp_name, body, &struct_bodies, &struct_defaults, &mut meta);
-        parse_component_actions(src, comp_name, &mut meta.actions);
+        meta.symbols.component_kind = kind;
+        parse_component_fields(
+            comp_name,
+            body,
+            body_start_line,
+            &struct_bodies,
+            &struct_defaults,
+            &mut meta,
+        );
+        parse_component_actions(src, comp_name, &mut meta);
+        for (sname, sbody, _) in &struct_bodies {
+            if sname == comp_name {
+                continue;
+            }
+            let fields: Vec<(String, String)> = sbody
+                .lines()
+                .filter_map(parse_struct_field_line)
+                .map(|(f, t)| (f.to_string(), t.to_string()))
+                .collect();
+            if !fields.is_empty() {
+                meta.symbols
+                    .local_struct_fields
+                    .insert(sname.clone(), fields);
+            }
+        }
     }
     if meta.detected_theme.is_none() {
         meta.detected_theme = detect_theme_hint(src);
@@ -349,7 +395,19 @@ fn expand_use_stmt(stmt: &str, out: &mut BTreeMap<String, String>) {
     }
 }
 
-fn extract_struct_bodies(src: &str) -> Vec<(String, String)> {
+fn line_number_at_byte(src: &str, byte_pos: usize) -> u32 {
+    let clamped = byte_pos.min(src.len());
+    let newlines = src
+        .as_bytes()
+        .get(..clamped)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count();
+    u32::try_from(newlines.saturating_add(1)).unwrap_or(u32::MAX)
+}
+
+fn extract_struct_bodies(src: &str) -> Vec<(String, String, u32)> {
     let mut out = Vec::new();
     let mut search_from = 0_usize;
     while let Some(rel) = src.get(search_from..).and_then(|s| s.find("struct ")) {
@@ -366,7 +424,8 @@ fn extract_struct_bodies(src: &str) -> Vec<(String, String)> {
             && let Some(brace_off) = rest.find('{')
             && let Some(body) = read_balanced_braces(rest.get(brace_off..).unwrap_or(""))
         {
-            out.push((name.to_string(), body.to_string()));
+            let start_line = line_number_at_byte(src, idx + brace_off + 1);
+            out.push((name.to_string(), body.to_string(), start_line));
         }
         search_from = idx + name_len;
     }
@@ -375,19 +434,54 @@ fn extract_struct_bodies(src: &str) -> Vec<(String, String)> {
 
 fn find_component_struct<'a>(
     src: &str,
-    structs: &'a [(String, String)],
-) -> Option<(&'a String, &'a str)> {
-    for (name, body) in structs {
+    structs: &'a [(String, String, u32)],
+) -> Option<(&'a String, &'a str, u32, Option<ComponentKindMeta>)> {
+    for (name, body, start_line) in structs {
         let needle = format!("struct {name}");
         if let Some(pos) = src.find(&needle) {
-            let prefix = src.get(pos.saturating_sub(140)..pos).unwrap_or("");
-            if prefix.contains("derive(") && (prefix.contains("Widget") || prefix.contains("View"))
-            {
-                return Some((name, body.as_str()));
+            let prefix = src.get(pos.saturating_sub(160)..pos).unwrap_or("");
+            if prefix.contains("derive(") {
+                if prefix.contains("Widget") {
+                    return Some((
+                        name,
+                        body.as_str(),
+                        *start_line,
+                        Some(ComponentKindMeta::Widget),
+                    ));
+                }
+                if prefix.contains("View") {
+                    return Some((
+                        name,
+                        body.as_str(),
+                        *start_line,
+                        Some(ComponentKindMeta::View),
+                    ));
+                }
             }
         }
     }
-    structs.last().map(|(n, b)| (n, b.as_str()))
+    structs.last().map(|(n, b, l)| (n, b.as_str(), *l, None))
+}
+
+fn parse_struct_field_line(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim().trim_end_matches(',');
+    if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
+        return None;
+    }
+    let (lhs, rhs) = trimmed.split_once(':')?;
+    let field = lhs
+        .trim()
+        .trim_start_matches("pub(crate) ")
+        .trim_start_matches("pub(super) ")
+        .trim_start_matches("pub ")
+        .trim();
+    let ty = rhs.trim();
+    (!field.is_empty()
+        && field
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !ty.is_empty())
+    .then_some((field, ty))
 }
 
 fn extract_default_impl_bodies(src: &str) -> Vec<(String, String)> {
@@ -462,7 +556,8 @@ fn parse_seed_literal(raw: &str) -> Option<SeedLiteral> {
 fn parse_component_fields(
     comp_name: &str,
     body: &str,
-    struct_bodies: &[(String, String)],
+    body_start_line: u32,
+    struct_bodies: &[(String, String, u32)],
     struct_defaults: &HashMap<String, BTreeMap<String, SeedLiteral>>,
     meta: &mut SiblingRsMeta,
 ) {
@@ -471,30 +566,21 @@ fn parse_component_fields(
             meta.scalar_defaults.insert(k.clone(), v.clone());
         }
     }
-    for line in body.lines() {
-        let trimmed = line.trim().trim_end_matches(',');
-        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
-            continue;
-        }
-        let Some((lhs, rhs)) = trimmed.split_once(':') else {
+    for (line_idx, line) in body.lines().enumerate() {
+        let Some((field, ty)) = parse_struct_field_line(line) else {
             continue;
         };
-        let field = lhs.trim().trim_start_matches("pub ").trim();
-        let ty = rhs.trim();
+        let line_no = body_start_line.saturating_add(u32::try_from(line_idx).unwrap_or(0));
         meta.field_types.insert(field.to_string(), ty.to_string());
-        if ty.starts_with("Prop<") || ty.starts_with("ui::Prop<") {
-            meta.prop_fields.push(field.to_string());
-        }
-        if ty.contains("StylesheetSlot") {
-            meta.detected_theme = detect_theme_hint(ty).or(meta.detected_theme);
-        }
+        meta.symbols.field_lines.insert(field.to_string(), line_no);
+        classify_symbol_field_role(field, ty, meta);
         if let Some(nested) = struct_defaults.get(ty) {
             for (sub_k, sub_v) in nested {
                 meta.scalar_defaults
                     .entry(format!("{field}.{sub_k}"))
                     .or_insert_with(|| sub_v.clone());
             }
-        } else if let Some((_, _nested_body)) = struct_bodies.iter().find(|(n, _)| n == ty) {
+        } else if struct_bodies.iter().any(|(n, _, _)| n == ty) {
             meta.scalar_defaults
                 .entry(format!("{field}.enabled"))
                 .or_insert(SeedLiteral::Bool(true));
@@ -502,7 +588,41 @@ fn parse_component_fields(
     }
 }
 
-fn parse_component_actions(src: &str, comp_name: &str, out: &mut Vec<String>) {
+fn classify_symbol_field_role(field: &str, ty: &str, meta: &mut SiblingRsMeta) {
+    let clean = ty.trim();
+    if clean.starts_with("Prop<") || clean.starts_with("ui::Prop<") {
+        meta.prop_fields.push(field.to_string());
+    } else if let Some(inner) = strip_generic_wrapper(clean, "Emit") {
+        meta.symbols
+            .emit_fields
+            .insert(field.to_string(), inner.to_string());
+        meta.symbols.non_expr_fields.insert(field.to_string());
+    } else if clean == "NodeRef" || clean == "ui::NodeRef" {
+        meta.symbols.node_ref_fields.insert(field.to_string());
+        meta.symbols.non_expr_fields.insert(field.to_string());
+    } else if clean.starts_with("Use<")
+        || clean.starts_with("ui::Use<")
+        || clean.starts_with("Job<")
+        || clean.starts_with("ui::Job<")
+        || clean.contains("StylesheetSlot")
+    {
+        meta.symbols.non_expr_fields.insert(field.to_string());
+        if clean.contains("StylesheetSlot") {
+            meta.detected_theme = detect_theme_hint(clean).or(meta.detected_theme);
+        }
+    }
+}
+
+fn strip_generic_wrapper<'a>(ty: &'a str, wrapper: &str) -> Option<&'a str> {
+    let prefix = format!("{wrapper}<");
+    let ui_prefix = format!("ui::{wrapper}<");
+    let rest = ty
+        .strip_prefix(&prefix)
+        .or_else(|| ty.strip_prefix(&ui_prefix))?;
+    rest.strip_suffix('>').map(str::trim)
+}
+
+fn parse_component_actions(src: &str, comp_name: &str, meta: &mut SiblingRsMeta) {
     let marker = format!("impl {comp_name}");
     let Some(pos) = src.find(&marker) else {
         return;
@@ -511,25 +631,77 @@ fn parse_component_actions(src: &str, comp_name: &str, out: &mut Vec<String>) {
     let Some(brace_off) = rest.find('{') else {
         return;
     };
+    let body_byte = pos + brace_off + 1;
+    let body_start_line = line_number_at_byte(src, body_byte);
     let Some(body) = read_balanced_braces(rest.get(brace_off..).unwrap_or("")) else {
         return;
     };
-    for line in body.lines() {
+    for (line_idx, line) in body.lines().enumerate() {
         let trimmed = line.trim();
-        if let Some(after_fn) = trimmed
+        let after_fn = trimmed
             .strip_prefix("fn ")
             .or_else(|| trimmed.strip_prefix("pub fn "))
-        {
-            let name_len = after_fn
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                .count();
-            let name = after_fn.get(..name_len).unwrap_or("");
-            if !name.is_empty() && !out.iter().any(|existing| existing == name) {
-                out.push(name.to_string());
+            .or_else(|| trimmed.strip_prefix("pub(crate) fn "))
+            .or_else(|| trimmed.strip_prefix("pub(super) fn "));
+        let Some(after_fn) = after_fn else {
+            continue;
+        };
+        let name_len = after_fn
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        let name = after_fn.get(..name_len).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let line_no = body_start_line.saturating_add(u32::try_from(line_idx).unwrap_or(0));
+        if !meta.actions.iter().any(|existing| existing == name) {
+            meta.actions.push(name.to_string());
+        }
+        meta.symbols.action_lines.insert(name.to_string(), line_no);
+        let sig_tail = body.get(line_offset_in_str(body, line_idx)..).unwrap_or("");
+        meta.symbols
+            .action_params
+            .insert(name.to_string(), parse_action_extra_param(sig_tail));
+    }
+}
+
+fn line_offset_in_str(text: &str, target_line_idx: usize) -> usize {
+    if target_line_idx == 0 {
+        return 0;
+    }
+    let mut seen = 0_usize;
+    for (idx, b) in text.bytes().enumerate() {
+        if b == b'\n' {
+            seen += 1;
+            if seen == target_line_idx {
+                return idx + 1;
             }
         }
     }
+    text.len()
+}
+
+fn parse_action_extra_param(sig_tail: &str) -> Option<String> {
+    let rest = sig_tail.get(sig_tail.find('(')? + 1..)?;
+    let mut depth = 1_usize;
+    let close = rest.char_indices().find_map(|(idx, ch)| match ch {
+        '(' => {
+            depth += 1;
+            None
+        }
+        ')' => {
+            depth -= 1;
+            (depth == 0).then_some(idx)
+        }
+        _ => None,
+    })?;
+    rest.get(..close)?.split(',').find_map(|part| {
+        let p = part.trim();
+        (!p.is_empty() && !p.ends_with("self"))
+            .then(|| p.split_once(':').map(|(_, ty)| ty.trim().to_string()))
+            .flatten()
+    })
 }
 
 /// Extracts existing user CSS paths referenced via `include_str!("...css")` in `rs_path`,

@@ -2,11 +2,10 @@
 //! CSS scoping, exact `ui-macros` attribute parity, and `PreviewNodeMeta` source-span tracking.
 
 mod styles;
-pub(crate) use styles::{StyleCollectCtx, collect_stylesheets_only};
+pub(crate) use styles::{StyleCollectCtx, collect_stylesheets_only, discover_crate_styles};
 use styles::{
-    build_stage_wrapper, discover_crate_styles, finalize_markup_hash, finalize_stage_root,
-    finalize_stylesheets, needs_standalone_stage, record_markup_hash, resolve_auto_theme,
-    static_html_tag,
+    build_stage_wrapper, finalize_markup_hash, finalize_stage_root, finalize_stylesheets,
+    needs_standalone_stage, record_markup_hash, resolve_auto_theme, static_html_tag,
 };
 
 use crate::device_frame::PreviewThemeChoice;

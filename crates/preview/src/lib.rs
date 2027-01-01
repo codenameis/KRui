@@ -21,6 +21,7 @@
 mod device_frame;
 mod eval_state;
 mod frame_rle;
+mod language_intel;
 mod mounter;
 mod overlay;
 mod panel_wire;
@@ -36,6 +37,11 @@ pub use device_frame::{
 pub use eval_state::{PreviewStateStore, PreviewValue, StudioFieldSnapshot};
 pub use frame_rle::{
     FRAME_RLE_MAGIC, KRFR_PAYLOAD_OFFSET, decode_rle_rgba_frame, encode_rle_rgba_frame,
+};
+pub use language_intel::{
+    IntelCodeAction, IntelCompletion, IntelCompletionKind, IntelDefinition, IntelDiagnostic,
+    IntelHover, IntelPosition, IntelSeverity, IntelSpan, IntelTextEdit, WorkspaceIntelCache,
+    analyze_document, code_actions_at, complete_at, definition_at, hover_at,
 };
 pub use panel_wire::{PanelFrameState, PreviewDiagnostic, StudioCommand, panel_key_to_key_info};
 pub use studio_artboard::{
