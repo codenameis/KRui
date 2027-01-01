@@ -14,7 +14,6 @@ Prefer deterministic `archgate` output (`OK\n` / 1-Shot diagnostics / `.archgate
 2. Verify (feature done): `archgate verify` (issues `.archgate/verified_receipt.json`)
 3. Audit (review/PR): `archgate audit --touched-only` (or standalone `archgate scan . --diff --no-cache --format text`)
 4. Merge gate: `just merge-gate` (`verify --workspace` + `deny` + `mutants` + `audit`)
-5. Formal proof (optional, `#[kani::proof]`): `just kani` (or `just kani-harness <name>`)
 
 ## Hard Rules (Enforced by `archgate hook` & `boundary`)
 - Scope: touch <= 5 files per commit, or write Write-Once `.agents/.state/scope_contract.json` matching current `head_oid` (no globs).

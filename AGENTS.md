@@ -58,7 +58,6 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 
 1. **Propose**: 대상 크레이트·파일·실행 경로·의존성 방향을 먼저 기술합니다.
 2. **Probe**: `cargo fmt --all -- --check`, 전체 및 피처 조합 `cargo clippy ... -- -D warnings`, `cargo check --workspace --all-features`, `cargo test --workspace`, `cargo test -p ui --no-default-features`, `cargo test -p krui-integration-tests --test architecture_dependency_gate`, `cargo test --doc --workspace`(로컬에 `archgate` 설치 시 무설치형 `archgate scan . --diff --no-cache --format text` 병행 가능, 저장소 내 설정/캐시 파일 생성 금지)를 실행합니다.
-   - **선택적 정형 검증 (`just kani`)**: `#[cfg(kani)]` `#[kani::proof]` 하네스가 포함된 크레이트(예: sanctioned-unsafe 경계 래퍼, 핵심 산술·파서·상태 기계)를 수정한 경우 `just kani` 또는 `just kani-harness <name>`을 실행합니다(`cargo-kani` 미설치 시 `DEGRADED (tool missing): kani`로 보고하며 일상 Probe 차단 게이트에는 미포함; `#[cfg(kani)]` 도입 시 루트 `Cargo.toml`의 `[workspace.lints.rust]`에 `unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }` 등록 필요).
 3. **Compose**: 통과분만 반영하고 결함은 회귀 테스트로 고정합니다.
 
 ---
@@ -78,7 +77,6 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 | §4 의존 허용 목록 · 모듈 DAG · Sans-IO | `crates/integration-tests/tests/architecture_dependency_gate.rs` | `cargo metadata --no-deps` 기반 26개 크레이트 허용 간선(R4 이유 필수)·`publish = false`·전이 도달 금지(`Shells`/`host-api`/`renderer`/`scene`/`assets`/`ui`/`krui-web` -/-> `krui-signals`/`krui-ui-reactive`, `charts`/`bevy` Sans-IO 포함), 크레이트/형제 모듈 SCC 순환 0건, `krui-renderer` `std::env` 0건 |
 | 변경 국소화(R1–R5) · 파사드 전용 재노출 | `crates/integration-tests/tests/change_locality_gate.rs` | 계약 enum wildcard 0건 + `DrawPrimitive` 파일 수 ratchet, 셸당 `HostInputEvent::` 생성 파일 1곳 (`winit`/`android-ffi` `input_translate.rs`, `kms` `evdev_input.rs`, `engine-host` `lib.rs`), 외부 엔진 단일 소유, 조각 접미사 금지·`_ops`/이력 테스트 ratchet, 중간 크레이트 `pub use krui_*` 0건 |
 | WASM 의존성 발자국 · `ui-macros` 경량화 | `crates/integration-tests/tests/wasm_footprint_gate.rs`, `just targets` | `wasm32` 금지 크레이트 0건(`-e normal,no-proc-macro`), `ui-macros` `taffy`/`slotmap` 0건, raw `wasm-release <= 1,231,127` B |
-| 선택적 정형 검증 (`unsafe` 래퍼·핵심 불변식) | `just kani`, `just kani-harness <name>` (선택 게이트) | `#[cfg(kani)]` `#[kani::proof]` 유계 모델 체킹, 루프 `#[kani::unwind(N)]` 명시 및 `kani::assume(...)` 프로덕션 가드 대조, `cargo-kani` 미설치 시 `DEGRADED (tool missing): kani` 보고 |
 
 ---
 

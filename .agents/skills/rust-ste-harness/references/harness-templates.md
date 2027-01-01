@@ -1,7 +1,7 @@
 # Verified Rust Edition 2024 Harness Configuration Templates (`archgate` v6.3 Dual-Mode)
 
 - **Standalone Zero-Footprint Mode (Clippy-Style):** Do NOT drop these harness files into a repository that must stay independent of ArchGate. Run `archgate scan . --diff --no-cache --format text` directly alongside `cargo fmt`, `cargo clippy`, and `cargo test` (see `references/antigravity-runtime.md` §7 for optional probe-script wiring).
-- **Full Harness Mode:** Prefer `archgate init` when `archgate` is installed. Use these verified templates when patching `Cargo.toml`, customizing `boundaries.toml`, adding an isolated FFI/SIMD crate, wiring `just kani`, or bootstrapping in fallback mode.
+- **Full Harness Mode:** Prefer `archgate init` when `archgate` is installed. Use these verified templates when patching `Cargo.toml`, customizing `boundaries.toml`, adding an isolated FFI/SIMD crate, or bootstrapping in fallback mode.
 
 ## 1. `rust-toolchain.toml`
 
@@ -44,7 +44,6 @@ unfulfilled_lint_expectations = "deny"
 unreachable_pub = "deny"
 let_underscore_drop = "deny"
 missing_debug_implementations = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 perf = { level = "deny", priority = -1 }
@@ -118,8 +117,6 @@ strip = "symbols"
 
 Cargo does not support partial overrides over `[lints] workspace = true`. For a dedicated FFI or benchmark-proven SIMD crate (`crates/*-sys`, `*-ffi`, `*-simd`) explicitly registered in an `allow_unsafe = true` zone in `boundaries.toml`, declare this dedicated safety table instead of `workspace = true` (human-approved and protected by `SCOPE-003`):
 
-When writing Kani formal verification harnesses inside `#[cfg(kani)]` modules (`#[kani::proof]`), specify explicit `#[kani::unwind(N)]` bounds on loops, audit every `kani::assume(...)` against actual production guards, and verify with `just kani` (or `just kani-harness <name>`).
-
 ```toml
 # crates/<project>-simd/Cargo.toml (ONLY for human-approved allow_unsafe = true zones)
 [lints.rust]
@@ -129,7 +126,6 @@ unused_must_use = "deny"
 unfulfilled_lint_expectations = "deny"
 unreachable_pub = "deny"
 let_underscore_drop = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [lints.clippy]
 perf = { level = "deny", priority = -1 }
@@ -439,7 +435,7 @@ rule:
       stopBy: end
 ```
 
-## 9. `justfile` (Cross-Platform Thin Wrapper Over `archgate` + Optional `kani`)
+## 9. `justfile` (Cross-Platform Thin Wrapper Over `archgate`)
 
 ```just
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
@@ -479,14 +475,6 @@ audit:
 # Full-repo audit
 audit-full:
     archgate audit --full-repo
-
-# Optional formal verification with Kani (bounded model checking for #[kani::proof] harnesses)
-kani *ARGS:
-    cargo kani --workspace --output-format=terse {{ARGS}}
-
-# Run a single Kani proof harness with exact match
-kani-harness NAME:
-    cargo kani --workspace --harness {{NAME}} --exact
 
 # Run before PR merge
 merge-gate:
