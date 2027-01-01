@@ -1,0 +1,10 @@
+[package]
+name = "krui-htmlx-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-dependency .htmlx template parser, expression AST, UTF-16 source spans, and design-time attributes"
+
+[lints]
+workspace = true

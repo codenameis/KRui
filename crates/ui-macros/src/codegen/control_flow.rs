@@ -5,8 +5,7 @@ pub(super) use each_gen::{EachSpec, emit_each_node};
 
 use super::emit_ctx::{CodegenCtx, EmitListFn, EmitScope, GeneratedBlock};
 use super::expr_gen::{collect_child_tags, emit_expr};
-use crate::expr_parse::Expr;
-use crate::htmlx_parse::TemplateNode;
+use crate::htmlx_parse::{Expr, TemplateNode};
 use crate::struct_analyze::kebab_to_pascal;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};

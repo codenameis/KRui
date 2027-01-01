@@ -1,0 +1,24 @@
+[package]
+name = "krui-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Developer CLI server (`krui serve --panel`) streaming standalone .htmlx live previews to IDE panels"
+
+[[bin]]
+name = "krui"
+path = "src/main.rs"
+
+[dependencies]
+krui-preview = { workspace = true }
+krui-core = { workspace = true, features = ["system-fonts", "image-decode"] }
+krui-renderer = { workspace = true, features = ["gpu", "cpu-fallback"] }
+krui-scene = { workspace = true }
+krui-style = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+krui-renderer = { workspace = true, features = ["gpu-dx12"] }
+
+[lints]
+workspace = true

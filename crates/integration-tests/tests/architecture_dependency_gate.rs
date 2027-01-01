@@ -98,9 +98,39 @@ const ALLOWED_INTERNAL_DEPS: &[AllowedCrateEntry] = &[
         &["krui-style"],
     ),
     entry(
+        "krui-htmlx-parser",
+        "R4(dep): zero-dep .htmlx AST/expr parser shared by ui-macros and krui-preview",
+        &[],
+    ),
+    entry(
         "ui-macros",
         "R4(target): host proc-macro crate for .htmlx/css_scope",
-        &["krui-css-engine"],
+        &["krui-css-engine", "krui-htmlx-parser"],
+    ),
+    entry(
+        "krui-preview",
+        "R4(target): standalone .htmlx live preview studio engine (dev-only)",
+        &[
+            "krui-htmlx-parser",
+            "krui-css-engine",
+            "krui-core",
+            "krui-controls",
+            "krui-scene",
+            "krui-style",
+            "krui-text",
+            "krui-ui-types",
+        ],
+    ),
+    entry(
+        "krui-cli",
+        "R4(target): developer CLI host (krui serve --panel) for IDE live preview",
+        &[
+            "krui-preview",
+            "krui-core",
+            "krui-renderer",
+            "krui-scene",
+            "krui-style",
+        ],
     ),
     entry(
         "krui-scene",
@@ -296,6 +326,7 @@ const SANS_IO_CRATES: &[&str] = &[
     "crates/ui/src",
     "crates/ui-reactive/src",
     "crates/ui-types/src",
+    "crates/htmlx-parser/src",
     "crates/text/src",
     "crates/charts/src",
     "crates/controls/src",

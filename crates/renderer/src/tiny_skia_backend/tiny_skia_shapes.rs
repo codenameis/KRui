@@ -172,6 +172,25 @@ pub(super) fn fill_gradient_skia(
     }
 }
 
+fn fill_rect_aa_safe(
+    pixmap: &mut tiny_skia::Pixmap,
+    rect: tiny_skia::Rect,
+    paint: &tiny_skia::Paint<'_>,
+    skia_tx: tiny_skia::Transform,
+    mask: Option<&tiny_skia::Mask>,
+) {
+    let phys_w = rect.width() * skia_tx.sx.abs();
+    let phys_h = rect.height() * skia_tx.sy.abs();
+    // [Domain Why]: tiny-skia 0.11.4 `hairline_aa::fill_dot8` hits `debug_assert!(false)` when
+    // an anti-aliased subpixel-straddling rect is narrower than 2px in physical pixels.
+    if paint.anti_alias && (phys_w < 2.0 || phys_h < 2.0) {
+        let path = tiny_skia::PathBuilder::from_rect(rect);
+        pixmap.fill_path(&path, paint, tiny_skia::FillRule::Winding, skia_tx, mask);
+    } else {
+        pixmap.fill_rect(rect, paint, skia_tx, mask);
+    }
+}
+
 pub(super) fn fill_inset_border_skia(
     pixmap: &mut tiny_skia::Pixmap,
     (rect, radii, bw): (LayoutRect, [f32; 4], f32),
@@ -208,7 +227,7 @@ pub(super) fn fill_inset_border_skia(
             tiny_skia::Rect::from_xywh(rect.x + rect.width - bw, rect.y + bw, bw, mid_h),
         ];
         for side in sides.into_iter().flatten() {
-            pixmap.fill_rect(side, &paint, skia_tx, mask);
+            fill_rect_aa_safe(pixmap, side, &paint, skia_tx, mask);
         }
         return;
     }
@@ -279,7 +298,7 @@ fn try_fill_sharp_rect_skia(
                 ..Default::default()
             };
             paint.set_color(to_skia_color(a.background_color, a.opacity));
-            pixmap.fill_rect(rect, &paint, skia_tx, mask);
+            fill_rect_aa_safe(pixmap, rect, &paint, skia_tx, mask);
         }
     }
     true
@@ -460,3 +479,71 @@ pub(super) fn paint_styled_box_surfaces_skia(
 }
 
 pub(super) mod canvas_dispatch;
+
+#[cfg(test)]
+mod tests {
+    use super::super::renderer_state::TinySkiaRenderer;
+    use crate::RendererBackend;
+    use krui_scene::{DrawPrimitive, GpuResourceLimits, PaintScene};
+    use krui_style::{Affine2, Color, LayoutRect};
+
+    #[test]
+    fn narrow_aa_borders_and_rects_do_not_panic_across_fractional_scales() {
+        let mut renderer = TinySkiaRenderer::new(160, 120, GpuResourceLimits::default());
+        for scale in [1.0_f32, 1.15, 1.25, 1.33, 1.5, 1.75, 2.0] {
+            let mut scene = PaintScene::new(160, 120, Color::rgb(15, 23, 42));
+            scene.scale_factor = scale;
+            scene.primitives.push(DrawPrimitive::StyledBox {
+                rect: LayoutRect {
+                    x: 10.25,
+                    y: 14.33,
+                    width: 64.0,
+                    height: 36.0,
+                },
+                clip: None,
+                transform: Affine2::IDENTITY,
+                opacity: 1.0,
+                background_color: Color::rgba(255, 255, 255, 40),
+                border_color: Color::rgb(59, 130, 246),
+                border_width: 1.0,
+                corner_radii: [0.0; 4],
+                effects: None,
+            });
+            scene.primitives.push(DrawPrimitive::StyledBox {
+                rect: LayoutRect {
+                    x: 20.17,
+                    y: 60.41,
+                    width: 80.5,
+                    height: 28.0,
+                },
+                clip: None,
+                transform: Affine2::IDENTITY,
+                opacity: 1.0,
+                background_color: Color::TRANSPARENT,
+                border_color: Color::rgb(249, 115, 22),
+                border_width: 1.5,
+                corner_radii: [0.0; 4],
+                effects: None,
+            });
+            scene.primitives.push(DrawPrimitive::StyledBox {
+                rect: LayoutRect {
+                    x: 112.37,
+                    y: 12.19,
+                    width: 1.0,
+                    height: 44.0,
+                },
+                clip: None,
+                transform: Affine2::IDENTITY,
+                opacity: 1.0,
+                background_color: Color::rgb(226, 232, 240),
+                border_color: Color::TRANSPARENT,
+                border_width: 0.0,
+                corner_radii: [0.0; 4],
+                effects: None,
+            });
+            let _stats = renderer.render_scene(&scene);
+            let rgba = renderer.framebuffer_rgba().expect("rendered framebuffer");
+            assert!(!rgba.is_empty(), "empty framebuffer at scale {scale}");
+        }
+    }
+}

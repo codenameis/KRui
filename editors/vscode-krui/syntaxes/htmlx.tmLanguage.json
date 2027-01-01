@@ -1,0 +1,139 @@
+{
+  "name": "KRui HTMLX",
+  "scopeName": "text.html.htmlx",
+  "fileTypes": [
+    "htmlx"
+  ],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#interpolation"
+    },
+    {
+      "include": "#tag"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.block.html.htmlx",
+      "begin": "<!--",
+      "end": "-->"
+    },
+    "interpolation": {
+      "name": "meta.embedded.expression.htmlx",
+      "begin": "\\{\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.htmlx"
+        }
+      },
+      "end": "\\}\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.htmlx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#expr-contents"
+        }
+      ]
+    },
+    "expr-contents": {
+      "patterns": [
+        {
+          "name": "keyword.operator.htmlx",
+          "match": "(&&|\\|\\||==|!=|<=|>=|!|<|>)"
+        },
+        {
+          "name": "constant.language.boolean.htmlx",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.numeric.htmlx",
+          "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+        },
+        {
+          "name": "string.quoted.single.htmlx",
+          "match": "'([^'\\\\]|\\\\.)*'"
+        },
+        {
+          "name": "variable.other.htmlx",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "tag": {
+      "begin": "(</?)([A-Za-z][A-Za-z0-9_:-]*)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.htmlx"
+        },
+        "2": {
+          "patterns": [
+            {
+              "name": "keyword.control.flow.htmlx",
+              "match": "^(template|slot|slot:[a-z][a-z0-9-]*)$"
+            },
+            {
+              "name": "support.class.component.htmlx",
+              "match": "^[a-z][a-z0-9]*-[a-z0-9-]+$"
+            },
+            {
+              "name": "entity.name.tag.htmlx",
+              "match": ".+"
+            }
+          ]
+        }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.htmlx"
+        }
+      },
+      "patterns": [
+        {
+          "name": "entity.other.attribute-name.design.htmlx",
+          "match": "\\bd:(?:text|src|value|if|count|class\\.[A-Za-z0-9_-]+)\\b"
+        },
+        {
+          "name": "entity.other.attribute-name.event.htmlx",
+          "match": "@[a-z][a-z0-9_-]*(?:\\.(?:stop|prevent))*"
+        },
+        {
+          "name": "entity.other.attribute-name.directive.htmlx",
+          "match": "(?:bind:(?:value|checked)|:class\\.[A-Za-z0-9_-]+|:style\\.--[A-Za-z0-9_-]+|:[A-Za-z_][A-Za-z0-9_-]*)"
+        },
+        {
+          "name": "entity.other.attribute-name.control.htmlx",
+          "match": "\\b(?:if|else-if|else|each|key|ref|name)\\b"
+        },
+        {
+          "name": "entity.other.attribute-name.htmlx",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_:-]*\\b"
+        },
+        {
+          "name": "string.quoted.double.attribute.htmlx",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "keyword.control.loop.htmlx",
+              "match": "\\bin\\b"
+            },
+            {
+              "name": "variable.parameter.event-arg.htmlx",
+              "match": "\\$(?:value|event)\\b"
+            },
+            {
+              "include": "#expr-contents"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -3,8 +3,7 @@
 use super::{collect_where_bounds, push_branch_struct};
 use crate::codegen::emit_ctx::{CodegenCtx, EmitListFn, EmitScope, GeneratedBlock};
 use crate::codegen::expr_gen::emit_expr;
-use crate::expr_parse::Expr;
-use crate::htmlx_parse::TemplateNode;
+use crate::htmlx_parse::{Expr, TemplateNode};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 

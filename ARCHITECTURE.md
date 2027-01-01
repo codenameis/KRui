@@ -136,7 +136,7 @@ flowchart TD
 
 ---
 
-## 3. Workspace Layout (27 Workspace Members)
+## 3. Workspace Layout (30 Workspace Members)
 
 Dependencies flow strictly downward per `ALLOWED_INTERNAL_DEPS` and `FORBIDDEN_TRANSITIVE_DEPS` in [`crates/integration-tests/tests/architecture_dependency_gate.rs`](crates/integration-tests/tests/architecture_dependency_gate.rs). Every manifest is `publish = false`.
 
@@ -166,6 +166,9 @@ Dependencies flow strictly downward per `ALLOWED_INTERNAL_DEPS` and `FORBIDDEN_T
 | [`crates/android-ffi`](crates/android-ffi/src/lib.rs) | `krui-android-ffi` | **Experimental Preview Shell (Sanctioned-Unsafe)**: Android JNI boundary (`0` `unsafe {}` blocks, `7` `#[unsafe(no_mangle)]` exports, unified `input_translate.rs`) | `#![deny(unsafe_code)]` |
 | [`crates/web-dom`](crates/web-dom/src/lib.rs) | `krui-web` | **Experimental Preview Backend**: Browser DOM + native CSS + canvas islands (`WebDomTreeBridge`, `MockDomBackend`) | `#![forbid(unsafe_code)]` |
 | [`crates/ui-macros`](crates/ui-macros/src/lib.rs) | `ui-macros` | Proc-macro crate for `#[derive(Widget)]` / `#[derive(View)]`, `.htmlx`, `css_scope` (zero `taffy`/`slotmap`) | `#![forbid(unsafe_code)]` |
+| [`crates/htmlx-parser`](crates/htmlx-parser/src/lib.rs) | `krui-htmlx-parser` | Zero-dep shared `.htmlx` AST, UTF-16 source spans, expression parser, and `d:*` design attributes | `#![forbid(unsafe_code)]` |
+| [`crates/preview`](crates/preview/src/lib.rs) | `krui-preview` | Standalone `.htmlx` live preview studio engine, CSS fast-patch, inspector overlays, and `"KRFR"` encoder (dev-only) | `#![forbid(unsafe_code)]` |
+| [`crates/cli`](crates/cli/src/main.rs) | `krui-cli` | Developer CLI server (`krui serve --panel --studio`) streaming frames to `editors/vscode-krui` | `#![forbid(unsafe_code)]` |
 | [`crates/ui`](crates/ui/src/lib.rs) | `ui` | Backend-neutral unidirectional runtime (`Prop`, `Emit`, `Use`, `Provide`, `Async`, `CancelFlag`, `Job`, `UiTurnDriver`; zero `signals`/`core`/`web` deps) | `#![forbid(unsafe_code)]` |
 | [`crates/integration-tests`](crates/integration-tests/Cargo.toml) | `krui-integration-tests` | Isolated CI gates (`architecture_dependency_gate`, `change_locality_gate`, `wasm_footprint_gate`, `probe_and_bench_gates`, `bench_and_lint_gates`, `htmlx_compile_fail_guards`, E2E suites) | `#![forbid(unsafe_code)]` |
 | [`crates/bench`](crates/bench/src/main.rs) | `krui-bench` | Controlled 120/144Hz performance and CSS stress benchmark binary | `#![forbid(unsafe_code)]` |

@@ -1,0 +1,20 @@
+[package]
+name = "krui-preview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Standalone .htmlx live preview studio engine, expression evaluator, inspector overlays, and KRFR frame encoder"
+
+[dependencies]
+krui-htmlx-parser = { workspace = true }
+krui-css-engine = { workspace = true }
+krui-core = { workspace = true, features = ["system-fonts", "image-decode"] }
+krui-controls = { workspace = true, features = ["theme-material3", "theme-tailwind", "theme-liquid-glass"] }
+krui-scene = { workspace = true }
+krui-style = { workspace = true }
+krui-text = { workspace = true, features = ["system-fonts"] }
+krui-ui-types = { workspace = true, features = ["svg-runtime"] }
+
+[lints]
+workspace = true

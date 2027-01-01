@@ -11,6 +11,7 @@ proc-macro = true
 
 [dependencies]
 krui-css-engine = { path = "../css-engine", default-features = false }
+krui-htmlx-parser = { workspace = true }
 proc-macro2 = { workspace = true }
 quote = { workspace = true }
 syn = { workspace = true }

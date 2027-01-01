@@ -1,7 +1,6 @@
 //! Expression, interpolation, and child-tag discovery helpers for `codegen`.
 
-use crate::expr_parse::{BinOp, Expr};
-use crate::htmlx_parse::{TemplateNode, TextPart};
+use crate::htmlx_parse::{BinOp, Expr, TemplateNode, TextPart};
 use crate::struct_analyze::{ComponentSpec, FieldRole};
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -27,7 +26,7 @@ pub(super) fn collect_child_tags(nodes: &[TemplateNode], out: &mut BTreeSet<Stri
                 collect_child_tags(else_children, out);
             }
             TemplateNode::Each { children, .. } => collect_child_tags(children, out),
-            TemplateNode::Text(_) => {}
+            TemplateNode::Text(_, _) => {}
         }
     }
 }

@@ -1,0 +1,137 @@
+{
+  "name": "vscode-krui",
+  "displayName": "KRui Live Preview",
+  "description": "Syntax highlighting, inline diagnostics, IME-aware interactive live preview, and jump-to-source for KRui (.htmlx/.css)",
+  "version": "0.2.0",
+  "publisher": "krui",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onLanguage:htmlx",
+    "onCommand:krui.openLivePreview"
+  ],
+  "main": "./src/extension.js",
+  "scripts": {
+    "test": "node --test test/protocol_parity.test.js",
+    "sync-local": "node scripts/sync_installed_extension.js"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "htmlx",
+        "aliases": [
+          "KRui HTMLX",
+          "htmlx"
+        ],
+        "extensions": [
+          ".htmlx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "htmlx",
+        "scopeName": "text.html.htmlx",
+        "path": "./syntaxes/htmlx.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "krui.openLivePreview",
+        "title": "KRui: Open Live Preview",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "krui.toggleAutoOpenPreview",
+        "title": "KRui: Toggle Auto-Open Live Preview"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "krui.openLivePreview",
+        "key": "ctrl+shift+v",
+        "mac": "cmd+shift+v",
+        "when": "editorLangId == htmlx || resourceExtname == .css"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "krui.openLivePreview",
+          "when": "editorLangId == htmlx || resourceExtname == .css",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "krui.openLivePreview",
+          "when": "resourceExtname == .htmlx || resourceExtname == .css",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "KRui Live Preview",
+      "properties": {
+        "krui.autoOpenPreview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open KRui Live Preview beside newly opened .htmlx files when no preview session is active."
+        },
+        "krui.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the `krui` CLI binary. When empty, tries `target/release/krui`, `target/debug/krui`, then `cargo run -q -p krui-cli` in the workspace."
+        },
+        "krui.defaultTheme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "material3-expressive",
+            "tailwind",
+            "liquid-glass",
+            "none"
+          ],
+          "default": "auto",
+          "description": "Initial built-in pure-CSS theme for standalone .htmlx live previews (`auto` detects StylesheetSlot, control path, markup prefixes, and enclosing crate theme)."
+        },
+        "krui.previewStylesheets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Optional list of additional unscoped user CSS files (workspace-relative or absolute) loaded after the built-in theme and before scoped component stylesheets."
+        },
+        "krui.defaultColorScheme": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ],
+          "default": "system",
+          "description": "Initial CSS @media (prefers-color-scheme) mode for new Live Preview panels (`system` follows the OS preference)."
+        },
+        "krui.defaultDeviceFrame": {
+          "type": "string",
+          "enum": [
+            "none",
+            "iphone-15",
+            "pixel-8",
+            "rpi-800x480"
+          ],
+          "default": "none",
+          "description": "Initial device bezel preset for new Live Preview panels."
+        }
+      }
+    }
+  }
+}

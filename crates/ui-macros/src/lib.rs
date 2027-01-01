@@ -20,7 +20,6 @@
 
 mod codegen;
 mod css_scope;
-mod expr_parse;
 mod htmlx_parse;
 mod struct_analyze;
 

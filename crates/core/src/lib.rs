@@ -32,6 +32,7 @@ pub use core_widget_app::{CoreWidgetApp, WIDGET_ACTION_INCREMENT, WIDGET_ACTION_
 pub use hot_path_counters::{
     CoreHotPathSnapshot, core_hot_path_counters, reset_core_hot_path_counters,
 };
+pub use view_tree::dom::inspect::NodeInspectSnapshot;
 pub use view_tree::{
     BranchMountFn, CARET_RIGHT_MARGIN, ColdPriority, ColdQueueStats, ElementAttrs,
     ElementRoleFlags, FocusOrigin, HoveredCursorKind, ImeState, TOUCH_SLOP_PX, TextEditSnapshot,

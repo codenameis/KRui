@@ -474,10 +474,10 @@ fn emit_element_two_way_binds(
 }
 
 struct MediaBindExprs<'a> {
-    canvas_draw: Option<&'a crate::expr_parse::Expr>,
-    canvas_mode: Option<&'a crate::expr_parse::Expr>,
-    vp_tex: Option<&'a crate::expr_parse::Expr>,
-    vp_size: Option<&'a crate::expr_parse::Expr>,
+    canvas_draw: Option<&'a crate::htmlx_parse::Expr>,
+    canvas_mode: Option<&'a crate::htmlx_parse::Expr>,
+    vp_tex: Option<&'a crate::htmlx_parse::Expr>,
+    vp_size: Option<&'a crate::htmlx_parse::Expr>,
 }
 
 fn emit_canvas_and_viewport_bindings(
@@ -578,7 +578,7 @@ pub(super) fn emit_node_list(
             TemplateNode::Component(comp) => {
                 emit_component_node(ctx, comp, scope, emit_node_list, &mut out)?
             }
-            TemplateNode::Slot { name } => {
+            TemplateNode::Slot { name, .. } => {
                 let id = ctx.alloc_id();
                 let sp_f = format_ident!("slot_parent_{id}");
                 let sa_f = format_ident!("slot_anchor_{id}");
@@ -612,6 +612,7 @@ pub(super) fn emit_node_list(
                 then_children,
                 else_children,
                 has_else,
+                ..
             } => {
                 emit_if_node(
                     ctx,
@@ -631,6 +632,7 @@ pub(super) fn emit_node_list(
                 list_expr,
                 key_expr,
                 children,
+                ..
             } => {
                 emit_each_node(
                     ctx,
@@ -645,7 +647,7 @@ pub(super) fn emit_node_list(
                     &mut out,
                 )?;
             }
-            TemplateNode::Text(parts) => emit_text_node(ctx, parts, scope, &mut out),
+            TemplateNode::Text(parts, _) => emit_text_node(ctx, parts, scope, &mut out),
         }
     }
     Ok(out)

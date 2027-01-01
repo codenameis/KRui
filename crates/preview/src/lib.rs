@@ -1,0 +1,50 @@
+//! # `krui-preview`
+//!
+//! Standalone `.htmlx` + sibling `.css` + `.rs` live preview studio engine powering `krui serve --panel`.
+//! Uses the shared `krui-htmlx-parser` AST and `krui-css-engine::css_scope` so preview rendering
+//! matches compile-time `#[derive(Widget)]` / `#[derive(View)]` output without compiling the host app.
+
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::await_holding_lock,
+        clippy::await_holding_refcell_ref
+    )
+)]
+
+mod device_frame;
+mod eval_state;
+mod frame_rle;
+mod mounter;
+mod overlay;
+mod panel_wire;
+mod studio_artboard;
+mod studio_inspector;
+mod studio_session;
+mod studio_source_sync;
+mod workspace_index;
+
+pub use device_frame::{
+    DeviceFramePreset, PreviewOverlayFlags, PreviewOverlayKind, PreviewThemeChoice,
+};
+pub use eval_state::{PreviewStateStore, PreviewValue, StudioFieldSnapshot};
+pub use frame_rle::{
+    FRAME_RLE_MAGIC, KRFR_PAYLOAD_OFFSET, decode_rle_rgba_frame, encode_rle_rgba_frame,
+};
+pub use panel_wire::{PanelFrameState, PreviewDiagnostic, StudioCommand, panel_key_to_key_info};
+pub use studio_artboard::{
+    ArtboardPreset, ArtboardViewport, DiagnosticBannerState, clamp_studio_render_scale,
+};
+pub use studio_inspector::{
+    BoxModelGeometry, SelectedNodeDetail, StudioInspectorState, StudioSnapshot, VisualTreeRow,
+};
+pub use studio_session::{ReloadOutcome, StudioImeState, StudioSession};
+pub use workspace_index::{
+    VirtualBufferMap, find_workspace_root, normalize_path_key, read_with_virtual,
+};
