@@ -362,9 +362,6 @@ npm --prefix editors/vscode-krui test
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): 전체 크레이트 구조 및 이중 경계 설계 상세
 - [docs/BUILD_OPTIONS.md](docs/BUILD_OPTIONS.md): 피처 플래그 및 빌드 옵션 안내
-- [AGENTS.md](AGENTS.md): 프레임워크 불변식 및 자동화 게이트 규칙 요약
-- [docs/AGENTS_DSL_AND_PATTERNS.md](docs/AGENTS_DSL_AND_PATTERNS.md): `.htmlx` 문법, 포트 계약, CSS 스코핑 규약
-- [docs/AGENTS_WORKFLOW_AND_GATES.md](docs/AGENTS_WORKFLOW_AND_GATES.md): 검증 명령 및 CI 게이트 매트릭스
 - [crates/android-ffi/README.md](crates/android-ffi/README.md): Android JNI 브리지 상세
 
 ---

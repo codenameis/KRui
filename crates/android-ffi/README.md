@@ -1,6 +1,6 @@
 # `krui-android-ffi`
 
-Android JNI + Kotlin 호스트 브리지 크레이트입니다(`AGENTS.md` §1.1 유일한 플랫폼 연결 예외 크레이트).
+Android JNI + Kotlin 호스트 브리지 크레이트입니다([ADR-0002](../../docs/decisions/0002-final-architecture-freeze.md) sanctioned-unsafe 예외 크레이트).
 
 - 크레이트 루트에 `#![deny(unsafe_code)]`를 유지하며 **직접 작성한 `unsafe {}` 블록은 0줄**입니다.
 - 모든 세션 포인터는 원시 포인터(`*mut AndroidSession`) 대신 스레드 로컬 정수 핸들 테이블(`SESSIONS: HashMap<i64, AndroidSession>`)로 격리하며, 모든 `extern "system"` JNI 경계는 `catch_unwind`로 패닉 전파(UB)를 차단합니다.

@@ -37,3 +37,28 @@ desktop.ini
 
 # Generated reference screenshots
 /examples/component_gallery/reference/screens/
+
+# AI Agents, local agent rules/skills/state, and archived agent notes
+.agents/
+.archgate/
+.rattle-gate/
+.superpowers/
+.claude/
+.cursor/
+.gemini/
+.codex/
+.windsurf/
+.aider*
+AGENTS.md
+AGENTS.local.md
+CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+.cursorrules
+.windsurfrules
+.clinerules
+.github/copilot-instructions.md
+/docs/AGENTS_*.md
+/docs/ReviewRule.md
+/docs/HISTORY.md
+/docs/archive/

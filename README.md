@@ -362,9 +362,6 @@ npm --prefix editors/vscode-krui test
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): Crate topology and dual boundary architecture
 - [docs/BUILD_OPTIONS.md](docs/BUILD_OPTIONS.md): Feature flags and build configuration
-- [AGENTS.md](AGENTS.md): Framework invariants and automated gate rules
-- [docs/AGENTS_DSL_AND_PATTERNS.md](docs/AGENTS_DSL_AND_PATTERNS.md): `.htmlx` syntax, port contracts, and CSS scoping conventions
-- [docs/AGENTS_WORKFLOW_AND_GATES.md](docs/AGENTS_WORKFLOW_AND_GATES.md): Verification commands and CI gate matrix
 - [crates/android-ffi/README.md](crates/android-ffi/README.md): Android JNI bridge reference
 
 ---
