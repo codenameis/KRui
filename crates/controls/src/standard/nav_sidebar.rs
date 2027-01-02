@@ -4,6 +4,7 @@ use ui::{Emit, Prop, Widget};
 #[derive(Widget)]
 pub struct UiNavSidebar {
     expanded: Prop<bool>,
+    #[ui(two_way = "select")]
     active: Prop<u8>,
     toggle: Emit<()>,
     select: Emit<u8>,

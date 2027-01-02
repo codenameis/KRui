@@ -1,4 +1,4 @@
-<button type="button" class="tw-cmd-item" @click.stop="on_click">
-  <span>{{ label }}</span>
-  <kbd class="tw-kbd">{{ shortcut }}</kbd>
+<button type="button" class="tw-cmd-item" @click.stop={on_click}>
+  <span>{label}</span>
+  <kbd class="tw-kbd">{shortcut}</kbd>
 </button>

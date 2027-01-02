@@ -1,31 +1,31 @@
-<div class="tw-cmd-host" @keydown="on_keydown($event)">
+<div class="tw-cmd-host" @keydown={on_keydown}>
   <div class="tw-cmd-trigger-row">
-    <button type="button" class="tw-cmd-trigger" @click="on_toggle">
+    <button type="button" class="tw-cmd-trigger" @click={on_toggle}>
       <span class="tw-cmd-trigger-text">Quick search commands...</span>
       <kbd class="tw-kbd">⌘K</kbd>
     </button>
-    <span class="tw-cmd-status">{{ last_command }}</span>
+    <span class="tw-cmd-status">{last_command}</span>
   </div>
-  <template if="open">
-    <div class="tw-cmd-backdrop" @click="on_close">
-      <div class="tw-cmd-dialog" role="dialog" @click.stop="on_noop">
+  <template if={open}>
+    <div class="tw-cmd-backdrop" @click={on_close}>
+      <div class="tw-cmd-dialog" role="dialog" @click.stop={on_noop}>
         <div class="tw-cmd-input-row">
           <input
             type="text"
             class="tw-cmd-input"
-            ref="search_input"
-            :value="query"
+            ref={search_input}
+            value={query}
             placeholder="Type a command or search..."
-            @input="on_query_input($value)"
+            @input={on_query_input}
           />
-          <button type="button" class="tw-cmd-esc" @click="on_close">Esc</button>
+          <button type="button" class="tw-cmd-esc" @click={on_close}>Esc</button>
         </div>
         <div class="tw-cmd-list">
-          <template each="cmd in commands" key="cmd.id">
+          <template each={cmd in commands} key={cmd.id}>
             <tw-command-item
-              :label="cmd.label"
-              :shortcut="cmd.shortcut"
-              @select="on_select_item($value)"
+              label={cmd.label}
+              shortcut={cmd.shortcut}
+              @select={on_select_item}
             />
           </template>
         </div>

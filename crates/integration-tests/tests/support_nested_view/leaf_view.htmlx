@@ -1,3 +1,3 @@
 <div class="leaf-view">
-  <button type="button" class="leaf-trigger" @click="on_trigger">Run</button>
+  <button type="button" class="leaf-trigger" @click={on_trigger}>Run</button>
 </div>

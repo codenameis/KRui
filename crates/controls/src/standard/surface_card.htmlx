@@ -1,8 +1,8 @@
 <section
   class="ui-card"
-  :class.ui-card-elevated="variant == 'elevated'"
-  :class.ui-card-outlined="variant == 'outlined'"
-  :class.ui-card-filled="variant == 'filled'"
+  class.ui-card-elevated={variant == "elevated"}
+  class.ui-card-outlined={variant == "outlined"}
+  class.ui-card-filled={variant == "filled"}
 >
   <header class="ui-card-header">
     <div class="ui-card-title"><slot name="title" /></div>

@@ -72,6 +72,92 @@ const PREVIEW_STAGE_BASE_CSS: &str = r#"
   color: rgba(128, 128, 128, 0.85);
   font-size: 11px;
 }
+.krui-preview-stage-fit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+  padding: 32px;
+  box-sizing: border-box;
+}
+.krui-preview-stage-fit > * {
+  flex-shrink: 0;
+}
+.krui-wb-split {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  min-height: 100%;
+}
+.krui-wb-split > .krui-wb-matrix {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+.krui-wb-matrix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 20px;
+  box-sizing: border-box;
+}
+.krui-wb-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+}
+.krui-wb-cell-label {
+  font-size: 11px;
+  color: #475569;
+}
+.krui-theme-dark .krui-wb-cell-label {
+  color: #cbd5e1;
+}
+.krui-wb-context-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 360px;
+  padding: 20px;
+  border-radius: 12px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+}
+.krui-wb-context-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 420px;
+  padding: 20px;
+  border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+}
+.krui-wb-context-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  width: 640px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+}
+.krui-wb-heading {
+  font-size: 14px;
+  font-weight: 600;
+}
+.krui-wb-caption {
+  font-size: 12px;
+  opacity: 0.72;
+}
 "#;
 
 /// Theme hint and user CSS files discovered by scanning enclosing crate entrypoints.
@@ -336,6 +422,15 @@ pub(crate) fn preview_stage_classes(
     if dark_mode {
         classes.push("krui-theme-dark");
     }
+    classes
+}
+
+pub(crate) fn preview_stage_classes_fit(
+    resolved_theme: Option<BuiltInTheme>,
+    dark_mode: bool,
+) -> Vec<&'static str> {
+    let mut classes = preview_stage_classes(resolved_theme, dark_mode);
+    classes.push("krui-preview-stage-fit");
     classes
 }
 

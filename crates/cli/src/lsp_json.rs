@@ -3,8 +3,8 @@
 
 use crate::panel_json::json_escape;
 use krui_preview::{
-    IntelCodeAction, IntelCompletion, IntelCompletionKind, IntelDefinition, IntelDiagnostic,
-    IntelHover, IntelSeverity, IntelSpan,
+    ComponentContract, IntelCodeAction, IntelCompletion, IntelCompletionKind, IntelDefinition,
+    IntelDiagnostic, IntelHover, IntelSeverity, IntelSpan, PropValueKind,
 };
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
@@ -214,7 +214,7 @@ pub fn format_initialize_result() -> String {
     concat!(
         r#"{"capabilities":{"#,
         r#""textDocumentSync":1,"#,
-        r#""completionProvider":{"triggerCharacters":["<",":","@","."," ","{","\""]},"#,
+        r#""completionProvider":{"triggerCharacters":["<","{","@","."," ","\""]},"#,
         r#""hoverProvider":true,"#,
         r#""definitionProvider":true,"#,
         r#""codeActionProvider":true"#,
@@ -271,8 +271,12 @@ pub fn format_completion_list(items: &[IntelCompletion]) -> String {
                 || "null".to_string(),
                 |md| format!(r#"{{"kind":"markdown","value":"{}"}}"#, json_escape(md)),
             );
+            let sort = item
+                .sort_text
+                .as_deref()
+                .map_or_else(String::new, |st| format!(r#","sortText":"{}""#, json_escape(st)));
             format!(
-                r#"{{"label":"{}","kind":{kind},"detail":"{}","documentation":{doc},"insertText":"{}","insertTextFormat":{fmt}}}"#,
+                r#"{{"label":"{}","kind":{kind},"detail":"{}","documentation":{doc},"insertText":"{}","insertTextFormat":{fmt}{sort}}}"#,
                 json_escape(&item.label),
                 json_escape(&item.detail),
                 json_escape(&item.insert_text)
@@ -312,26 +316,119 @@ pub fn format_code_actions(uri: &str, actions: &[IntelCodeAction]) -> String {
     let encoded: Vec<String> = actions
         .iter()
         .map(|act| {
-            let edits: Vec<String> = act
-                .edits
-                .iter()
-                .map(|e| {
-                    format!(
-                        r#"{{"range":{},"newText":"{}"}}"#,
-                        format_lsp_range(e.span),
-                        json_escape(&e.new_text)
-                    )
-                })
+            let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for e in &act.edits {
+                let target_uri = e
+                    .file_path
+                    .as_deref()
+                    .map_or_else(|| uri.to_string(), path_to_file_uri);
+                grouped.entry(target_uri).or_default().push(format!(
+                    r#"{{"range":{},"newText":"{}"}}"#,
+                    format_lsp_range(e.span),
+                    json_escape(&e.new_text)
+                ));
+            }
+            let changes: Vec<String> = grouped
+                .into_iter()
+                .map(|(u, list)| format!(r#""{}":[{}]"#, json_escape(&u), list.join(",")))
                 .collect();
             format!(
-                r#"{{"title":"{}","kind":"quickfix","edit":{{"changes":{{"{}":[{}]}}}}}}"#,
+                r#"{{"title":"{}","kind":"quickfix","edit":{{"changes":{{{}}}}}}}"#,
                 json_escape(&act.title),
-                json_escape(uri),
-                edits.join(",")
+                changes.join(",")
             )
         })
         .collect();
     format!("[{}]", encoded.join(","))
+}
+
+/// Serializes discovered [`ComponentContract`] entries for custom LSP request `krui/widgetCatalog`.
+#[must_use]
+pub fn format_widget_catalog(contracts: &[ComponentContract]) -> String {
+    let entries: Vec<String> = contracts
+        .iter()
+        .map(|c| {
+            let imp = c
+                .rust_import
+                .as_deref()
+                .map_or_else(|| "null".to_string(), |s| format!(r#""{}""#, json_escape(s)));
+            let hpath = c
+                .htmlx_path
+                .as_deref()
+                .map_or_else(|| "null".to_string(), |s| format!(r#""{}""#, json_escape(s)));
+            let props: Vec<String> = c
+                .props
+                .iter()
+                .map(|p| {
+                    let (kind_name, opts): (&str, Vec<&str>) = match &p.value_kind {
+                        PropValueKind::Bool => ("bool", Vec::new()),
+                        PropValueKind::StringUnion { literals, .. } => {
+                            ("union", literals.iter().map(String::as_str).collect())
+                        }
+                        PropValueKind::IconName => ("icon", Vec::new()),
+                        PropValueKind::String => ("string", Vec::new()),
+                        PropValueKind::Number => ("number", Vec::new()),
+                        PropValueKind::Other => ("other", Vec::new()),
+                    };
+                    let opts_j = opts
+                        .iter()
+                        .map(|o| format!(r#""{}""#, json_escape(o)))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let def_j = p
+                        .default_literal
+                        .as_deref()
+                        .map_or_else(|| "null".to_string(), |d| format!(r#""{}""#, json_escape(d)));
+                    let tw_j = p
+                        .two_way_emit
+                        .as_deref()
+                        .map_or_else(|| "null".to_string(), |t| format!(r#""{}""#, json_escape(t)));
+                    format!(
+                        r#"{{"name":"{}","field":"{}","type":"{}","kind":"{kind_name}","staticStr":{},"default":{def_j},"twoWay":{tw_j},"options":[{opts_j}]}}"#,
+                        json_escape(&p.kebab_name),
+                        json_escape(&p.field_name),
+                        json_escape(&p.rust_type),
+                        p.accepts_static_str
+                    )
+                })
+                .collect();
+            let emits: Vec<String> = c
+                .emits
+                .iter()
+                .map(|e| {
+                    format!(
+                        r#"{{"name":"{}","field":"{}","payload":"{}"}}"#,
+                        json_escape(&e.kebab_name),
+                        json_escape(&e.field_name),
+                        json_escape(&e.payload_type)
+                    )
+                })
+                .collect();
+            let slots: Vec<String> = c
+                .named_slots
+                .iter()
+                .map(|s| format!(r#""{}""#, json_escape(s)))
+                .collect();
+            let scaffold = format!("<{}", krui_preview::build_component_scaffold_snippet(c));
+            format!(
+                concat!(
+                    r#"{{"tag":"{}","structName":"{}","group":"{}","rustImport":{},"htmlxPath":{},"#,
+                    r#""props":[{}],"emits":[{}],"hasDefaultSlot":{},"namedSlots":[{}],"scaffold":"{}"}}"#
+                ),
+                json_escape(&c.kebab_tag),
+                json_escape(&c.struct_name),
+                json_escape(&c.group_label),
+                imp,
+                hpath,
+                props.join(","),
+                emits.join(","),
+                c.has_default_slot,
+                slots.join(","),
+                json_escape(&scaffold)
+            )
+        })
+        .collect();
+    format!("[{}]", entries.join(","))
 }
 
 fn format_lsp_range(span: IntelSpan) -> String {

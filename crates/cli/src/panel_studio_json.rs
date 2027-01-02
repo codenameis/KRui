@@ -68,14 +68,19 @@ pub fn format_studio_sync_json(snap: &StudioSnapshot) -> String {
         let len_j = f
             .list_len
             .map_or_else(|| "null".to_string(), |n| n.to_string());
+        let opts_j = f
+            .options
+            .iter()
+            .map(|o| format!(r#""{}""#, json_escape(o)))
+            .collect::<Vec<_>>()
+            .join(",");
         out.push_str(&format!(
-            r#"{{"name":"{}","kind":"{}","role":"{}","value":"{}","writable":{},"listLen":{}}}"#,
+            r#"{{"name":"{}","kind":"{}","role":"{}","value":"{}","writable":{},"listLen":{len_j},"options":[{opts_j}]}}"#,
             json_escape(&f.name),
             json_escape(&f.kind),
             json_escape(&f.role),
             json_escape(&f.value),
-            f.writable,
-            len_j
+            f.writable
         ));
     }
     out.push_str(r#"],"actions":["#);
@@ -85,7 +90,40 @@ pub fn format_studio_sync_json(snap: &StudioSnapshot) -> String {
         }
         out.push_str(&format!(r#""{}""#, json_escape(act)));
     }
-    out.push_str("]}");
+    let wb = &snap.workbench;
+    let cw_j = wb
+        .container_width
+        .map_or_else(|| "null".to_string(), |w| w.to_string());
+    let hosts_j = wb
+        .hosts
+        .iter()
+        .map(|h| {
+            format!(
+                r#"{{"file":"{}","label":"{}","tag":"{}"}}"#,
+                json_escape(&h.file),
+                json_escape(&h.label),
+                json_escape(&h.tag)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    out.push_str(&format!(
+        concat!(
+            r#"],"workbench":{{"mode":"{}","isStandalone":{},"componentTag":{},"#,
+            r#""measuredWidth":{},"measuredHeight":{},"containerWidth":{},"#,
+            r#""themeSplit":{},"hosts":[{}],"activeHost":{},"usageSnippet":"{}"}}}}"#
+        ),
+        json_escape(&wb.mode),
+        wb.is_standalone,
+        opt_str_json(wb.component_tag.as_deref()),
+        wb.measured_width,
+        wb.measured_height,
+        cw_j,
+        wb.theme_split,
+        hosts_j,
+        opt_str_json(wb.active_host.as_deref()),
+        json_escape(&wb.usage_snippet)
+    ));
     out
 }
 
@@ -292,6 +330,33 @@ pub fn parse_studio_cmd_json(raw: &str) -> Option<StudioCommand> {
             path: map.get("path")?.as_str()?.to_string(),
         }),
         "requestSync" => Some(StudioCommand::RequestSync),
+        other => parse_workbench_cmd(other, &map),
+    }
+}
+
+fn parse_workbench_cmd(cmd: &str, map: &HashMap<String, JsonVal>) -> Option<StudioCommand> {
+    match cmd {
+        "setWorkbenchMode" => Some(StudioCommand::SetWorkbenchMode {
+            mode: map.get("mode")?.as_str()?.to_string(),
+        }),
+        "setContainerWidth" => {
+            let width = match map.get("width") {
+                None | Some(JsonVal::Null) => None,
+                Some(v) => Some(v.as_u32()?),
+            };
+            Some(StudioCommand::SetContainerWidth { width })
+        }
+        "setMatrixThemeSplit" => Some(StudioCommand::SetMatrixThemeSplit {
+            enabled: map.get("enabled")?.as_bool()?,
+        }),
+        "resetState" => Some(StudioCommand::ResetState),
+        "setHostPreview" => {
+            let file = match map.get("file") {
+                None | Some(JsonVal::Null) => None,
+                Some(v) => Some(v.as_str()?.to_string()),
+            };
+            Some(StudioCommand::SetHostPreview { file })
+        }
         _ => None,
     }
 }

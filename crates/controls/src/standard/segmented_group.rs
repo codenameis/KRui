@@ -2,6 +2,7 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct UiSegmentedGroup {
+    #[ui(two_way = "choose")]
     selected: Prop<u8>,
     first: Prop<&'static str>,
     second: Prop<&'static str>,

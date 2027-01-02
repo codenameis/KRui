@@ -1,8 +1,8 @@
 <div class="lg-rating-row" role="radiogroup">
-  <button type="button" class="lg-star" :class.is-filled="score >= 1" @click="s1"><ui-icon :name="'star'" :size="'md'" /></button>
-  <button type="button" class="lg-star" :class.is-filled="score >= 2" @click="s2"><ui-icon :name="'star'" :size="'md'" /></button>
-  <button type="button" class="lg-star" :class.is-filled="score >= 3" @click="s3"><ui-icon :name="'star'" :size="'md'" /></button>
-  <button type="button" class="lg-star" :class.is-filled="score >= 4" @click="s4"><ui-icon :name="'star'" :size="'md'" /></button>
-  <button type="button" class="lg-star" :class.is-filled="score >= 5" @click="s5"><ui-icon :name="'star'" :size="'md'" /></button>
-  <span class="lg-rating-val">{{ score }} / 5</span>
+  <button type="button" class="lg-star" class.is-filled={score >= 1} @click={s1}><ui-icon name="star" size="md" /></button>
+  <button type="button" class="lg-star" class.is-filled={score >= 2} @click={s2}><ui-icon name="star" size="md" /></button>
+  <button type="button" class="lg-star" class.is-filled={score >= 3} @click={s3}><ui-icon name="star" size="md" /></button>
+  <button type="button" class="lg-star" class.is-filled={score >= 4} @click={s4}><ui-icon name="star" size="md" /></button>
+  <button type="button" class="lg-star" class.is-filled={score >= 5} @click={s5}><ui-icon name="star" size="md" /></button>
+  <span class="lg-rating-val">{score} / 5</span>
 </div>

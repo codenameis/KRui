@@ -1,9 +1,9 @@
 <div class="tw-empty">
-  <div class="tw-empty-icon"><ui-icon :name="'inbox'" :size="'lg'" /></div>
-  <span class="tw-empty-title">{{ title }}</span>
-  <span class="tw-empty-desc">{{ description }}</span>
+  <div class="tw-empty-icon"><ui-icon name="inbox" size="lg" /></div>
+  <span class="tw-empty-title">{title}</span>
+  <span class="tw-empty-desc">{description}</span>
   <div class="tw-empty-actions">
-    <button type="button" class="tw-btn-primary" @click="on_primary">{{ primary_label }}</button>
-    <button type="button" class="tw-btn-secondary" @click="on_secondary">{{ secondary_label }}</button>
+    <button type="button" class="tw-btn-primary" @click={on_primary}>{primary_label}</button>
+    <button type="button" class="tw-btn-secondary" @click={on_secondary}>{secondary_label}</button>
   </div>
 </div>

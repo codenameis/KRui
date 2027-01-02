@@ -4,9 +4,24 @@ use super::attr_safety::is_void_tag;
 use super::span::{HtmlxError, LineIndex, SourceSpan};
 
 #[derive(Clone, Debug)]
+pub(super) enum RawAttrValue {
+    Quoted(String),
+    Braced(String),
+}
+
+impl RawAttrValue {
+    pub(super) fn as_braced(&self) -> Option<&str> {
+        match self {
+            Self::Braced(s) => Some(s.as_str()),
+            Self::Quoted(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct RawAttr {
     pub(super) name: String,
-    pub(super) value: Option<String>,
+    pub(super) value: Option<RawAttrValue>,
     pub(super) span: SourceSpan,
 }
 
@@ -202,22 +217,34 @@ impl<'a> HtmlxReader<'a> {
         })
     }
 
-    fn read_attr_value(&mut self) -> Result<String, HtmlxError> {
+    fn read_attr_value(&mut self) -> Result<RawAttrValue, HtmlxError> {
         let start = self.pos;
-        let Some(quote) = self.rest().chars().next() else {
+        let Some(ch) = self.rest().chars().next() else {
             return Err(HtmlxError::new(
                 self.point_span(start, start),
                 "expected attribute value",
             ));
         };
-        if quote != '"' && quote != '\'' {
+        if ch == '{' {
+            let after_open = self.rest().get(1..).unwrap_or("");
+            let Some(close_rel) = find_single_brace_close(after_open) else {
+                return Err(HtmlxError::new(
+                    self.point_span(start, self.src.len()),
+                    "unterminated `{...}` attribute expression in `.htmlx`",
+                ));
+            };
+            let inner = after_open.get(..close_rel).unwrap_or("").to_string();
+            self.pos += 1 + close_rel + 1;
+            return Ok(RawAttrValue::Braced(inner));
+        }
+        if ch != '"' && ch != '\'' {
             return Err(HtmlxError::new(
-                self.point_span(start, start + quote.len_utf8()),
-                "attribute values in `.htmlx` must be quoted",
+                self.point_span(start, start + ch.len_utf8()),
+                "attribute values in `.htmlx` must be quoted (`\"...\"`) or braced (`{...}`)",
             ));
         }
         self.pos += 1;
-        let Some(end) = self.rest().find(quote) else {
+        let Some(end) = self.rest().find(ch) else {
             return Err(HtmlxError::new(
                 self.point_span(start, self.src.len()),
                 "unterminated attribute quote in `.htmlx`",
@@ -225,7 +252,7 @@ impl<'a> HtmlxReader<'a> {
         };
         let val = decode_html_entities(self.rest().get(..end).unwrap_or(""));
         self.pos += end + 1;
-        Ok(val)
+        Ok(RawAttrValue::Quoted(val))
     }
 
     fn skip_ws(&mut self) {
@@ -238,9 +265,10 @@ impl<'a> HtmlxReader<'a> {
     }
 }
 
-pub(super) fn find_interp_close(after_open: &str) -> Option<usize> {
+pub(super) fn find_single_brace_close(after_open: &str) -> Option<usize> {
     let bytes = after_open.as_bytes();
     let mut i = 0_usize;
+    let mut depth = 1_usize;
     let mut quote: Option<u8> = None;
     while let Some(&b) = bytes.get(i) {
         if let Some(q) = quote {
@@ -259,8 +287,13 @@ pub(super) fn find_interp_close(after_open: &str) -> Option<usize> {
             i += 1;
             continue;
         }
-        if b == b'}' && bytes.get(i + 1) == Some(&b'}') {
-            return Some(i);
+        if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
         }
         i += 1;
     }
@@ -274,10 +307,10 @@ fn find_text_end(rest: &str) -> usize {
         if b == b'<' {
             return i;
         }
-        if b == b'{' && bytes.get(i + 1) == Some(&b'{') {
-            let after_open = rest.get(i + 2..).unwrap_or("");
-            if let Some(close_rel) = find_interp_close(after_open) {
-                i += 2 + close_rel + 2;
+        if b == b'{' {
+            let after_open = rest.get(i + 1..).unwrap_or("");
+            if let Some(close_rel) = find_single_brace_close(after_open) {
+                i += 1 + close_rel + 1;
                 continue;
             }
             return bytes.len();
@@ -321,6 +354,8 @@ fn resolve_entity(ent: &str) -> Option<char> {
         "amp" => Some('&'),
         "quot" => Some('"'),
         "apos" => Some('\''),
+        "lbrace" => Some('{'),
+        "rbrace" => Some('}'),
         _ => ent
             .strip_prefix("#x")
             .or_else(|| ent.strip_prefix("#X"))

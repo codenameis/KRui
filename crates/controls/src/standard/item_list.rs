@@ -2,7 +2,9 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct UiItemList {
+    #[ui(default = "standard")]
     variant: Prop<&'static str>,
+    #[ui(two_way = "select")]
     selected: Prop<u8>,
     select: Emit<u8>,
 }

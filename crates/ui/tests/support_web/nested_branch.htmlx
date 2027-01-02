@@ -1,18 +1,18 @@
 <section id="nested-root">
-  <button id="toggle-btn" type="button" @click="on_toggle">토글</button>
-  <button id="seed-btn" type="button" @click="on_seed">생성</button>
-  <button id="rev-btn" type="button" @click="on_reverse">반전</button>
+  <button id="toggle-btn" type="button" @click={on_toggle}>토글</button>
+  <button id="seed-btn" type="button" @click={on_seed}>생성</button>
+  <button id="rev-btn" type="button" @click={on_reverse}>반전</button>
   <div id="if-host">
-    <template if="show_box">
+    <template if={show_box}>
       <div class="if-card">
         <span class="if-leaf">안쪽 텍스트</span>
       </div>
     </template>
   </div>
   <ul id="each-host">
-    <template each="row in rows" key="row.id">
+    <template each={row in rows} key={row.id}>
       <li class="each-card">
-        <span class="each-leaf">{{ row.label }}</span>
+        <span class="each-leaf">{row.label}</span>
       </li>
     </template>
   </ul>

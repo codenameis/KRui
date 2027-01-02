@@ -1,0 +1,37 @@
+<main class="fd-page">
+  <section class="fd-card">
+    <header class="fd-header">
+      <h1 class="fd-title">KRui Form Demo</h1>
+      <p class="fd-subtitle">커스텀 TextBox와 ActionButton 위젯의 단방향 포트 연결 예제</p>
+    </header>
+
+    <div class="fd-form">
+      <text-box
+        label="이름"
+        placeholder="이름을 입력하세요"
+        value={user_name}
+        error={name_error}
+      />
+      <text-box
+        label="메시지"
+        placeholder="남길 메시지를 입력하세요"
+        value={note}
+      />
+      <div class="fd-actions">
+        <action-button variant="primary" label="등록" @press={on_submit} />
+        <action-button variant="secondary" label="초기화" @press={on_reset} />
+      </div>
+    </div>
+
+    <div class="fd-status">{status}</div>
+
+    <ul class="fd-list">
+      <template each={entry in entries} key={entry.id}>
+        <li class="fd-item">
+          <span class="fd-item-name">{entry.name}</span>
+          <span class="fd-item-note">{entry.note}</span>
+        </li>
+      </template>
+    </ul>
+  </section>
+</main>

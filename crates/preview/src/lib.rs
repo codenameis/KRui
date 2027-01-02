@@ -18,6 +18,7 @@
     )
 )]
 
+mod component_contract;
 mod device_frame;
 mod eval_state;
 mod frame_rle;
@@ -29,8 +30,10 @@ mod studio_artboard;
 mod studio_inspector;
 mod studio_session;
 mod studio_source_sync;
+mod studio_workbench;
 mod workspace_index;
 
+pub use component_contract::{ComponentContract, EmitContract, PropContract, PropValueKind};
 pub use device_frame::{
     DeviceFramePreset, PreviewOverlayFlags, PreviewOverlayKind, PreviewThemeChoice,
 };
@@ -41,7 +44,8 @@ pub use frame_rle::{
 pub use language_intel::{
     IntelCodeAction, IntelCompletion, IntelCompletionKind, IntelDefinition, IntelDiagnostic,
     IntelHover, IntelPosition, IntelSeverity, IntelSpan, IntelTextEdit, WorkspaceIntelCache,
-    analyze_document, code_actions_at, complete_at, definition_at, hover_at,
+    analyze_document, build_component_scaffold_snippet, code_actions_at, complete_at,
+    definition_at, hover_at, list_widget_catalog,
 };
 pub use panel_wire::{PanelFrameState, PreviewDiagnostic, StudioCommand, panel_key_to_key_info};
 pub use studio_artboard::{
@@ -51,6 +55,9 @@ pub use studio_inspector::{
     BoxModelGeometry, SelectedNodeDetail, StudioInspectorState, StudioSnapshot, VisualTreeRow,
 };
 pub use studio_session::{ReloadOutcome, StudioImeState, StudioSession};
+pub use studio_workbench::{
+    ContextShellKind, HostCallerInfo, MatrixThemeSplit, WorkbenchMode, WorkbenchSnapshot,
+};
 pub use workspace_index::{
     VirtualBufferMap, find_workspace_root, normalize_path_key, read_with_virtual,
 };

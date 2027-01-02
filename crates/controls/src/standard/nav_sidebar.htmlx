@@ -1,22 +1,22 @@
-<aside class="ui-sidebar" :class.is-collapsed="!expanded">
-  <button type="button" class="ui-sidebar-toggle" @click="on_toggle">
-    <template if="expanded"><ui-icon :name="'chevron_left'" :size="'sm'" /><span>Navigation</span></template>
-    <template else><ui-icon :name="'chevron_right'" :size="'sm'" /></template>
+<aside class="ui-sidebar" class.is-collapsed={!expanded}>
+  <button type="button" class="ui-sidebar-toggle" @click={on_toggle}>
+    <template if={expanded}><ui-icon name="chevron_left" size="sm" /><span>Navigation</span></template>
+    <template else><ui-icon name="chevron_right" size="sm" /></template>
   </button>
-  <button type="button" class="ui-sidebar-item" :class.is-active="active == 0" @click="nav_0">
-    <span class="ui-sidebar-icon"><ui-icon :name="'home'" :size="'sm'" /></span>
-    <template if="expanded"><span>Overview</span></template>
+  <button type="button" class="ui-sidebar-item" class.is-active={active == 0} @click={nav_0}>
+    <span class="ui-sidebar-icon"><ui-icon name="home" size="sm" /></span>
+    <template if={expanded}><span>Overview</span></template>
   </button>
-  <button type="button" class="ui-sidebar-item" :class.is-active="active == 1" @click="nav_1">
-    <span class="ui-sidebar-icon"><ui-icon :name="'widgets'" :size="'sm'" /></span>
-    <template if="expanded"><span>Components</span></template>
+  <button type="button" class="ui-sidebar-item" class.is-active={active == 1} @click={nav_1}>
+    <span class="ui-sidebar-icon"><ui-icon name="widgets" size="sm" /></span>
+    <template if={expanded}><span>Components</span></template>
   </button>
-  <button type="button" class="ui-sidebar-item" :class.is-active="active == 2" @click="nav_2">
-    <span class="ui-sidebar-icon"><ui-icon :name="'category'" :size="'sm'" /></span>
-    <template if="expanded"><span>Tokens</span></template>
+  <button type="button" class="ui-sidebar-item" class.is-active={active == 2} @click={nav_2}>
+    <span class="ui-sidebar-icon"><ui-icon name="category" size="sm" /></span>
+    <template if={expanded}><span>Tokens</span></template>
   </button>
-  <button type="button" class="ui-sidebar-item" :class.is-active="active == 3" @click="nav_3">
-    <span class="ui-sidebar-icon"><ui-icon :name="'settings'" :size="'sm'" /></span>
-    <template if="expanded"><span>Settings</span></template>
+  <button type="button" class="ui-sidebar-item" class.is-active={active == 3} @click={nav_3}>
+    <span class="ui-sidebar-icon"><ui-icon name="settings" size="sm" /></span>
+    <template if={expanded}><span>Settings</span></template>
   </button>
 </aside>

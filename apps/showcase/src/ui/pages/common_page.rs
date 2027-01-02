@@ -41,97 +41,79 @@ struct DisplayFlags {
     indeterminate_progress: bool,
 }
 
-#[derive(Clone, Debug, Default)]
-struct OverlayState {
-    modal_open: bool,
-    sheet_mode: u8,
-}
-
 #[derive(Clone, Debug)]
-struct CommonState {
-    active_theme: u8,
-    click_count: u32,
-    segmented_idx: u8,
-    tab_idx: u8,
-    sidebar_idx: u8,
-    list_idx: u8,
-    list_variant: u8,
-    checkbox_mode: u8,
-    radio_idx: u8,
-    progress_pct: u32,
-    progress_action: u8,
-    date_day: u32,
-    time_hour: u32,
-    name_value: String,
-    notes_value: String,
-    notes_count: String,
-    select_value: String,
-    last_menu_action: String,
-    date_text: String,
-    time_text: String,
-    progress_pct_css: String,
-    progress_deg_css: String,
-    progress_label: String,
-    quick_bind_text: String,
-    quick_bind_checked: bool,
+struct TriCheckState {
+    checked: bool,
+    indeterminate: bool,
 }
 
-impl Default for CommonState {
+impl Default for TriCheckState {
     fn default() -> Self {
         Self {
-            active_theme: crate::active_showcase_theme_index(),
-            click_count: 0,
-            segmented_idx: 1,
-            tab_idx: 0,
-            sidebar_idx: 0,
-            list_idx: 0,
-            list_variant: 1,
-            checkbox_mode: 2,
-            radio_idx: 0,
-            progress_pct: 64,
-            progress_action: 1,
-            date_day: 31,
-            time_hour: 14,
-            name_value: String::new(),
-            notes_value: String::new(),
-            notes_count: "0 chars".to_string(),
-            select_value: "Desktop Native (wgpu)".to_string(),
-            last_menu_action: "Ready".to_string(),
-            date_text: "2026-12-31".to_string(),
-            time_text: "14:30".to_string(),
-            progress_pct_css: "64%".to_string(),
-            progress_deg_css: "230deg".to_string(),
-            progress_label: "64%".to_string(),
-            quick_bind_text: String::new(),
-            quick_bind_checked: true,
+            checked: false,
+            indeterminate: true,
         }
     }
 }
 
-impl CommonState {
-    fn sync_progress_strings(&mut self) {
-        let pct = self.progress_pct.min(100);
-        let deg = (pct * 360) / 100;
-        self.progress_pct_css = format!("{pct}%");
-        self.progress_deg_css = format!("{deg}deg");
-        self.progress_label = format!("{pct}%");
-    }
-}
-
 #[derive(View)]
+#[ui(on_init = "init")]
 pub struct CommonPage {
     runtime: Use<ShowcaseRuntimeFlags>,
     theme_sheet: StylesheetSlot<ActiveShowcaseTheme>,
-    state: CommonState,
     switches: SwitchPair,
     chrome: ChromeFlags,
     display: DisplayFlags,
-    overlays: OverlayState,
+    tri: TriCheckState,
+    modal_open: bool,
+    sheet_mode: u8,
+    quick_bind_checked: bool,
+    active_theme: u8,
+    click_count: u32,
+    #[ui(default = 1)]
+    segmented_idx: u8,
+    tab_idx: u8,
+    sidebar_idx: u8,
+    list_idx: u8,
+    #[ui(default = 1)]
+    list_variant: u8,
+    radio_idx: u8,
+    #[ui(default = 64)]
+    progress_pct: u32,
+    #[ui(default = 1)]
+    progress_action: u8,
+    #[ui(default = 31)]
+    date_day: u32,
+    #[ui(default = 14)]
+    time_hour: u32,
+    name_value: String,
+    notes_value: String,
+    #[ui(default = "0 chars")]
+    notes_count: String,
+    #[ui(default = "Desktop Native (wgpu)")]
+    select_value: String,
+    #[ui(default = "Ready")]
+    last_menu_action: String,
+    #[ui(default = "2026-12-31")]
+    date_text: String,
+    #[ui(default = "14:30")]
+    time_text: String,
+    quick_bind_text: String,
 }
 
 impl CommonPage {
-    fn apply_theme(&mut self, theme: BuiltInTheme, idx: u8) {
-        self.state.active_theme = idx;
+    fn init(&mut self) {
+        self.active_theme = crate::active_showcase_theme_index();
+        self.quick_bind_checked = true;
+    }
+
+    fn select_theme(&mut self, idx: u8) {
+        let theme = match idx {
+            1 => BuiltInTheme::TailwindCss,
+            2 => BuiltInTheme::LiquidGlass,
+            _ => BuiltInTheme::Material3Expressive,
+        };
+        self.active_theme = idx;
         self.runtime.set_active_theme(theme);
         self.theme_sheet.set(SLOT_COMMON_THEME, theme.css());
         #[cfg(feature = "charts")]
@@ -145,28 +127,8 @@ impl CommonPage {
         }
     }
 
-    fn select_m3(&mut self) {
-        self.apply_theme(BuiltInTheme::Material3Expressive, 0);
-    }
-
-    fn select_tailwind(&mut self) {
-        self.apply_theme(BuiltInTheme::TailwindCss, 1);
-    }
-
-    fn select_glass(&mut self) {
-        self.apply_theme(BuiltInTheme::LiquidGlass, 2);
-    }
-
     fn on_button_press(&mut self) {
-        self.state.click_count = self.state.click_count.saturating_add(1);
-    }
-
-    fn on_segment(&mut self, idx: u8) {
-        self.state.segmented_idx = idx;
-    }
-
-    fn on_name_input(&mut self, next: String) {
-        self.state.name_value = next;
+        self.click_count = self.click_count.saturating_add(1);
     }
 
     fn on_toggle_error(&mut self) {
@@ -174,24 +136,25 @@ impl CommonPage {
     }
 
     fn on_notes_input(&mut self, next: String) {
-        self.state.notes_count = format!("{} chars", next.chars().count());
-        self.state.notes_value = next;
-    }
-
-    fn on_switch_a(&mut self, next: bool) {
-        self.switches.a = next;
-    }
-
-    fn on_switch_b(&mut self, next: bool) {
-        self.switches.b = next;
+        self.notes_count = format!("{} chars", next.chars().count());
+        self.notes_value = next;
     }
 
     fn on_cycle_checkbox(&mut self) {
-        self.state.checkbox_mode = (self.state.checkbox_mode + 1) % 3;
-    }
-
-    fn on_radio(&mut self, idx: u8) {
-        self.state.radio_idx = idx;
+        match (self.tri.checked, self.tri.indeterminate) {
+            (false, false) => {
+                self.tri.checked = true;
+                self.tri.indeterminate = false;
+            }
+            (true, false) => {
+                self.tri.checked = false;
+                self.tri.indeterminate = true;
+            }
+            _ => {
+                self.tri.checked = false;
+                self.tri.indeterminate = false;
+            }
+        }
     }
 
     fn on_toggle_menu(&mut self) {
@@ -199,80 +162,43 @@ impl CommonPage {
     }
 
     fn on_menu_select(&mut self, action: &'static str) {
-        self.state.last_menu_action = format!("Last: {action}");
+        self.last_menu_action = format!("Last: {action}");
         self.chrome.menu_open = false;
     }
 
-    fn on_select_change(&mut self, next: String) {
-        self.state.select_value = next;
-    }
-
     fn on_step_date(&mut self, delta: i8) {
-        let next = (self.state.date_day as i32 + i32::from(delta)).clamp(1, 31);
-        self.state.date_day = next as u32;
-        self.state.date_text = format!("2026-12-{:02}", self.state.date_day);
+        let next = (self.date_day as i32 + i32::from(delta)).clamp(1, 31);
+        self.date_day = next as u32;
+        self.date_text = format!("2026-12-{:02}", self.date_day);
     }
 
     fn on_step_time(&mut self, delta: i8) {
-        let next = (self.state.time_hour as i32 + i32::from(delta)).rem_euclid(24);
-        self.state.time_hour = next as u32;
-        self.state.time_text = format!("{:02}:30", self.state.time_hour);
-    }
-
-    fn on_tab(&mut self, idx: u8) {
-        self.state.tab_idx = idx;
+        let next = (self.time_hour as i32 + i32::from(delta)).rem_euclid(24);
+        self.time_hour = next as u32;
+        self.time_text = format!("{:02}:30", self.time_hour);
     }
 
     fn on_toggle_sidebar(&mut self) {
         self.chrome.sidebar_expanded = !self.chrome.sidebar_expanded;
     }
 
-    fn on_sidebar_select(&mut self, idx: u8) {
-        self.state.sidebar_idx = idx;
-    }
-
-    fn on_list_select(&mut self, idx: u8) {
-        self.state.list_idx = idx;
-    }
-
-    fn on_list_variant(&mut self, idx: u8) {
-        self.state.list_variant = idx;
-    }
-
     fn open_modal(&mut self) {
-        self.overlays.modal_open = true;
+        self.modal_open = true;
     }
 
     fn close_modal(&mut self) {
-        self.overlays.modal_open = false;
+        self.modal_open = false;
     }
 
-    fn open_bottom_sheet(&mut self) {
-        self.overlays.sheet_mode = 1;
-    }
-
-    fn open_side_sheet(&mut self) {
-        self.overlays.sheet_mode = 2;
-    }
-
-    fn close_sheet(&mut self) {
-        self.overlays.sheet_mode = 0;
+    fn set_sheet_mode(&mut self, mode: u8) {
+        self.sheet_mode = mode;
     }
 
     fn on_progress_action(&mut self, idx: u8) {
-        self.state.progress_action = idx;
         match idx {
-            0 => {
-                self.state.progress_pct = self.state.progress_pct.saturating_sub(10);
-                self.state.sync_progress_strings();
-            }
-            1 => {
-                self.state.progress_pct = (self.state.progress_pct + 10).min(100);
-                self.state.sync_progress_strings();
-            }
-            _ => {
-                self.display.indeterminate_progress = !self.display.indeterminate_progress;
-            }
+            0 => self.progress_pct = self.progress_pct.saturating_sub(10),
+            1 => self.progress_pct = (self.progress_pct + 10).min(100),
+            _ => self.display.indeterminate_progress = !self.display.indeterminate_progress,
         }
     }
 }

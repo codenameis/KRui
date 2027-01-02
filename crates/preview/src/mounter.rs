@@ -1,26 +1,30 @@
 //! Runtime `.htmlx` mounter onto `krui-core::ViewTree` with recursive component/slot expansion,
 //! CSS scoping, exact `ui-macros` attribute parity, and `PreviewNodeMeta` source-span tracking.
 
+mod loader;
 mod styles;
-pub(crate) use styles::{StyleCollectCtx, collect_stylesheets_only, discover_crate_styles};
+use loader::{CachedTemplate, ComponentLoadCtx, load_cached_component, seed_missing_defaults};
+pub(crate) use loader::{RootMountInputs, load_root_inputs, markup_is_unchanged};
+pub(crate) use styles::{
+    StyleCollectCtx, collect_stylesheets_only, discover_crate_styles,
+    preview_stage_classes as styles_classes_for_wb,
+};
 use styles::{
     build_stage_wrapper, finalize_markup_hash, finalize_stage_root, finalize_stylesheets,
-    needs_standalone_stage, record_markup_hash, resolve_auto_theme, static_html_tag,
+    needs_standalone_stage, preview_stage_classes_fit, record_markup_hash, resolve_auto_theme,
+    static_html_tag,
 };
 
+use crate::component_contract::ComponentContract;
 use crate::device_frame::PreviewThemeChoice;
-use crate::eval_state::{PreviewStateStore, PreviewValue, derive_control_icon_props};
-use crate::panel_wire::PreviewDiagnostic;
-use crate::workspace_index::{
-    SeedLiteral, SiblingRsMeta, VirtualBufferMap, find_workspace_root, normalize_path_key,
-    parse_sibling_rs_meta, read_with_virtual, resolve_component_files, resolve_component_template,
+use crate::eval_state::{
+    PreviewStateStore, PreviewValue, derive_control_icon_props, parse_design_prop_value,
 };
+use crate::panel_wire::PreviewDiagnostic;
+use crate::workspace_index::{SiblingRsMeta, VirtualBufferMap, normalize_path_key};
 use krui_controls::themes::BuiltInTheme;
 use krui_core::ViewTree;
-use krui_htmlx_parser::{
-    ComponentIr, ElementIr, Expr, ParsedTemplate, SourceSpan, TemplateNode, TwoWayBindKind,
-    parse_htmlx_standalone,
-};
+use krui_htmlx_parser::{ComponentIr, ElementIr, Expr, SourceSpan, TemplateNode};
 use krui_ui_types::NodeId;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -59,8 +63,10 @@ pub struct MountedPreview {
     pub node_meta: HashMap<NodeId, PreviewNodeMeta>,
     pub resolved_theme: Option<BuiltInTheme>,
     pub stage_root: Option<NodeId>,
+    pub widget_root: Option<NodeId>,
     pub standalone_stage: bool,
     pub user_css_paths: Vec<PathBuf>,
+    pub root_contract: Option<ComponentContract>,
 }
 
 /// Pending two-way `bind:*` mutation raised by interactive Run-mode inputs.
@@ -100,8 +106,6 @@ struct MountCursor<'a> {
     is_root: bool,
 }
 
-type CachedTemplate = (ParsedTemplate, SiblingRsMeta, PathBuf, String);
-
 struct MountEnv<'a> {
     workspace_root: &'a Path,
     vbufs: &'a VirtualBufferMap,
@@ -124,61 +128,6 @@ impl MountEnv<'_> {
                 .push((htmlx_path.to_path_buf(), scope_tag.to_string()));
         }
     }
-}
-
-struct RootMountInputs {
-    workspace_root: PathBuf,
-    htmlx_path: PathBuf,
-    rs_path: Option<PathBuf>,
-    scope_tag: String,
-    htmlx_src: String,
-    parsed: ParsedTemplate,
-    rs_meta: SiblingRsMeta,
-    crate_disc: styles::CrateStyleDiscovery,
-    store: PreviewStateStore,
-}
-
-fn load_root_inputs(
-    target_htmlx: &Path,
-    vbufs: &VirtualBufferMap,
-    state_override: Option<&PreviewStateStore>,
-) -> Result<RootMountInputs, PreviewDiagnostic> {
-    let workspace_root = find_workspace_root(target_htmlx);
-    let root_files = resolve_component_files(target_htmlx, vbufs);
-    let htmlx_src =
-        read_with_virtual(&root_files.htmlx_path, vbufs).map_err(|message| PreviewDiagnostic {
-            file: root_files.htmlx_path.to_string_lossy().to_string(),
-            line: 1,
-            column: 1,
-            message,
-        })?;
-    let parsed = parse_htmlx_standalone(&htmlx_src).map_err(|err| PreviewDiagnostic {
-        file: root_files.htmlx_path.to_string_lossy().to_string(),
-        line: err.span.line,
-        column: err.span.column,
-        message: err.message,
-    })?;
-    let rs_meta = root_files
-        .rs_path
-        .as_deref()
-        .and_then(|p| read_with_virtual(p, vbufs).ok())
-        .map(|src| parse_sibling_rs_meta(&src))
-        .unwrap_or_default();
-    let crate_disc = discover_crate_styles(&root_files.htmlx_path, &workspace_root, vbufs);
-    let store = state_override
-        .cloned()
-        .unwrap_or_else(|| PreviewStateStore::seed(&parsed, &rs_meta));
-    Ok(RootMountInputs {
-        workspace_root,
-        htmlx_path: root_files.htmlx_path,
-        rs_path: root_files.rs_path,
-        scope_tag: root_files.scope_tag,
-        htmlx_src,
-        parsed,
-        rs_meta,
-        crate_disc,
-        store,
-    })
 }
 
 /// Compiles `target_htmlx` (with unsaved buffers), evaluates state, and prepares/mounts `tree`.
@@ -218,6 +167,7 @@ pub fn compile_and_mount(
     let rs_detected = input.rs_meta.detected_theme;
     let crate_detected = input.crate_disc.detected_theme;
     let user_css_paths = input.crate_disc.user_css_paths;
+    let root_contract = input.contract;
     let root_frame = ComponentFrame {
         file: input.htmlx_path,
         scope_tag: input.scope_tag,
@@ -276,6 +226,13 @@ pub fn compile_and_mount(
         resolved_theme,
         opts.dark_mode,
     );
+    if standalone_stage
+        && let Some(sid) = mount_parent
+        && resolved_theme != Some(BuiltInTheme::LiquidGlass)
+    {
+        let cls = preview_stage_classes_fit(resolved_theme, opts.dark_mode);
+        stage_tree.set_element_classes(sid, &cls);
+    }
 
     let style_ctx = StyleCollectCtx {
         target_htmlx: &root_htmlx_path,
@@ -303,11 +260,88 @@ pub fn compile_and_mount(
             node_meta: env.node_meta,
             resolved_theme,
             stage_root,
+            widget_root: standalone_stage.then_some(root_node_id),
             standalone_stage,
             user_css_paths,
+            root_contract: Some(root_contract),
         },
         store,
     ))
+}
+
+/// Inputs for mounting one pre-loaded standalone component inside a Workbench wrapper node.
+pub(crate) struct StandaloneMountArgs<'a> {
+    pub(crate) parent: Option<NodeId>,
+    pub(crate) input: &'a RootMountInputs,
+    pub(crate) vbufs: &'a VirtualBufferMap,
+    pub(crate) store: &'a PreviewStateStore,
+    pub(crate) prop_overrides: &'a BTreeMap<String, PreviewValue>,
+    pub(crate) bind_queue: &'a Rc<RefCell<Vec<PendingBindMutation>>>,
+    pub(crate) path_prefix: &'a str,
+}
+
+/// Mounts a standalone component subtree using pre-loaded `RootMountInputs` and records `node_meta`.
+pub(crate) fn mount_standalone_loaded(
+    tree: &mut ViewTree,
+    args: &StandaloneMountArgs<'_>,
+    node_meta_out: &mut HashMap<NodeId, PreviewNodeMeta>,
+) -> Result<NodeId, PreviewDiagnostic> {
+    let input = args.input;
+    let mut env = MountEnv {
+        workspace_root: &input.workspace_root,
+        vbufs: args.vbufs,
+        store: args.store,
+        bind_queue: args.bind_queue,
+        mounted_components: Vec::new(),
+        component_keys: HashSet::new(),
+        tracked_files: BTreeSet::new(),
+        node_meta: HashMap::new(),
+        template_cache: HashMap::new(),
+        markup_sources: BTreeMap::new(),
+        child_detected_theme: None,
+    };
+    let mut props = args.prop_overrides.clone();
+    derive_control_icon_props(&mut props);
+    let root_frame = ComponentFrame {
+        file: input.htmlx_path.clone(),
+        scope_tag: input.scope_tag.clone(),
+        host_scope_tag: None,
+        call_site_file: None,
+        call_site_span: None,
+        rs_meta: input.rs_meta.clone(),
+        props,
+        external_classes: Vec::new(),
+        slots: BTreeMap::new(),
+    };
+    let empty_loop = BTreeMap::new();
+    let cursor = MountCursor {
+        frame: &root_frame,
+        loop_scope: &empty_loop,
+        path: args.path_prefix,
+        depth: 0,
+        is_root: true,
+    };
+    let root_id = mount_element(&mut env, tree, &input.parsed.root, args.parent, cursor)?;
+    node_meta_out.extend(env.node_meta);
+    Ok(root_id)
+}
+
+fn button_has_intrinsic_content(frame: &ComponentFrame) -> bool {
+    if !frame.scope_tag.ends_with("button") {
+        return false;
+    }
+    let has_text = |key| {
+        frame
+            .props
+            .get(key)
+            .is_some_and(|v| !v.to_display_string().trim().is_empty())
+    };
+    has_text("label")
+        || has_text("icon")
+        || frame
+            .props
+            .get("variant")
+            .is_some_and(|v| v.to_display_string() == "icon")
 }
 
 fn mount_element(
@@ -375,7 +409,7 @@ fn apply_element_attrs_and_binds(
     }
     let mut bindings = Vec::new();
     for (cls, expr) in &el.attrs.class_toggles {
-        bindings.push(format!(":class.{cls}"));
+        bindings.push(format!("class.{cls}"));
         if env
             .store
             .eval_expr(expr, &frame.props, cursor.loop_scope)
@@ -394,7 +428,7 @@ fn apply_element_attrs_and_binds(
         tree.set_node_attr(node_id, k, v);
     }
     for (k, expr) in &el.attrs.bound_attrs {
-        bindings.push(format!(":{k}"));
+        bindings.push(k.clone());
         let val = env.store.eval_expr(expr, &frame.props, cursor.loop_scope);
         if k == "disabled" {
             tree.set_disabled(node_id, val.as_bool());
@@ -405,13 +439,14 @@ fn apply_element_attrs_and_binds(
         } else {
             tree.set_node_attr(node_id, k, val.to_display_string());
         }
+        attach_auto_two_way_if_match(env, tree, node_id, el, k, expr);
     }
     if !classes.is_empty() {
         let refs: Vec<&str> = classes.iter().map(String::as_str).collect();
         tree.set_element_classes(node_id, &refs);
     }
     for (var_name, expr) in &el.attrs.css_vars {
-        bindings.push(format!(":style.{var_name}"));
+        bindings.push(format!("style.{var_name}"));
         let val = env
             .store
             .eval_expr(expr, &frame.props, cursor.loop_scope)
@@ -424,57 +459,42 @@ fn apply_element_attrs_and_binds(
     if let Some(d_val) = &el.attrs.design.value {
         tree.set_node_attr(node_id, "value", d_val);
     }
-    attach_two_way_binds(env, tree, node_id, el, cursor, &mut bindings);
     bindings
 }
 
-fn attach_two_way_binds(
+fn attach_auto_two_way_if_match(
     env: &MountEnv<'_>,
     tree: &mut ViewTree,
     node_id: NodeId,
     el: &ElementIr,
-    cursor: MountCursor<'_>,
-    bindings: &mut Vec<String>,
+    attr: &str,
+    expr: &Expr,
 ) {
-    for bind in &el.attrs.two_way_binds {
-        let path_str = bind.path.join(".");
-        let cur = env.store.eval_expr(
-            &Expr::Path(bind.path.clone()),
-            &cursor.frame.props,
-            cursor.loop_scope,
-        );
-        let q = Rc::clone(env.bind_queue);
-        let p = path_str.clone();
-        match bind.kind {
-            TwoWayBindKind::Value => {
-                bindings.push("bind:value".to_string());
-                if el.attrs.design.value.is_none() {
-                    tree.set_node_attr(node_id, "value", cur.to_display_string());
-                }
-                tree.set_on_input(node_id, move |next: String| {
-                    q.borrow_mut().push(PendingBindMutation {
-                        path: p.clone(),
-                        kind: "string",
-                        value: next,
-                    });
-                });
-            }
-            TwoWayBindKind::Checked => {
-                bindings.push("bind:checked".to_string());
-                tree.set_node_attr(
-                    node_id,
-                    "checked",
-                    if cur.as_bool() { "true" } else { "false" },
-                );
-                tree.set_on_change(node_id, move |next: String| {
-                    q.borrow_mut().push(PendingBindMutation {
-                        path: p.clone(),
-                        kind: "bool",
-                        value: next,
-                    });
-                });
-            }
-        }
+    let Expr::Path(parts) = expr else { return };
+    let (path, q) = (parts.join("."), Rc::clone(env.bind_queue));
+    let is_cb = attr == "checked"
+        && el.tag == "input"
+        && el
+            .attrs
+            .static_attrs
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("type") && v.eq_ignore_ascii_case("checkbox"));
+    if attr == "value" && matches!(el.tag.as_str(), "input" | "textarea" | "select") {
+        tree.set_on_input(node_id, move |value| {
+            q.borrow_mut().push(PendingBindMutation {
+                path: path.clone(),
+                kind: "string",
+                value,
+            });
+        });
+    } else if is_cb {
+        tree.set_on_change(node_id, move |value| {
+            q.borrow_mut().push(PendingBindMutation {
+                path: path.clone(),
+                kind: "bool",
+                value,
+            });
+        });
     }
 }
 
@@ -518,6 +538,7 @@ fn mount_children(
                     mount_children(env, tree, &slot_content.nodes, parent, slot_cursor)?;
                 } else if cursor.depth == 0
                     && let Some(pid) = parent
+                    && !button_has_intrinsic_content(cursor.frame)
                 {
                     let ph = tree.create_html_element(Some(pid), "span");
                     tree.set_element_classes(ph, &["krui-preview-slot-placeholder"]);
@@ -610,8 +631,15 @@ fn mount_component(
     if cursor.depth >= MAX_COMPONENT_DEPTH {
         return Ok(());
     }
+    let mut load_ctx = ComponentLoadCtx {
+        workspace_root: env.workspace_root,
+        vbufs: env.vbufs,
+        tracked_files: &mut env.tracked_files,
+        template_cache: &mut env.template_cache,
+        markup_sources: &mut env.markup_sources,
+    };
     let Some((parsed, rs_meta, htmlx_path, scope_tag)) = load_cached_component(
-        env,
+        &mut load_ctx,
         &caller_frame.file,
         &comp.kebab_tag,
         &caller_frame.rs_meta,
@@ -643,6 +671,8 @@ fn mount_component(
     for (k, v) in &comp.attrs.static_attrs {
         if k == "class" {
             external_classes.extend(v.split_whitespace().map(ToOwned::to_owned));
+        } else {
+            props.insert(k.replace('-', "_"), PreviewValue::Str(v.clone()));
         }
     }
     for (cls, expr) in &comp.attrs.class_toggles {
@@ -665,8 +695,11 @@ fn mount_component(
                     .map(ToOwned::to_owned),
             );
         } else {
-            props.insert(k.clone(), val);
+            props.insert(k.replace('-', "_"), val);
         }
+    }
+    for (k, raw) in &comp.attrs.design.prop_overrides {
+        props.insert(k.replace('-', "_"), parse_design_prop_value(raw));
     }
     seed_missing_defaults(&mut props, &rs_meta);
     derive_control_icon_props(&mut props);
@@ -705,87 +738,4 @@ fn mount_component(
     };
     let _ = mount_element(env, tree, &parsed.root, parent, next)?;
     Ok(())
-}
-
-fn seed_missing_defaults(props: &mut BTreeMap<String, PreviewValue>, rs_meta: &SiblingRsMeta) {
-    for (path, lit) in &rs_meta.scalar_defaults {
-        let val = match lit {
-            SeedLiteral::Bool(b) => PreviewValue::Bool(*b),
-            SeedLiteral::Int(i) => PreviewValue::Int(*i),
-            SeedLiteral::Float(f) => PreviewValue::Float(*f),
-            SeedLiteral::Str(s) => PreviewValue::Str(s.clone()),
-        };
-        let segs: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
-        let Some((first, rest)) = segs.split_first() else {
-            continue;
-        };
-        if rest.is_empty() {
-            props.entry((*first).to_string()).or_insert(val);
-            continue;
-        }
-        let mut cur = props
-            .entry((*first).to_string())
-            .or_insert_with(|| PreviewValue::Object(BTreeMap::new()));
-        for (idx, seg) in rest.iter().enumerate() {
-            let PreviewValue::Object(map) = cur else {
-                break;
-            };
-            if idx + 1 == rest.len() {
-                map.entry((*seg).to_string()).or_insert(val);
-                break;
-            }
-            cur = map
-                .entry((*seg).to_string())
-                .or_insert_with(|| PreviewValue::Object(BTreeMap::new()));
-        }
-    }
-}
-
-fn load_cached_component(
-    env: &mut MountEnv<'_>,
-    caller_file: &Path,
-    kebab_tag: &str,
-    caller_meta: &SiblingRsMeta,
-) -> Result<Option<CachedTemplate>, PreviewDiagnostic> {
-    let cache_key = format!("{}::{kebab_tag}", normalize_path_key(caller_file));
-    if let Some(cached) = env.template_cache.get(&cache_key) {
-        return Ok(Some(cached.clone()));
-    }
-    let Some(files) = resolve_component_template(
-        caller_file,
-        kebab_tag,
-        env.workspace_root,
-        caller_meta,
-        env.vbufs,
-    ) else {
-        return Ok(None);
-    };
-    env.tracked_files.insert(files.htmlx_path.clone());
-    if let Some(rs_p) = &files.rs_path {
-        env.tracked_files.insert(rs_p.clone());
-    }
-    let file_str = files.htmlx_path.to_string_lossy().to_string();
-    let src =
-        read_with_virtual(&files.htmlx_path, env.vbufs).map_err(|message| PreviewDiagnostic {
-            file: file_str.clone(),
-            line: 1,
-            column: 1,
-            message,
-        })?;
-    let parsed = parse_htmlx_standalone(&src).map_err(|err| PreviewDiagnostic {
-        file: file_str,
-        line: err.span.line,
-        column: err.span.column,
-        message: err.message,
-    })?;
-    let rs_meta = files
-        .rs_path
-        .as_deref()
-        .and_then(|p| read_with_virtual(p, env.vbufs).ok())
-        .map(|s| parse_sibling_rs_meta(&s))
-        .unwrap_or_default();
-    record_markup_hash(&mut env.markup_sources, &files.htmlx_path, &src);
-    let entry = (parsed, rs_meta, files.htmlx_path, files.scope_tag);
-    env.template_cache.insert(cache_key, entry.clone());
-    Ok(Some(entry))
 }

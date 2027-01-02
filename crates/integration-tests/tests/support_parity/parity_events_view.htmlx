@@ -1,18 +1,18 @@
-<main class="parity-root" @keydown="on_root_key($value)">
-  <div class="key-box" tabindex="0" @keydown="on_child_key($value)" @focus="on_div_focus" @blur="on_div_blur">key</div>
-  <div class="neg-tab" tabindex="-1" @focus="on_neg_focus">neg</div>
-  <div class="bubble-parent" @click="on_parent_click">
-    <button type="button" class="bubble-btn" @click="on_child_click">bubble</button>
+<main class="parity-root" @keydown={on_root_key}>
+  <div class="key-box" tabindex="0" @keydown={on_child_key} @focus={on_div_focus} @blur={on_div_blur}>key</div>
+  <div class="neg-tab" tabindex="-1" @focus={on_neg_focus}>neg</div>
+  <div class="bubble-parent" @click={on_parent_click}>
+    <button type="button" class="bubble-btn" @click={on_child_click}>bubble</button>
   </div>
-  <div class="stop-parent" @click="on_stop_parent_click">
-    <button type="button" class="stop-btn" @click.stop="on_stop_click">stop</button>
+  <div class="stop-parent" @click={on_stop_parent_click}>
+    <button type="button" class="stop-btn" @click.stop={on_stop_click}>stop</button>
   </div>
-  <button type="button" class="once-btn" :disabled="once_disabled" @click="on_once_click">once</button>
-  <form class="parity-form" @submit="on_form_submit" @reset="on_form_reset">
-    <input class="text-in" type="text" :value="text_val" @input="on_text_input($value)" @change="on_text_change($value)" />
-    <input class="reject-in" type="text" :value="reject_val" @input="on_reject_input($value)" />
-    <input class="check-in" type="checkbox" :checked="check_val" @input="on_check_input($value)" @change="on_check_change($value)" />
-    <input class="range-in" type="range" min="0" max="10" step="1" :value="range_val" @input="on_range_input($value)" @change="on_range_change($value)" />
+  <button type="button" class="once-btn" disabled={once_disabled} @click={on_once_click}>once</button>
+  <form class="parity-form" @submit={on_form_submit} @reset={on_form_reset}>
+    <input class="text-in" type="text" value={text_val} @input={on_text_input} @change={on_text_change} />
+    <input class="reject-in" type="text" value={reject_val} @input={on_reject_input} />
+    <input class="check-in" type="checkbox" checked={check_val} @input={on_check_input} @change={on_check_change} />
+    <input class="range-in" type="range" min="0" max="10" step="1" value={range_val} @input={on_range_input} @change={on_range_change} />
   </form>
-  <output class="log-out">{{ log_text }}</output>
+  <output class="log-out">{log_text}</output>
 </main>

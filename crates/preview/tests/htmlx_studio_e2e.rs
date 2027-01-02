@@ -69,9 +69,9 @@ fn design_attrs_css_hot_patch_source_sync_and_error_recovery() {
     .expect("write css");
     let htmlx = r#"<div class="card">
   <span d:text="한글 디자인 미리보기">런타임 기본값</span>
-  <input type="text" d:value="초기값" bind:value="text" />
-  <template if="flag" d:if="true"><button type="button" @click="on_save">저장</button></template>
-  <template each="item in items" key="item.id" d:count="4"><div class="row">{{ item.label }}</div></template>
+  <input type="text" d:value="초기값" value={text} />
+  <template if={flag} d:if="true"><button type="button" @click={on_save}>저장</button></template>
+  <template each={item in items} key={item.id} d:count="4"><div class="row">{item.label}</div></template>
 </div>"#;
     fs::write(&htmlx_path, htmlx).expect("write htmlx");
 
@@ -570,7 +570,7 @@ fn failed_switch_target_preserves_selection_and_recovers_on_reload() -> Result<(
         "#[derive(View)]\npub struct GoodView {\n    title: String,\n}\nimpl Default for GoodView {\n    fn default() -> Self {\n        Self {\n            title: \"Good\".to_string(),\n        }\n    }\n}\n",
     )
     .map_err(|e| format!("write good.rs: {e}"))?;
-    fs::write(&good_htmlx, r#"<div class="box">{{ title }}</div>"#)
+    fs::write(&good_htmlx, r#"<div class="box">{title}</div>"#)
         .map_err(|e| format!("write good.htmlx: {e}"))?;
     fs::write(
         &broken_rs,
@@ -615,7 +615,7 @@ fn failed_switch_target_preserves_selection_and_recovers_on_reload() -> Result<(
 
     vbufs.insert(
         normalize_path_key(&broken_htmlx),
-        r#"<div class="fixed">{{ title }}</div>"#.to_string(),
+        r#"<div class="fixed">{title}</div>"#.to_string(),
     );
     assert_eq!(session.reload(&vbufs), ReloadOutcome::Remounted);
     assert!(session.active_diagnostic().is_none());
@@ -673,4 +673,120 @@ fn select_node_rect(
         .selected
         .map(|s| s.box_model.border_rect)
         .ok_or_else(|| format!("node `{path_key}` not found in snapshot"))
+}
+
+#[test]
+fn component_workbench_fit_matrix_context_and_usage_snippet() -> Result<(), String> {
+    let root = repo_root();
+    let vbufs = VirtualBufferMap::new();
+    let btn_path = root.join("crates/controls/src/standard/button.htmlx");
+    let mut session = StudioSession::start(
+        &btn_path,
+        ArtboardPreset::Desktop1280x800,
+        PreviewThemeChoice::Auto,
+        &vbufs,
+    )
+    .map_err(|d| format!("button start failed: {d:?}"))?;
+    let snap = session.snapshot();
+    assert!(snap.workbench.is_standalone);
+    assert_eq!(snap.workbench.mode, "fit");
+    assert!(
+        snap.width < 1280 && snap.height < 800,
+        "expected snug Fit, got {}x{}",
+        snap.width,
+        snap.height
+    );
+    assert!(snap.workbench.usage_snippet.starts_with("<ui-button"));
+    let u = &snap.workbench.usage_snippet;
+    assert!(
+        !u.contains("icon=\"Icon\"") && !u.contains("disabled="),
+        "usage={u}"
+    );
+    assert!(
+        snap.fields
+            .iter()
+            .any(|f| f.name == "icon" && f.value.is_empty()),
+        "fields={:?}",
+        snap.fields
+    );
+    assert!(
+        snap.fields
+            .iter()
+            .any(|f| f.name == "variant" && !f.options.is_empty()),
+        "fields={:?}",
+        snap.fields
+    );
+
+    assert!(session.apply_command(
+        StudioCommand::SetWorkbenchMode {
+            mode: "matrix".to_string()
+        },
+        &vbufs
+    ));
+    assert!(session.apply_command(StudioCommand::SetMatrixThemeSplit { enabled: true }, &vbufs));
+    let m_snap = session.snapshot();
+    assert_eq!(m_snap.workbench.mode, "matrix");
+    assert!(m_snap.workbench.theme_split && session.node_count() > 6);
+    let scene = session.build_paint_scene(0);
+    let svg_batches = scene
+        .primitives
+        .iter()
+        .filter(|p| matches!(p, krui_scene::DrawPrimitive::CanvasBatch { commands, .. } if !commands.is_empty()))
+        .count();
+    assert!(
+        svg_batches >= 4,
+        "expected >=4 decoded SVG icon batches, got {svg_batches}"
+    );
+
+    assert_matrix_persistence_and_host_allowlist(&mut session, &vbufs);
+
+    assert!(session.apply_command(
+        StudioCommand::SetWorkbenchMode {
+            mode: "card".to_string()
+        },
+        &vbufs
+    ));
+    assert_eq!(session.snapshot().workbench.mode, "card");
+
+    if let Some(first_host) = snap.workbench.hosts.first() {
+        assert!(session.apply_command(
+            StudioCommand::SetHostPreview {
+                file: Some(first_host.file.clone())
+            },
+            &vbufs,
+        ));
+        assert_eq!(session.snapshot().workbench.mode, "host");
+    }
+    Ok(())
+}
+
+fn assert_matrix_persistence_and_host_allowlist(
+    session: &mut StudioSession,
+    vbufs: &VirtualBufferMap,
+) {
+    assert!(session.apply_command(
+        StudioCommand::SetTheme {
+            slug: "tailwind".to_string()
+        },
+        vbufs
+    ));
+    assert_eq!(session.snapshot().workbench.mode, "matrix");
+    assert!(session.apply_command(
+        StudioCommand::MutateField {
+            path: "label".to_string(),
+            kind: "string".to_string(),
+            value: "Save".to_string(),
+        },
+        vbufs
+    ));
+    assert_eq!(session.snapshot().workbench.mode, "matrix");
+    assert!(session.apply_command(StudioCommand::ResetState, vbufs));
+    assert_eq!(session.snapshot().workbench.mode, "matrix");
+    assert!(!session.apply_command(
+        StudioCommand::SetHostPreview {
+            file: Some("C:\\Windows\\win.ini".to_string())
+        },
+        vbufs,
+    ));
+    assert_eq!(session.snapshot().workbench.mode, "matrix");
 }

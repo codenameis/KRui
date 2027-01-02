@@ -5,7 +5,7 @@ use proc_macro2::Span;
 
 pub(crate) use krui_htmlx_parser::{
     BinOp, ComponentIr, ElementIr, EventArg, EventBinding, Expr, FieldValidator, ParsedTemplate,
-    TemplateNode, TextPart, TwoWayBindKind, is_standard_html_tag, is_valid_custom_tag,
+    TemplateNode, TextPart, is_standard_html_tag, is_valid_custom_tag,
 };
 
 struct SpecValidator<'a> {
@@ -34,34 +34,13 @@ impl FieldValidator for SpecValidator<'_> {
     fn validate_node_ref(&self, name: &str) -> Result<(), String> {
         let Some(field) = self.spec.find_field(name) else {
             return Err(format!(
-                "unknown field `{name}` in `ref=\"{name}\"` for `{}`",
+                "unknown field `{name}` in `ref={{{name}}}` for `{}`",
                 self.spec.ident
             ));
         };
         if !matches!(field.role, FieldRole::NodeRef) {
             return Err(format!(
-                "`ref=\"{name}\"` requires `{name}` to have type `NodeRef`"
-            ));
-        }
-        Ok(())
-    }
-
-    fn validate_bind_root(&self, bind_prop: &str, root: &str) -> Result<(), String> {
-        let Some(field) = self.spec.find_field(root) else {
-            return Err(format!("unknown field `{root}` in `bind:{bind_prop}`"));
-        };
-        if !matches!(field.role, FieldRole::Local) {
-            let role_name = match field.role {
-                FieldRole::Prop { .. } => "Prop",
-                FieldRole::Emit { .. } => "Emit",
-                FieldRole::Use { .. } => "Use",
-                FieldRole::Job { .. } => "Job",
-                FieldRole::NodeRef => "NodeRef",
-                FieldRole::StylesheetSlot => "StylesheetSlot",
-                FieldRole::Local => "Local",
-            };
-            return Err(format!(
-                "`bind:{bind_prop}` target `{root}` must be a local field, not `{role_name}`"
+                "`ref={{{name}}}` requires `{name}` to have type `NodeRef`"
             ));
         }
         Ok(())

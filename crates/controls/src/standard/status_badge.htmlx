@@ -1,12 +1,12 @@
 <span
   class="ui-badge"
-  :class.ui-badge-numeric="kind == 'numeric'"
-  :class.ui-badge-status="kind == 'status'"
-  :class.ui-badge-dot="kind == 'dot'"
-  :class.is-info="tone == 'info'"
-  :class.is-success="tone == 'success'"
-  :class.is-warning="tone == 'warning'"
-  :class.is-error="tone == 'error'"
+  class.ui-badge-numeric={kind == "numeric"}
+  class.ui-badge-status={kind == "status"}
+  class.ui-badge-dot={kind == "dot"}
+  class.is-info={tone == "info"}
+  class.is-success={tone == "success"}
+  class.is-warning={tone == "warning"}
+  class.is-error={tone == "error"}
 >
-  <template if="kind != 'dot'">{{ text }}</template>
+  <template if={kind != "dot"}>{text}</template>
 </span>

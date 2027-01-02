@@ -2,7 +2,7 @@
   <div class="tw-feed-row">
     <div class="tw-feed-rail"><span class="tw-feed-node is-indigo"></span><span class="tw-feed-line"></span></div>
     <div class="tw-feed-body">
-      <span class="tw-feed-title">{{ latest_event }}</span>
+      <span class="tw-feed-title">{latest_event}</span>
       <span class="tw-feed-time">Just now</span>
     </div>
   </div>

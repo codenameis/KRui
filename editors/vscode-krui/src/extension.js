@@ -281,7 +281,7 @@ function activate(context) {
     buildCliCommand,
     findWorkspaceRoot,
   });
-  const deps = { context, diagnostics, lspDiagnostics, output, highlighter, selectionDispatcher };
+  const deps = { context, diagnostics, lspDiagnostics, output, highlighter, selectionDispatcher, lspClient };
   context.subscriptions.push(diagnostics, lspDiagnostics, output, highlighter, selectionDispatcher, lspClient);
 
   const openCmd = vscode.commands.registerCommand("krui.openLivePreview", (uriArg) => {
@@ -323,7 +323,34 @@ function activate(context) {
     vscode.window.setStatusBarMessage("KRui Language Server restarted", 2500);
   });
 
-  context.subscriptions.push(openCmd, toggleAutoCmd, restartLspCmd);
+  const insertWidgetCmd = vscode.commands.registerCommand("krui.insertWidget", async () => {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed || ed.document.uri.scheme !== "file" || !lspClient) {
+      vscode.window.showWarningMessage("Open an .htmlx file with KRui LSP active to insert a widget.");
+      return;
+    }
+    const items = await lspClient.fetchWidgetCatalog(ed.document.fileName);
+    if (!Array.isArray(items) || items.length === 0) {
+      vscode.window.showInformationMessage("No KRui widgets found in workspace catalog.");
+      return;
+    }
+    const picks = items.map((w) => ({
+      label: `<${w.tag}>`,
+      description: `${w.structName} · ${w.group}`,
+      detail: (w.props || []).map((p) => (p.staticStr ? `${p.name}="..."` : `${p.name}={...}`)).join("  "),
+      scaffold: w.scaffold || `<${w.tag} />`,
+    }));
+    const chosen = await vscode.window.showQuickPick(picks, {
+      placeHolder: "Select a KRui widget to insert",
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (chosen) {
+      await ed.insertSnippet(new vscode.SnippetString(chosen.scaffold));
+    }
+  });
+
+  context.subscriptions.push(openCmd, toggleAutoCmd, restartLspCmd, insertWidgetCmd);
   registerEditorSubscriptions(deps, echoGuard);
 
   const initialEditor = vscode.window.activeTextEditor;
@@ -632,6 +659,7 @@ function createPreviewSession(
 function buildSessionContext(deps, workspaceRoot, targetPath, defaultTheme, child) {
   const { panel, diagnostics, output, highlighter, selectionDispatcher } = deps;
   const ctx = {
+    deps,
     panel,
     diagnostics,
     output,
@@ -688,6 +716,17 @@ function buildSessionContext(deps, workspaceRoot, targetPath, defaultTheme, chil
       }
       ctx.sendPacket(OP.SWITCH_TARGET, encodeSwitchTargetPayload(newTargetPath));
       ctx.postTargetState();
+      const savedMode =
+        ctx.deps &&
+        ctx.deps.context &&
+        ctx.deps.context.workspaceState &&
+        ctx.deps.context.workspaceState.get(`krui.wbMode.${normalizeFsPath(newTargetPath)}`);
+      if (typeof savedMode === "string" && savedMode) {
+        ctx.sendPacket(
+          OP.STUDIO_JSON,
+          Buffer.from(JSON.stringify({ cmd: "setWorkbenchMode", mode: savedMode }), "utf8")
+        );
+      }
       if (cursorPos) {
         ctx.sendSelectAtSource(newTargetPath, cursorPos.line, cursorPos.column);
       }
@@ -724,6 +763,17 @@ function attachWebviewBridge(ctx) {
       }
       ctx.pendingToWebview = [];
       ctx.postTargetState();
+      const savedMode =
+        ctx.deps &&
+        ctx.deps.context &&
+        ctx.deps.context.workspaceState &&
+        ctx.deps.context.workspaceState.get(`krui.wbMode.${normalizeFsPath(ctx.targetPath)}`);
+      if (typeof savedMode === "string" && savedMode) {
+        ctx.sendPacket(
+          OP.STUDIO_JSON,
+          Buffer.from(JSON.stringify({ cmd: "setWorkbenchMode", mode: savedMode }), "utf8")
+        );
+      }
       return;
     }
     if (msg.type === "setPinned") {
@@ -752,6 +802,44 @@ function attachWebviewBridge(ctx) {
         msg.preserveFocus !== false
       );
       return;
+    }
+    if (msg.type === "copyUsage" && typeof msg.text === "string") {
+      vscode.env.clipboard.writeText(msg.text).then(() => {
+        vscode.window.setStatusBarMessage("Copied widget usage snippet", 2000);
+      });
+      return;
+    }
+    if (msg.type === "insertSnippet" && typeof msg.text === "string") {
+      const ed = vscode.window.visibleTextEditors.find(
+        (e) => e.document && e.document.fileName.toLowerCase().endsWith(".htmlx")
+      );
+      if (ed) {
+        ed.insertSnippet(new vscode.SnippetString(msg.text));
+      } else {
+        vscode.env.clipboard.writeText(msg.text);
+        vscode.window.setStatusBarMessage("No .htmlx editor visible; copied snippet instead", 2500);
+      }
+      return;
+    }
+    if (msg.type === "previewFile" && typeof msg.file === "string" && msg.file) {
+      openOrSwitchForTarget(ctx.deps, msg.file, null, { explicit: true, preserveFocus: true });
+      return;
+    }
+    if (msg.type === "requestWidgetCatalog" && ctx.deps && ctx.deps.lspClient) {
+      ctx.deps.lspClient.fetchWidgetCatalog(ctx.targetPath).then((items) => {
+        ctx.panel.webview.postMessage({ type: "widgetCatalog", items });
+      });
+      return;
+    }
+    if (
+      msg.type === "studioCmd" &&
+      msg.payload &&
+      msg.payload.cmd === "setWorkbenchMode" &&
+      ctx.deps &&
+      ctx.deps.context &&
+      ctx.deps.context.workspaceState
+    ) {
+      ctx.deps.context.workspaceState.update(`krui.wbMode.${normalizeFsPath(ctx.targetPath)}`, msg.payload.mode);
     }
     forwardWebviewCommand(msg, ctx.sendPacket);
   });

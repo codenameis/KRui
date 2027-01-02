@@ -50,15 +50,15 @@ pub use ui_macros::{View, Widget};
 pub mod __private {
     pub use crate::bridge::{CompletedJob, ComponentId};
     pub use crate::component::{
-        __assign_bind_checked, __assign_bind_value, __bind_checked_bool, __bind_value_str,
-        __port_token, ComponentInstance, IntoHtmlAttr, PortAccessToken, RootViewHasNoEmit,
-        SlotAnchor, StaticElSpec, ViewRoot, WidgetNode, assert_widget_node, merge_class_lists,
-        mount_component_classes, mount_static_el, push_dyn_classes, sync_attr, sync_bind_checked,
-        sync_bind_value, sync_classes_with, sync_css_var, sync_disabled, sync_element_classes,
-        sync_root_external_classes, sync_text,
+        __port_token, AutoBindCheckedSlot, AutoBindFallback, AutoBindValueSlot, ComponentInstance,
+        IntoHtmlAttr, KeyStringEvent, OneArgEvent, PortAccessToken, RootViewHasNoEmit, SlotAnchor,
+        StaticElSpec, UiEventDispatch, ViewRoot, WidgetNode, ZeroArgEvent, assert_widget_node,
+        dispatch_event_handler, merge_class_lists, mount_component_classes, mount_static_el,
+        push_dyn_classes, sync_attr, sync_bind_checked, sync_bind_value, sync_classes_with,
+        sync_css_var, sync_disabled, sync_element_classes, sync_root_external_classes, sync_text,
     };
     pub use crate::keyed_list::{AnyListKey, KeyedListEntry, KeyedListOps, KeyedListState};
-    pub use crate::ports::{Emit, Job, Prop, Provide, Use};
+    pub use crate::ports::{Emit, Job, Prop, Provide, StaticStrPropTarget, Use};
     pub use crate::runtime::__record_turn_diff_visit;
     pub use crate::runtime_handle::RuntimeHandle;
     pub use krui_ui_types::{

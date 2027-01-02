@@ -1,11 +1,11 @@
 <button
   type="button"
   class="chip"
-  :class.is-visited="click_count > 0"
-  @click="on_click"
+  class.is-visited={click_count > 0}
+  @click={on_click}
 >
-  <span class="chip-title" d:text="샘플 컨트롤 #1">{{ title }}</span>
-  <template if="click_count > 0">
-    <small class="chip-badge">{{ click_count }}회 클릭</small>
+  <span class="chip-title" d:text="샘플 컨트롤 #1">{title}</span>
+  <template if={click_count > 0}>
+    <small class="chip-badge">{click_count}회 클릭</small>
   </template>
 </button>

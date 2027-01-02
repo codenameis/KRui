@@ -1,34 +1,34 @@
 <div class="m3e-chip-row">
-  <button type="button" class="m3e-chip m3e-chip-assist" @click="on_assist">
+  <button type="button" class="m3e-chip m3e-chip-assist" @click={on_assist}>
     <span>+ Assist: Add Event</span>
   </button>
   <button
     type="button"
     class="m3e-chip m3e-chip-filter"
-    :class.is-selected="filter_mask == 1 || filter_mask == 3"
-    @click="on_filter_0"
+    class.is-selected={filter_mask == 1 || filter_mask == 3}
+    @click={on_filter_0}
   >
     <span>Filter: Design</span>
   </button>
   <button
     type="button"
     class="m3e-chip m3e-chip-filter"
-    :class.is-selected="filter_mask == 2 || filter_mask == 3"
-    @click="on_filter_1"
+    class.is-selected={filter_mask == 2 || filter_mask == 3}
+    @click={on_filter_1}
   >
     <span>Filter: Native</span>
   </button>
-  <template if="has_input_chip">
-    <button type="button" class="m3e-chip m3e-chip-input" @click="on_input_chip">
+  <template if={has_input_chip}>
+    <button type="button" class="m3e-chip m3e-chip-input" @click={on_input_chip}>
       <span>Input: KRui ×</span>
     </button>
   </template>
   <template else>
-    <button type="button" class="m3e-chip m3e-chip-suggestion" @click="on_input_chip">
+    <button type="button" class="m3e-chip m3e-chip-suggestion" @click={on_input_chip}>
       <span>+ Restore Chip</span>
     </button>
   </template>
-  <button type="button" class="m3e-chip m3e-chip-suggestion" @click="on_suggest">
+  <button type="button" class="m3e-chip m3e-chip-suggestion" @click={on_suggest}>
     <span>Suggestion: Morph</span>
   </button>
 </div>

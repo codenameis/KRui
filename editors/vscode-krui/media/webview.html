@@ -51,7 +51,7 @@
         <option value="auto">Auto</option>
         <option value="material3-expressive">Material 3</option>
         <option value="tailwind">Tailwind</option>
-        <option value="liquid-glass">Liquid Glass</option>
+        <option value="liquid-glass">Glassmorphism</option>
         <option value="none">None</option>
       </select>
     </span>
@@ -85,6 +85,28 @@
 
   <div id="banner-error" title="Click to jump to error line in source"></div>
 
+  <div id="component-workbench-bar" class="wb-bar" hidden>
+    <span id="wb-tag-label" class="pill">--</span>
+    <span id="wb-size-label" class="wb-meta">--</span>
+    <span class="toolbar-group" role="group" aria-label="Workbench Mode">
+      <button class="tool-btn wb-mode-btn" data-mode="fit" type="button">Fit</button>
+      <button class="tool-btn wb-mode-btn" data-mode="matrix" type="button">Matrix</button>
+      <button class="tool-btn wb-mode-btn" data-mode="card" type="button">Card</button>
+      <button class="tool-btn wb-mode-btn" data-mode="form" type="button">Form</button>
+      <button class="tool-btn wb-mode-btn" data-mode="toolbar" type="button">Toolbar</button>
+      <button class="tool-btn wb-mode-btn" data-mode="host" type="button">In Host</button>
+    </span>
+    <span class="toolbar-group" role="group" aria-label="Container Width">
+      <button class="tool-btn wb-width-btn" data-width="" type="button">Hug</button>
+      <button class="tool-btn wb-width-btn" data-width="280" type="button">280</button>
+      <button class="tool-btn wb-width-btn" data-width="360" type="button">360</button>
+      <button class="tool-btn wb-width-btn" data-width="480" type="button">480</button>
+      <button class="tool-btn wb-width-btn" data-width="640" type="button">640</button>
+    </span>
+    <button id="wb-split-btn" class="tool-btn" type="button" title="Compare Light and Dark side-by-side">Light/Dark</button>
+    <select id="wb-host-select" title="Preview inside real caller page" hidden></select>
+  </div>
+
   <div id="workspace">
     <main id="stage" tabindex="0">
       <div id="artboard-frame">
@@ -111,6 +133,7 @@
       <div class="studio-tabs">
         <button id="tab-inspector" class="studio-tab active" type="button">Inspector</button>
         <button id="tab-state" class="studio-tab" type="button">State</button>
+        <button id="tab-widgets" class="studio-tab" type="button">Widgets</button>
         <span id="studio-meta" class="studio-meta">--</span>
       </div>
 
@@ -124,10 +147,24 @@
       </section>
 
       <section id="pane-state" class="studio-pane">
+        <div class="usage-bar">
+          <code id="wb-usage-code" class="usage-code">--</code>
+          <div class="toolbar-group">
+            <button id="btn-copy-usage" class="tool-btn" type="button">Copy</button>
+            <button id="btn-insert-usage" class="tool-btn" type="button">Insert</button>
+            <button id="btn-reset-state" class="tool-btn" type="button">Reset</button>
+          </div>
+        </div>
         <div class="studio-section-title">Reactive Fields</div>
         <div id="studio-fields-list" class="studio-list"></div>
         <div class="studio-section-title">Actions</div>
         <div id="studio-actions-list" class="studio-actions"></div>
+      </section>
+
+      <section id="pane-widgets" class="studio-pane">
+        <input id="widget-search" class="field-input" type="search" placeholder="Filter widgets (e.g. button, slider)..." />
+        <div id="widget-groups" class="option-pills"></div>
+        <div id="widget-catalog-list" class="studio-list"></div>
       </section>
     </aside>
   </div>

@@ -1,18 +1,18 @@
 <dl class="ui-dl">
   <div class="ui-dl-row">
-    <dt class="ui-dl-term">{{ k1 }}</dt>
-    <dd class="ui-dl-desc">{{ v1 }}</dd>
+    <dt class="ui-dl-term">{k1}</dt>
+    <dd class="ui-dl-desc">{v1}</dd>
   </div>
   <div class="ui-dl-row">
-    <dt class="ui-dl-term">{{ k2 }}</dt>
-    <dd class="ui-dl-desc">{{ v2 }}</dd>
+    <dt class="ui-dl-term">{k2}</dt>
+    <dd class="ui-dl-desc">{v2}</dd>
   </div>
   <div class="ui-dl-row">
-    <dt class="ui-dl-term">{{ k3 }}</dt>
-    <dd class="ui-dl-desc">{{ v3 }}</dd>
+    <dt class="ui-dl-term">{k3}</dt>
+    <dd class="ui-dl-desc">{v3}</dd>
   </div>
   <div class="ui-dl-row">
-    <dt class="ui-dl-term">{{ k4 }}</dt>
-    <dd class="ui-dl-desc">{{ v4 }}</dd>
+    <dt class="ui-dl-term">{k4}</dt>
+    <dd class="ui-dl-desc">{v4}</dd>
   </div>
 </dl>

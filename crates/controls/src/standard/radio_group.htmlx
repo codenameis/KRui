@@ -1,14 +1,14 @@
 <div class="ui-radio-group" role="radiogroup">
-  <button type="button" class="ui-radio-row" :class.is-checked="selected == 0" @click="pick_0">
+  <button type="button" class="ui-radio-row" class.is-checked={selected == 0} @click={pick_0}>
     <span class="ui-radio-outer"><span class="ui-radio-dot"></span></span>
-    <span class="ui-radio-label">{{ first }}</span>
+    <span class="ui-radio-label">{first}</span>
   </button>
-  <button type="button" class="ui-radio-row" :class.is-checked="selected == 1" @click="pick_1">
+  <button type="button" class="ui-radio-row" class.is-checked={selected == 1} @click={pick_1}>
     <span class="ui-radio-outer"><span class="ui-radio-dot"></span></span>
-    <span class="ui-radio-label">{{ second }}</span>
+    <span class="ui-radio-label">{second}</span>
   </button>
-  <button type="button" class="ui-radio-row" :class.is-checked="selected == 2" @click="pick_2">
+  <button type="button" class="ui-radio-row" class.is-checked={selected == 2} @click={pick_2}>
     <span class="ui-radio-outer"><span class="ui-radio-dot"></span></span>
-    <span class="ui-radio-label">{{ third }}</span>
+    <span class="ui-radio-label">{third}</span>
   </button>
 </div>

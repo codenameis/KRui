@@ -1,24 +1,24 @@
 <div
   class="ui-list"
-  :class.ui-list-standard="variant == 'standard'"
-  :class.ui-list-interactive="variant == 'interactive'"
-  :class.ui-list-segmented="variant == 'segmented'"
+  class.ui-list-standard={variant == "standard"}
+  class.ui-list-interactive={variant == "interactive"}
+  class.ui-list-segmented={variant == "segmented"}
 >
-  <button type="button" class="ui-list-row" :class.is-active="selected == 0" @click="pick_0">
+  <button type="button" class="ui-list-row" class.is-active={selected == 0} @click={pick_0}>
     <div class="ui-list-text">
       <span class="ui-list-title">Design Tokens</span>
       <span class="ui-list-sub">Color, spacing, radius and elevation scales</span>
     </div>
     <span class="ui-list-meta">v4</span>
   </button>
-  <button type="button" class="ui-list-row" :class.is-active="selected == 1" @click="pick_1">
+  <button type="button" class="ui-list-row" class.is-active={selected == 1} @click={pick_1}>
     <div class="ui-list-text">
       <span class="ui-list-title">Retained Tree Bridge</span>
       <span class="ui-list-sub">Desktop wgpu/TinySkia and WebAssembly DOM</span>
     </div>
     <span class="ui-list-meta">Core</span>
   </button>
-  <button type="button" class="ui-list-row" :class.is-active="selected == 2" @click="pick_2">
+  <button type="button" class="ui-list-row" class.is-active={selected == 2} @click={pick_2}>
     <div class="ui-list-text">
       <span class="ui-list-title">IME Input Pipeline</span>
       <span class="ui-list-sub">Hangul 2-Bulsik composition and focus lock</span>

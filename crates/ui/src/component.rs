@@ -48,62 +48,6 @@ pub const fn __port_token() -> PortAccessToken {
     PortAccessToken(())
 }
 
-/// Strictly restricts `.htmlx` `bind:value` to `String` fields without `#[allow(clippy::ptr_arg)]`.
-#[doc(hidden)]
-pub trait BindValueField {
-    fn as_bind_value(&self) -> &str;
-}
-
-impl BindValueField for String {
-    #[inline]
-    fn as_bind_value(&self) -> &str {
-        self.as_str()
-    }
-}
-
-/// Strictly restricts `.htmlx` `bind:checked` to `bool` fields.
-#[doc(hidden)]
-pub trait BindCheckedField {
-    fn as_bind_checked(&self) -> bool;
-}
-
-impl BindCheckedField for bool {
-    #[inline]
-    fn as_bind_checked(&self) -> bool {
-        *self
-    }
-}
-
-/// Borrows a `String` field for `.htmlx` `bind:value` reconciliation.
-#[doc(hidden)]
-#[inline]
-#[must_use]
-pub fn __bind_value_str<T: BindValueField>(value: &T) -> &str {
-    value.as_bind_value()
-}
-
-/// Assigns an incoming DOM input value back into a bound `String` field.
-#[doc(hidden)]
-#[inline]
-pub fn __assign_bind_value(slot: &mut String, next: String) {
-    *slot = next;
-}
-
-/// Reads a `bool` field for `.htmlx` `bind:checked` reconciliation.
-#[doc(hidden)]
-#[inline]
-#[must_use]
-pub fn __bind_checked_bool<T: BindCheckedField>(checked: &T) -> bool {
-    checked.as_bind_checked()
-}
-
-/// Assigns an incoming DOM checkbox toggle payload (`"true"` / `"false"`) into a bound `bool`.
-#[doc(hidden)]
-#[inline]
-pub fn __assign_bind_checked(slot: &mut bool, raw: &str) {
-    *slot = raw == "true";
-}
-
 /// Converts a bound `.htmlx` attribute value into `Some(value)` (set) or `None` (remove).
 pub trait IntoHtmlAttr {
     fn to_html_attr(&self) -> Option<std::borrow::Cow<'_, str>>;
@@ -405,7 +349,7 @@ pub fn sync_css_var(
     }
 }
 
-/// Out-of-line two-way `bind:value` reconciliation helper avoiding allocation when unchanged.
+/// Out-of-line two-way `value={...}` reconciliation helper avoiding allocation when unchanged.
 #[doc(hidden)]
 #[inline(never)]
 pub fn sync_bind_value(
@@ -420,7 +364,7 @@ pub fn sync_bind_value(
     }
 }
 
-/// Out-of-line two-way `bind:checked` reconciliation helper.
+/// Out-of-line two-way `checked={...}` reconciliation helper.
 #[doc(hidden)]
 #[inline(never)]
 pub fn sync_bind_checked(
@@ -502,6 +446,108 @@ pub fn sync_classes_with(
         replace_class_cache(cache, &next);
     }
 }
+
+/// Marker for zero-argument event handlers (`fn(&mut self)`).
+#[doc(hidden)]
+pub struct ZeroArgEvent;
+
+/// Marker for single-payload event handlers (`fn(&mut self, Payload)`).
+#[doc(hidden)]
+pub struct OneArgEvent;
+
+/// Marker for key event handlers accepting the key name as `String` (`fn(&mut self, String)`).
+#[doc(hidden)]
+pub struct KeyStringEvent;
+
+/// Zero-cost event handler auto-dispatch matching `fn(&mut self)`, `fn(&mut self, Payload)`,
+/// and (for `KeyEvent`) `fn(&mut self, String)` without `$value` / `$event` annotations.
+#[doc(hidden)]
+pub trait UiEventDispatch<C, P, Marker> {
+    fn call(self, comp: &mut C, payload: P);
+}
+
+impl<C, P, F: FnOnce(&mut C)> UiEventDispatch<C, P, ZeroArgEvent> for F {
+    #[inline]
+    fn call(self, comp: &mut C, _payload: P) {
+        self(comp);
+    }
+}
+
+impl<C, P, F: FnOnce(&mut C, P)> UiEventDispatch<C, P, OneArgEvent> for F {
+    #[inline]
+    fn call(self, comp: &mut C, payload: P) {
+        self(comp, payload);
+    }
+}
+
+impl<C, F: FnOnce(&mut C, String)> UiEventDispatch<C, krui_ui_types::KeyEvent, KeyStringEvent>
+    for F
+{
+    #[inline]
+    fn call(self, comp: &mut C, payload: krui_ui_types::KeyEvent) {
+        self(comp, payload.key);
+    }
+}
+
+/// Dispatches an event payload to a component handler via [`UiEventDispatch`].
+#[doc(hidden)]
+#[inline]
+pub fn dispatch_event_handler<C, P, M, F: UiEventDispatch<C, P, M>>(
+    comp: &mut C,
+    payload: P,
+    handler: F,
+) {
+    handler.call(comp, payload);
+}
+
+/// Fallback trait for inherent-vs-trait auto two-way binding on native `<input>` / `<textarea>`.
+#[doc(hidden)]
+pub trait AutoBindFallback {
+    #[inline]
+    fn __assign_input(&mut self, _next: String) -> bool {
+        false
+    }
+
+    #[inline]
+    fn __assign_checked(&mut self, _raw: &str) -> bool {
+        false
+    }
+}
+
+/// Slot wrapper enabling automatic two-way sync on `<input value={field}>` when `field: String`.
+#[doc(hidden)]
+pub struct AutoBindValueSlot<'a, T>(pub &'a mut T);
+
+impl AutoBindValueSlot<'_, String> {
+    #[inline]
+    pub fn __assign_input(&mut self, next: String) -> bool {
+        if *self.0 == next {
+            return false;
+        }
+        *self.0 = next;
+        true
+    }
+}
+
+impl<T> AutoBindFallback for AutoBindValueSlot<'_, T> {}
+
+/// Slot wrapper enabling automatic two-way sync on `<input type="checkbox" checked={field}>` when `field: bool`.
+#[doc(hidden)]
+pub struct AutoBindCheckedSlot<'a, T>(pub &'a mut T);
+
+impl AutoBindCheckedSlot<'_, bool> {
+    #[inline]
+    pub fn __assign_checked(&mut self, raw: &str) -> bool {
+        let next = matches!(raw, "true" | "1" | "on");
+        if *self.0 == next {
+            return false;
+        }
+        *self.0 = next;
+        true
+    }
+}
+
+impl<T> AutoBindFallback for AutoBindCheckedSlot<'_, T> {}
 
 /// Out-of-line component initial class helper applying non-empty merged classes on mount.
 #[doc(hidden)]

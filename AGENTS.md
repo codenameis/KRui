@@ -47,8 +47,8 @@ KRui는 **HTML/CSS 문법을 닮은 `.htmlx` + 동반 `.css` + `#[derive(Widget)
 
 ## 3. `.htmlx` + `Widget`/`View` 요약 (상세: `docs/AGENTS_DSL_AND_PATTERNS.md`)
 
-- **`.htmlx` 템플릿**: HTML5 표준 태그 + 단일 루트 제약 + `{{ expr }}` 보간 + `:prop`/`:attr` 바인딩(`IntoHtmlAttr`) + `@click`/`@click.stop`/`@input`/`@change`/`@keydown`/`@focus`/`@blur`/`@submit`/`@reset` 이벤트 + `<template if>`/`<template else-if>`/`<template else>`/`<template each="item in items" key="item.id">`.
-- **단방향 컴포넌트 포트**: 파일당 컴포넌트 1개(`const _: () = { ... };` 격리). `#[derive(Widget)]`(순수 UI 부품, `Use<S>`/`View` 중첩 금지)와 `#[derive(View)]`(서비스 주입 `Use<dyn Svc>` + `Job<Self>` + 중첩 `View` 및 자식용 `Prop<T>`/`Emit<T>` 허용; 단 루트 `View`로 `launch` 시 `Emit<T>` 선언 금지). `Prop<T>`(읽기 전용)·`Emit<T>`(상향 큐)는 sealed `PortAccessToken`으로 보호됩니다.
+- **`.htmlx` 템플릿**: HTML5 표준 태그 + 단일 루트 제약 + `"..."` 정적 문자열 속성(커스텀 `Prop<&'static str>`/`Prop<String>` 직통) + 단일 중괄호 `{expr}` 보간·바인딩·암시적 양방향(`value={name}`, `checked={agreed}`, `#[ui(two_way = "...")]`) + `@event={handler}` 자동 디스패치 / `@event={handler(arg)}` + `class.*={cond}` + `style.--*={val}` + `ref={node_ref}` + `<template if={cond}>`/`<template else-if={cond}>`/`<template else>`/`<template each={item in items} key={item.id}>` + 디자인 전용 `d:*="..."`(`d:prop.<name>` 포함).
+- **단방향 컴포넌트 포트**: 파일당 컴포넌트 1개(`const _: () = { ... };` 격리). `#[derive(Widget)]`(순수 UI 부품, `Use<S>`/`View` 중첩 금지)와 `#[derive(View)]`(서비스 주입 `Use<dyn Svc>` + `Job<Self>` + 중첩 `View` 및 자식용 `Prop<T>`/`Emit<T>` 허용; 단 루트 `View`로 `launch` 시 `Emit<T>` 선언 금지). `#[ui(default = <expr>)]`·`#[ui(on_init = "...")]`·`#[ui(two_way = "...")]`를 지원하며 `Prop<T>`(읽기 전용)·`Emit<T>`(상향 큐)는 sealed `PortAccessToken`으로 보호됩니다.
 - **CSS 스코핑**: 동반 `.css`는 `ui-macros::css_scope`가 `@layer`/`@import` 구문형 규칙, `:is()/:where()/:not()/:has()`, `:host`, `data-host-c`/`data-tag` 기반 `::part()`를 스코핑해 외부 누수를 막습니다.
 - **4단계 턴 루프**: `UiTurnDriver`가 `RetainedTreeBridge`(`ViewTreeBridge` / `WebDomTreeBridge`) 위에서 ① DOM 이벤트·완료 `Job` 적용 → ② 자식 `Emit` 드레인(상한 32회 초과 시 잔여 큐 정리) → ③ 변경 `Prop`/바인딩/키 리스트 diff → ④ 호스트 레이아웃·프레젠테이션 순으로 실행합니다.
 

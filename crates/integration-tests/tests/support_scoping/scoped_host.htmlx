@@ -1,14 +1,14 @@
 <section class="scoped-host">
-  <button type="button" class="populate-btn" @click="on_populate">채우기</button>
-  <button type="button" class="clear-btn" @click="on_clear">비우기</button>
-  <button type="button" class="update-btn" @click="on_update_child">갱신</button>
-  <button type="button" class="probe-btn" @click="on_start_probe">작업</button>
-  <scoped-chip class="ext-static" :id="0" :label="chip_label" :class="extra_class" />
+  <button type="button" class="populate-btn" @click={on_populate}>채우기</button>
+  <button type="button" class="clear-btn" @click={on_clear}>비우기</button>
+  <button type="button" class="update-btn" @click={on_update_child}>갱신</button>
+  <button type="button" class="probe-btn" @click={on_start_probe}>작업</button>
+  <scoped-chip class="ext-static" id={0} label={chip_label} class={extra_class} />
   <span class="sibling-badge" part="badge">sibling</span>
   <div class="rows">
-    <template each="row in rows" key="row.id">
-      <scoped-chip :id="row.id" :label="row.label" />
+    <template each={row in rows} key={row.id}>
+      <scoped-chip id={row.id} label={row.label} />
     </template>
   </div>
-  <span class="done-text">{{ done_text }}</span>
+  <span class="done-text">{done_text}</span>
 </section>

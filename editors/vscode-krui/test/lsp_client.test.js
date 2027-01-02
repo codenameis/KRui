@@ -96,7 +96,13 @@ test("createKruiLspClient bridges initialize, diagnostics, completion, hover, de
         proc.stdout.write(encodeLspFrame({
           jsonrpc: "2.0",
           id: msg.id,
-          result: { items: [{ label: "label", kind: 5, detail: "Prop<String>", insertText: "label", insertTextFormat: 1 }] },
+          result: { items: [{ label: "label", kind: 5, detail: "Prop<String>", insertText: "label", insertTextFormat: 1, sortText: "0_label" }] },
+        }));
+      } else if (msg.method === "krui/widgetCatalog") {
+        proc.stdout.write(encodeLspFrame({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: [{ tag: "ui-button", structName: "UiButton", group: "Standard", htmlxPath: "/tmp/button.htmlx", props: [], emits: [], scaffold: "<ui-button />" }],
         }));
       } else if (msg.method === "textDocument/hover") {
         proc.stdout.write(encodeLspFrame({
@@ -153,6 +159,12 @@ test("createKruiLspClient bridges initialize, diagnostics, completion, hover, de
 
   const items = await client.provideCompletionItems(doc, { line: 0, character: 2 });
   assert.strictEqual(items[0].label, "label");
+  assert.strictEqual(items[0].sortText, "0_label");
+
+  const catalog = await client.fetchWidgetCatalog(docPath);
+  assert.strictEqual(catalog.length, 1);
+  assert.strictEqual(catalog[0].tag, "ui-button");
+  assert.strictEqual(catalog[0].htmlxPath, "/tmp/button.htmlx");
 
   const hover = await client.provideHover(doc, { line: 0, character: 2 });
   assert.ok(hover.contents.value.includes("Prop<String>"));

@@ -1,9 +1,9 @@
 <nav class="tw-breadcrumbs" aria-label="Breadcrumb">
-  <button type="button" class="tw-crumb" :class.is-current="active_depth == 0" @click="go_0">Workspace</button>
+  <button type="button" class="tw-crumb" class.is-current={active_depth == 0} @click={go_0}>Workspace</button>
   <span class="tw-crumb-sep">/</span>
-  <button type="button" class="tw-crumb" :class.is-current="active_depth == 1" @click="go_1">Packages</button>
+  <button type="button" class="tw-crumb" class.is-current={active_depth == 1} @click={go_1}>Packages</button>
   <span class="tw-crumb-sep">/</span>
-  <button type="button" class="tw-crumb" :class.is-current="active_depth == 2" @click="go_2">krui-controls</button>
+  <button type="button" class="tw-crumb" class.is-current={active_depth == 2} @click={go_2}>krui-controls</button>
   <span class="tw-crumb-sep">/</span>
-  <button type="button" class="tw-crumb" :class.is-current="active_depth == 3" @click="go_3">Tailwind</button>
+  <button type="button" class="tw-crumb" class.is-current={active_depth == 3} @click={go_3}>Tailwind</button>
 </nav>

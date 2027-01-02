@@ -2,9 +2,9 @@
 
 use crate::panel_wire::PreviewDiagnostic;
 
-pub const MIN_ARTBOARD_WIDTH: u32 = 240;
+pub const MIN_ARTBOARD_WIDTH: u32 = 120;
 pub const MAX_ARTBOARD_WIDTH: u32 = 3840;
-pub const MIN_ARTBOARD_HEIGHT: u32 = 200;
+pub const MIN_ARTBOARD_HEIGHT: u32 = 80;
 pub const MAX_ARTBOARD_HEIGHT: u32 = 2160;
 pub const MIN_STUDIO_RENDER_SCALE: f32 = 1.0;
 pub const MAX_STUDIO_RENDER_SCALE: f32 = 3.0;

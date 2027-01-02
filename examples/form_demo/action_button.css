@@ -1,0 +1,31 @@
+.ab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 4px;
+  border: 1px solid #1b365d;
+  background-color: #1b365d;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ab-btn:hover {
+  background-color: #142a4a;
+}
+
+.ab-btn.is-secondary {
+  border-color: #dde1e8;
+  background-color: #ffffff;
+  color: #181a1f;
+}
+
+.ab-btn.is-secondary:hover {
+  background-color: #f7f8fa;
+}
+
+.ab-btn:disabled {
+  opacity: 0.45;
+}

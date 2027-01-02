@@ -1,4 +1,4 @@
-<div class="chip-root" :data-id="id">
-  <span class="chip-label">{{ label }}</span>
+<div class="chip-root" data-id={id}>
+  <span class="chip-label">{label}</span>
   <span class="badge chip-badge" part="badge">B</span>
 </div>

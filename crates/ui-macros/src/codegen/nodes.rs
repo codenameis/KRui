@@ -173,8 +173,37 @@ fn emit_element_into(
     };
     emit_element_classes(ctx, el, &target, is_root, out);
     emit_element_text(ctx, el, &target, out);
-    let mut invalidate_on_input = emit_element_attrs_and_vars(ctx, el, &target, scope.span, out)?;
-    emit_element_two_way_binds(el, &target, scope.span, &mut invalidate_on_input, out)?;
+    let (invalidate_on_input, auto_sync_on_input) =
+        emit_element_attrs_and_vars(ctx, el, &target, scope.span, out)?;
+    let has_explicit_input = el.attrs.events.iter().any(|e| e.kebab_name == "input");
+    if !has_explicit_input && !auto_sync_on_input.is_empty() {
+        let ev_f = format_ident!("auto_in_ev_{id}");
+        out.fields
+            .push(quote! { #ev_f: ::ui::__private::EventTargetId });
+        out.field_inits.push(quote! { #ev_f });
+        out.mount.push(quote! {
+            let #ev_f = __runtime.next_event_target_id();
+            __tree.set_event_listener(
+                #el_f,
+                ::ui::__private::UiDomEventKind::Input,
+                ::ui::__private::EventModifiers::default(),
+                #ev_f,
+            );
+        });
+        out.dispatch.push(quote! {
+            if __event.target == #state_ts.#ev_f {
+                if let ::ui::__private::EventKind::Input(__val) = &__event.kind {
+                    let mut __changed = false;
+                    #(#auto_sync_on_input)*
+                    if __changed {
+                        #(#state_ts.#invalidate_on_input = ::std::option::Option::None;)*
+                        __state.__ui_self_dirty = true;
+                        return true;
+                    }
+                }
+            }
+        });
+    }
     let mut seen_events = ::std::collections::HashSet::new();
     for (eidx, ev) in el.attrs.events.iter().enumerate() {
         if !seen_events.insert(ev.kebab_name.as_str()) {
@@ -193,6 +222,7 @@ fn emit_element_into(
             state_ts,
             span: scope.span,
             invalidate_on_input: &invalidate_on_input,
+            spec: ctx.spec,
         };
         emit_html_event(ev, &ev_target, out)?;
     }
@@ -320,13 +350,25 @@ fn emit_element_attrs_and_vars(
     t: &ElemTarget<'_>,
     span: Span,
     out: &mut GeneratedBlock,
-) -> syn::Result<Vec<syn::Ident>> {
+) -> syn::Result<(Vec<syn::Ident>, Vec<TokenStream>)> {
     let mut invalidate_on_input = Vec::new();
+    let mut auto_sync_on_input = Vec::new();
     let (id, el_f, state_ts, loop_vars) = (t.id, t.el_f, t.state_ts, t.loop_vars);
     let mut canvas_draw_expr = None;
     let mut canvas_mode_expr = None;
     let mut viewport_tex_expr = None;
     let mut viewport_size_expr = None;
+    let is_checkbox_input = el.tag == "input"
+        && el
+            .attrs
+            .static_attrs
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("type") && v.eq_ignore_ascii_case("checkbox"))
+        && !el
+            .attrs
+            .bound_attrs
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("type"));
     for (aidx, (name, expr)) in el.attrs.bound_attrs.iter().enumerate() {
         if name == "class" {
             continue;
@@ -361,6 +403,15 @@ fn emit_element_attrs_and_vars(
             let attr_f = format_ident!("attr_{id}_{aidx}");
             if matches!(name.as_str(), "value" | "checked") {
                 invalidate_on_input.push(attr_f.clone());
+                let sync_ctx = AutoSyncTarget {
+                    el,
+                    name,
+                    expr,
+                    loop_vars,
+                    is_checkbox_input,
+                    span,
+                };
+                push_auto_two_way_input_sync(ctx, &sync_ctx, &mut auto_sync_on_input)?;
             }
             let val_ts = emit_html_attr_opt(expr, ctx.spec, loop_vars);
             out.fields.push(
@@ -396,85 +447,57 @@ fn emit_element_attrs_and_vars(
             ::ui::__private::sync_css_var(__tree, #state_ts.#el_f, #var_name, &mut #state_ts.#var_f, #val_ts);
         });
     }
-    Ok(invalidate_on_input)
+    Ok((invalidate_on_input, auto_sync_on_input))
 }
 
-fn emit_element_two_way_binds(
-    el: &ElementIr,
-    t: &ElemTarget<'_>,
-    span: proc_macro2::Span,
-    invalidate_on_input: &mut Vec<syn::Ident>,
-    out: &mut GeneratedBlock,
+struct AutoSyncTarget<'a> {
+    el: &'a ElementIr,
+    name: &'a str,
+    expr: &'a crate::htmlx_parse::Expr,
+    loop_vars: &'a [String],
+    is_checkbox_input: bool,
+    span: Span,
+}
+
+fn push_auto_two_way_input_sync(
+    ctx: &CodegenCtx<'_>,
+    target: &AutoSyncTarget<'_>,
+    auto_sync_on_input: &mut Vec<TokenStream>,
 ) -> syn::Result<()> {
-    let (id, el_f, state_ts) = (t.id, t.el_f, t.state_ts);
-    for (bidx, bind) in el.attrs.two_way_binds.iter().enumerate() {
-        let idents: Vec<syn::Ident> = bind
-            .path
-            .iter()
-            .map(|p| super::parse_ident(p, span))
-            .collect::<syn::Result<Vec<_>>>()?;
-        let bind_f = format_ident!("bind_{id}_{bidx}");
-        let ev_f = format_ident!("bind_ev_{id}_{bidx}");
-        invalidate_on_input.push(bind_f.clone());
-        out.fields.extend([
-            quote! { #bind_f: ::std::option::Option<::std::option::Option<::std::string::String>> },
-            quote! { #ev_f: ::ui::__private::EventTargetId },
-        ]);
-        out.field_inits.extend([
-            quote! { #bind_f: ::std::option::Option::None },
-            quote! { #ev_f },
-        ]);
-        out.mount.push(quote! {
-            let #ev_f = __runtime.next_event_target_id();
-            __tree.set_event_listener(
-                #el_f,
-                ::ui::__private::UiDomEventKind::Input,
-                ::ui::__private::EventModifiers::default(),
-                #ev_f,
-            );
+    let Some(parts) =
+        super::component_node::writable_local_path_parts(ctx.spec, target.expr, target.loop_vars)
+    else {
+        return Ok(());
+    };
+    let Some(field) = ctx.spec.find_field(&parts[0]) else {
+        return Ok(());
+    };
+    let idents: Vec<syn::Ident> = parts
+        .iter()
+        .map(|p| super::parse_ident(p, target.span))
+        .collect::<syn::Result<Vec<_>>>()?;
+    if target.name == "value"
+        && matches!(target.el.tag.as_str(), "input" | "textarea" | "select")
+        && (parts.len() > 1 || field.is_string_ty)
+    {
+        auto_sync_on_input.push(quote! {
+            {
+                use ::ui::__private::AutoBindFallback as _;
+                let mut __slot = ::ui::__private::AutoBindValueSlot(&mut self.#(#idents).*);
+                __changed |= __slot.__assign_input(__val.clone());
+            }
         });
-        match bind.kind {
-            crate::htmlx_parse::TwoWayBindKind::Value => {
-                out.reconcile.push(quote! {
-                    ::ui::__private::sync_bind_value(
-                        __tree,
-                        #state_ts.#el_f,
-                        &mut #state_ts.#bind_f,
-                        ::ui::__private::__bind_value_str(&self.#(#idents).*),
-                    );
-                });
-                out.dispatch.push(quote! {
-                    if __event.target == #state_ts.#ev_f {
-                        if let ::ui::__private::EventKind::Input(__val) = &__event.kind {
-                            #state_ts.#bind_f = ::std::option::Option::None;
-                            ::ui::__private::__assign_bind_value(&mut self.#(#idents).*, __val.clone());
-                            __state.__ui_self_dirty = true;
-                            return true;
-                        }
-                    }
-                });
+    } else if target.name == "checked"
+        && target.is_checkbox_input
+        && (parts.len() > 1 || field.is_bool_ty)
+    {
+        auto_sync_on_input.push(quote! {
+            {
+                use ::ui::__private::AutoBindFallback as _;
+                let mut __slot = ::ui::__private::AutoBindCheckedSlot(&mut self.#(#idents).*);
+                __changed |= __slot.__assign_checked(__val.as_str());
             }
-            crate::htmlx_parse::TwoWayBindKind::Checked => {
-                out.reconcile.push(quote! {
-                    ::ui::__private::sync_bind_checked(
-                        __tree,
-                        #state_ts.#el_f,
-                        &mut #state_ts.#bind_f,
-                        ::ui::__private::__bind_checked_bool(&self.#(#idents).*),
-                    );
-                });
-                out.dispatch.push(quote! {
-                    if __event.target == #state_ts.#ev_f {
-                        if let ::ui::__private::EventKind::Input(__val) = &__event.kind {
-                            #state_ts.#bind_f = ::std::option::Option::None;
-                            ::ui::__private::__assign_bind_checked(&mut self.#(#idents).*, __val.as_str());
-                            __state.__ui_self_dirty = true;
-                            return true;
-                        }
-                    }
-                });
-            }
-        }
+        });
     }
     Ok(())
 }
@@ -503,7 +526,7 @@ fn emit_canvas_and_viewport_bindings(
     if canvas_mode.is_some() && canvas_draw.is_none() {
         return Err(syn::Error::new(
             span,
-            "`<canvas :redraw-mode=...>` requires a `:draw` binding",
+            "`<canvas redraw-mode={...}>` requires a `draw={...}` binding",
         ));
     }
     if let Some(draw_expr) = canvas_draw {
@@ -539,7 +562,7 @@ fn emit_canvas_and_viewport_bindings(
     if vp_size.is_some() && vp_tex.is_none() {
         return Err(syn::Error::new(
             span,
-            "`<viewport :viewport-size=...>` requires a `:texture` binding",
+            "`<viewport viewport-size={...}>` requires a `texture={...}` binding",
         ));
     }
     if let Some(tex_expr) = vp_tex {

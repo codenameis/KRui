@@ -25,22 +25,18 @@ pub use attr_safety::{
     is_standard_html_tag, legacy_layout_attrs, standard_dom_events, standard_html_tags,
 };
 pub use expr_parse::{BinOp, Expr, FieldValidator};
-pub use rules::{
-    EventArg, EventBinding, ParsedAttrs, TwoWayBind, TwoWayBindKind, is_valid_custom_tag,
-    is_valid_slot_name,
-};
+pub use rules::{EventArg, EventBinding, ParsedAttrs, is_valid_custom_tag, is_valid_slot_name};
 pub use span::{HtmlxError, LineIndex, SourceSpan};
 
 use attr_safety::{DesignTarget, apply_design_attr, is_ident};
 use expr_parse::parse_expr;
-use reader::{HtmlxReader, RawAttr, RawNode, decode_html_entities, find_interp_close};
-use rules::{
-    AttrCtx, classify_attrs, validate_element_node_ref, validate_element_two_way_binds,
-    validate_tag_name,
+use reader::{
+    HtmlxReader, RawAttr, RawAttrValue, RawNode, decode_html_entities, find_single_brace_close,
 };
+use rules::{AttrCtx, classify_attrs, validate_element_node_ref, validate_tag_name};
 use std::collections::BTreeSet;
 
-/// One segment of inline text or `{{ expr }}` interpolation.
+/// One segment of inline text or `{expr}` interpolation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TextPart {
     Literal(String),
@@ -215,7 +211,6 @@ fn parse_htmlx_inner(
         validator,
     };
     let parsed_attrs = classify_attrs(attrs, &attr_ctx)?;
-    validate_element_two_way_binds(tag, &parsed_attrs, *span)?;
     let mut used_refs = BTreeSet::new();
     validate_element_node_ref(&parsed_attrs, false, &mut used_refs, *span)?;
     let mut declared_slots = BTreeSet::new();
@@ -336,9 +331,12 @@ fn lower_slot_declaration(
     let name = match attrs {
         [] => None,
         [attr] if attr.name == "name" => {
-            let val = attr.value.as_deref().ok_or_else(|| {
-                HtmlxError::new(span, "`<slot name=\"...\" />` requires a non-empty name")
-            })?;
+            let Some(RawAttrValue::Quoted(val)) = attr.value.as_ref() else {
+                return Err(HtmlxError::new(
+                    span,
+                    "`<slot name=\"...\" />` requires a non-empty static quoted name",
+                ));
+            };
             if !is_valid_slot_name(val) {
                 return Err(HtmlxError::new(
                     span,
@@ -347,7 +345,7 @@ fn lower_slot_declaration(
                     ),
                 ));
             }
-            Some(val.to_string())
+            Some(val.clone())
         }
         [attr] if attr.name == ":name" => {
             return Err(HtmlxError::new(
@@ -383,11 +381,14 @@ fn lower_template_node(
     if has_attr(attrs, "else") || has_attr(attrs, "else-if") {
         return Err(HtmlxError::new(
             span,
-            "`<template else>` / `<template else-if>` must immediately follow `<template if=\"...\">`",
+            "`<template else>` / `<template else-if>` must immediately follow `<template if={...}>`",
         ));
     }
-    if let Some(cond_raw) = attr_val(attrs, "if") {
+    if has_attr(attrs, "if") {
         let design = validate_template_attrs(attrs, "if", &["if"], DesignTarget::IfTemplate)?;
+        let cond_raw = attr_braced_val(attrs, "if").ok_or_else(|| {
+            HtmlxError::new(span, "`<template if={...}>` requires a braced expression")
+        })?;
         let cond = parse_expr(cond_raw, span, ctx.loop_vars, ctx.validator)?;
         let then_children = lower_children(children, ctx)?;
         let (else_children, has_else, next_idx) = parse_if_tail(raw, idx + 1, ctx)?;
@@ -403,13 +404,19 @@ fn lower_template_node(
             next_idx,
         ));
     }
-    if let Some(each_raw) = attr_val(attrs, "each") {
+    if has_attr(attrs, "each") {
         let design =
             validate_template_attrs(attrs, "each", &["each", "key"], DesignTarget::EachTemplate)?;
-        let key_raw = attr_val(attrs, "key").ok_or_else(|| {
+        let each_raw = attr_braced_val(attrs, "each").ok_or_else(|| {
             HtmlxError::new(
                 span,
-                "`<template each=\"...\">` requires a `key=\"...\"` attribute for retained identity",
+                "`<template each={item in items} key={item.id}>` requires a braced `each` header",
+            )
+        })?;
+        let key_raw = attr_braced_val(attrs, "key").ok_or_else(|| {
+            HtmlxError::new(
+                span,
+                "`<template each={...}>` requires a braced `key={...}` attribute for retained identity",
             )
         })?;
         let (item_var, list_src) = parse_each_header(each_raw, span)?;
@@ -439,7 +446,7 @@ fn lower_template_node(
     }
     Err(HtmlxError::new(
         span,
-        "`<template>` requires `if=\"...\"`, `else`, or `each=\"...\" key=\"...\"`",
+        "`<template>` requires `if={...}`, `else`, or `each={...} key={...}`",
     ))
 }
 
@@ -475,7 +482,6 @@ fn lower_element_node(
             span,
         }));
     }
-    validate_element_two_way_binds(tag, &parsed_attrs, span)?;
     validate_element_node_ref(&parsed_attrs, ctx.in_each, ctx.used_refs, span)?;
     let mut el_children = lower_children(children, ctx)?;
     let inline_text = try_collapse_text_only(&mut el_children);
@@ -590,17 +596,28 @@ fn parse_interpolation(
 ) -> Result<Vec<TextPart>, HtmlxError> {
     let mut parts = Vec::new();
     let mut rest = text;
-    while let Some(open) = rest.find("{{") {
-        if open > 0 {
-            parts.push(TextPart::Literal(decode_html_entities(
-                rest.get(..open).unwrap_or(""),
-            )));
-        }
-        let after_open = rest.get(open + 2..).unwrap_or("");
-        let Some(close) = find_interp_close(after_open) else {
+    while let Some(open) = rest.find('{') {
+        let prefix = rest.get(..open).unwrap_or("");
+        if prefix.contains('}') {
             return Err(HtmlxError::new(
                 span,
-                "unclosed `{{` interpolation in `.htmlx`",
+                "unexpected `}` in `.htmlx` text; use `&rbrace;` for a literal brace",
+            ));
+        }
+        if !prefix.is_empty() {
+            parts.push(TextPart::Literal(decode_html_entities(prefix)));
+        }
+        let after_open = rest.get(open + 1..).unwrap_or("");
+        if after_open.starts_with('{') {
+            return Err(HtmlxError::new(
+                span,
+                "double braces `{{ ... }}` are replaced; use single braces `{expr}`",
+            ));
+        }
+        let Some(close) = find_single_brace_close(after_open) else {
+            return Err(HtmlxError::new(
+                span,
+                "unclosed `{` interpolation in `.htmlx`",
             ));
         };
         parts.push(TextPart::Expr(parse_expr(
@@ -609,7 +626,13 @@ fn parse_interpolation(
             loop_vars,
             validator,
         )?));
-        rest = after_open.get(close + 2..).unwrap_or("");
+        rest = after_open.get(close + 1..).unwrap_or("");
+    }
+    if rest.contains('}') {
+        return Err(HtmlxError::new(
+            span,
+            "unexpected `}` in `.htmlx` text; use `&rbrace;` for a literal brace",
+        ));
     }
     if !rest.is_empty() {
         parts.push(TextPart::Literal(decode_html_entities(rest)));
@@ -621,11 +644,12 @@ fn has_attr(attrs: &[RawAttr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
 
-fn attr_val<'a>(attrs: &'a [RawAttr], name: &str) -> Option<&'a str> {
+fn attr_braced_val<'a>(attrs: &'a [RawAttr], name: &str) -> Option<&'a str> {
     attrs
         .iter()
         .find(|a| a.name == name)
-        .and_then(|a| a.value.as_deref())
+        .and_then(|a| a.value.as_ref())
+        .and_then(RawAttrValue::as_braced)
 }
 
 fn validate_template_attrs(
@@ -637,13 +661,20 @@ fn validate_template_attrs(
     let mut design = DesignAttrs::default();
     for attr in attrs {
         if attr.name.starts_with("d:") {
-            apply_design_attr(
-                &mut design,
-                &attr.name,
-                attr.value.as_deref(),
-                design_target,
-                attr.span,
-            )?;
+            let val = match attr.value.as_ref() {
+                Some(RawAttrValue::Quoted(s)) => Some(s.as_str()),
+                Some(RawAttrValue::Braced(_)) => {
+                    return Err(HtmlxError::new(
+                        attr.span,
+                        format!(
+                            "design-time attribute `{}` requires a quoted value (`\"...\"`)",
+                            attr.name
+                        ),
+                    ));
+                }
+                None => None,
+            };
+            apply_design_attr(&mut design, &attr.name, val, design_target, attr.span)?;
             continue;
         }
         if !allowed.contains(&attr.name.as_str()) {
@@ -665,10 +696,15 @@ fn parse_if_tail(
     ctx: &mut LowerCtx<'_>,
 ) -> Result<(Vec<TemplateNode>, bool, usize), HtmlxError> {
     match next_significant_template(raw, start) {
-        Some((ei, ea, ec, espan)) if attr_val(ea, "else-if").is_some() => {
+        Some((ei, ea, ec, espan)) if has_attr(ea, "else-if") => {
             let design =
                 validate_template_attrs(ea, "else-if", &["else-if"], DesignTarget::IfTemplate)?;
-            let elif_raw = attr_val(ea, "else-if").unwrap_or_default();
+            let elif_raw = attr_braced_val(ea, "else-if").ok_or_else(|| {
+                HtmlxError::new(
+                    espan,
+                    "`<template else-if={...}>` requires a braced expression",
+                )
+            })?;
             let elif_cond = parse_expr(elif_raw, espan, ctx.loop_vars, ctx.validator)?;
             let elif_then = lower_children(ec, ctx)?;
             let (elif_else, elif_has_else, next_idx) = parse_if_tail(raw, ei + 1, ctx)?;

@@ -1,33 +1,33 @@
 use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
+#[ui(before_reconcile = "sync_visuals")]
 pub struct LgSlider {
     label: Prop<&'static str>,
+    #[ui(two_way = "change")]
     value: Prop<u32>,
-    pct_css: Prop<String>,
     discrete: Prop<bool>,
-    value_str: Prop<String>,
-    change: Emit<String>,
+    pct_css: String,
+    value_str: String,
+    change: Emit<u32>,
 }
 
 impl LgSlider {
+    fn sync_visuals(&mut self) {
+        let clamped = (*self.value).min(100);
+        self.pct_css = format!("{clamped}%");
+        self.value_str = clamped.to_string();
+    }
+
     fn on_input(&mut self, next: String) {
-        self.change.emit(next);
+        if let Ok(parsed) = next.trim().parse::<f32>()
+            && parsed.is_finite()
+        {
+            self.change.emit(parsed.round().clamp(0.0, 100.0) as u32);
+        }
     }
 
-    fn snap_25(&mut self) {
-        self.change.emit("25".to_string());
-    }
-
-    fn snap_50(&mut self) {
-        self.change.emit("50".to_string());
-    }
-
-    fn snap_75(&mut self) {
-        self.change.emit("75".to_string());
-    }
-
-    fn snap_100(&mut self) {
-        self.change.emit("100".to_string());
+    fn snap(&mut self, next: u32) {
+        self.change.emit(next.min(100));
     }
 }

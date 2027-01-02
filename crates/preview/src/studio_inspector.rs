@@ -2,6 +2,7 @@
 
 use crate::eval_state::StudioFieldSnapshot;
 use crate::mounter::PreviewNodeMeta;
+use crate::studio_workbench::WorkbenchSnapshot;
 use krui_core::{NodeInspectSnapshot, ViewTree};
 use krui_style::LayoutRect;
 use krui_ui_types::NodeId;
@@ -106,6 +107,7 @@ pub struct StudioSnapshot {
     pub visual_tree: Vec<VisualTreeRow>,
     pub fields: Vec<StudioFieldSnapshot>,
     pub actions: Vec<String>,
+    pub workbench: WorkbenchSnapshot,
 }
 
 /// Mutable hover and selection state tracked across frames.

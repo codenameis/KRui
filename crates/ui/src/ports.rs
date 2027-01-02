@@ -47,6 +47,13 @@ impl<T> Deref for Prop<T> {
 }
 
 impl<T> Prop<T> {
+    /// Constructs a `Prop<T>` initialized with a macro-supplied default value.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __with_default(value: T) -> Self {
+        Self { value, dirty: true }
+    }
+
     /// Updates the stored value only when `next != self.value`, marking dirty on real changes.
     #[doc(hidden)]
     pub fn __update_if_changed(&mut self, next: &T) -> bool
@@ -61,10 +68,52 @@ impl<T> Prop<T> {
         true
     }
 
+    /// Updates the stored string-compatible prop from a static `.htmlx` literal without allocating when unchanged.
+    #[doc(hidden)]
+    pub fn __update_from_static_str(&mut self, next: &'static str) -> bool
+    where
+        T: StaticStrPropTarget,
+    {
+        if T::update_prop_from_static_str(&mut self.value, next) {
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
     /// Consumes and returns whether the prop changed since the previous reconcile pass.
     #[doc(hidden)]
     pub fn __take_dirty(&mut self) -> bool {
         std::mem::replace(&mut self.dirty, false)
+    }
+}
+
+/// Zero-cost adapter permitting static quoted `.htmlx` strings on `Prop<&'static str>` and `Prop<String>`.
+#[doc(hidden)]
+pub trait StaticStrPropTarget {
+    fn update_prop_from_static_str(slot: &mut Self, next: &'static str) -> bool;
+}
+
+impl StaticStrPropTarget for &'static str {
+    #[inline]
+    fn update_prop_from_static_str(slot: &mut Self, next: &'static str) -> bool {
+        if *slot == next {
+            return false;
+        }
+        *slot = next;
+        true
+    }
+}
+
+impl StaticStrPropTarget for String {
+    #[inline]
+    fn update_prop_from_static_str(slot: &mut Self, next: &'static str) -> bool {
+        if slot.as_str() == next {
+            return false;
+        }
+        slot.clear();
+        slot.push_str(next);
+        true
     }
 }
 
@@ -89,6 +138,16 @@ impl<T> Emit<T> {
     #[doc(hidden)]
     pub fn __drain(&mut self) -> std::vec::Drain<'_, T> {
         self.queue.drain(..)
+    }
+
+    /// Returns a clone of the most recently queued payload without draining the queue.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __last_cloned(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.queue.last().cloned()
     }
 
     /// Returns `true` when at least one emitted payload is waiting to be drained.

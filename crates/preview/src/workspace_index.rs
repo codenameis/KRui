@@ -383,13 +383,17 @@ fn expand_use_stmt(stmt: &str, out: &mut BTreeMap<String, String>) {
         let prefix = body.get(..open).unwrap_or("").trim().trim_end_matches("::");
         for item in body.get(open + 1..close).unwrap_or("").split(',') {
             let clean = item.trim();
-            if !clean.is_empty() && clean.starts_with(|c: char| c.is_ascii_uppercase()) {
+            if clean == "*" {
+                out.insert("*".to_string(), prefix.to_string());
+            } else if !clean.is_empty() && clean.starts_with(|c: char| c.is_ascii_uppercase()) {
                 out.insert(clean.to_string(), format!("{prefix}::{clean}"));
             }
         }
     } else if let Some(last) = body.rsplit("::").next() {
         let clean = last.trim();
-        if clean.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if clean == "*" {
+            out.insert("*".to_string(), body.to_string());
+        } else if clean.starts_with(|c: char| c.is_ascii_uppercase()) {
             out.insert(clean.to_string(), body.to_string());
         }
     }

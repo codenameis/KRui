@@ -9,27 +9,28 @@
 - 각 컴포넌트 파일(`<name>.rs`)은 같은 디렉터리의 형제 `<name>.htmlx` 및 선택적 `<name>.css`와 1:1로 짝을 이룹니다.
 - **단일 루트 요소**: 최상위 루트는 정확히 하나의 HTML5 요소여야 합니다(`<template>` 루트·복수 루트·`<ui-control>` 같은 가짜 래퍼 태그·`<style>` 태그·레거시 `gap="..."` 속성 금지).
 - **텍스트 보간 & 속성 바인딩**:
-  - 텍스트: `{{ expr }}` (정체 불명 필드나 루프 변수 오타는 컴파일 에러).
-  - 정적 속성: `type="password"`, `class="chip"`, `placeholder="핀 입력"`, `aria-label="설정 폼"`.
-  - 동적 속성/프롭: `:id="item.id"`, `:value="text"`, `:checked="agreed"`, `:disabled="fetching"`, `:class="extra_class"`. `disabled` 외 동적 속성은 `IntoHtmlAttr` 트레이트로 변환합니다.
+  - 텍스트: `{expr}` (정체 불명 필드나 루프 변수 오타는 컴파일 에러; 리터럴 중괄호는 `&lbrace;` / `&rbrace;`).
+  - 정적 문자열 속성: `type="password"`, `variant="primary"`, `label="저장"`, `placeholder="핀 입력"`. 커스텀 컴포넌트에서 비문자열 `Prop<T>`에 따옴표 문자열을 쓰면 `StaticStrPropTarget` 컴파일 에러로 차단됩니다.
+  - 동적 속성/프롭: `id={item.id}`, `value={text}`, `checked={agreed}`, `disabled={fetching}`, `class={extra_class}`, `class.is-active={active}`, `style.--pct={pct_css}`, `ref={node_ref}`.
+  - 디자인 프리뷰 전용 속성(`d:*`): 항상 따옴표 `"..."` (`d:text`, `d:value`, `d:src`, `d:if`, `d:count`, `d:class.<name>`, `d:prop.<name>`).
 - **이벤트 바인딩**:
-  - 지원 이벤트 8종(`UiDomEventKind`): `@click`, `@input`, `@change`, `@keydown`, `@focus`, `@blur`, `@submit`, `@reset` (와일드카드 허용 없음).
-  - `@click.stop="handler"`는 `click` 이벤트에서만 허용되며 조상 버블링을 차단합니다.
-  - 자식 컴포넌트 커스텀 이벤트: `@select="on_chip_select($value)"` (부모 핸들러 시그니처와 `Emit<T>` 타입 불일치 시 컴파일 에러).
+  - 지원 이벤트(`UiDomEventKind`): `@click`, `@input`, `@change`, `@keydown`, `@keyup`, `@focus`, `@blur`, `@submit`, `@reset`, `@pointerdown`/`@pointermove`/`@pointerup`/`@pointercancel`, `@dblclick`, `@contextmenu`, `@wheel` (와일드카드 허용 없음).
+  - `@click.stop={handler}` / `@wheel.prevent={handler}` 수식어 지원.
+  - 자동 디스패치 & 명시적 인자: `@select={on_chip_select}` (`fn(&mut self)`, `fn(&mut self, Payload)`, `KeyEvent` → `fn(&mut self, String)` 자동 연결) 또는 `@click={select_tab(0)}` (`$value`/`$event`, `bind:*`, 선행 `:`, `{{ }}` 전면 제거).
 - **제어 흐름**:
   ```html
-  <button type="button" :disabled="fetching" @click="on_request_click">
-    <template if="fetching">서비스 통신 중...</template>
+  <button type="button" disabled={fetching} @click={on_request_click}>
+    <template if={fetching}>서비스 통신 중...</template>
     <template else>+ 새 컨트롤 받아오기</template>
   </button>
 
   <ul>
-    <template each="item in items" key="item.id">
-      <item-chip :id="item.id" :title="item.title" @select="on_chip_select($value)" />
+    <template each={item in items} key={item.id}>
+      <item-chip id={item.id} title={item.title} @select={on_chip_select} />
     </template>
   </ul>
   ```
-  - `<template each="...">`는 `key="..."`가 필수입니다. 누락 시 컴파일 에러로 차단하며, 키 재정렬 시 `KeyedListState<AnyListKey, S>`가 기존 자식 상태와 DOM 노드를 보존합니다.
+  - `<template each={...}>`는 `key={...}`가 필수입니다. 누락 시 컴파일 에러로 차단하며, 키 재정렬 시 `KeyedListState<AnyListKey, S>`가 기존 자식 상태와 DOM 노드를 보존합니다.
 
 ---
 
@@ -40,10 +41,11 @@
 | `#[derive(Widget)]` | 순수 UI 부품 (재사용 가능) | `Prop<T>`, `Emit<T>`, 로컬 UI 상태 | `Use<S>` 서비스 주입, `#[derive(View)]` 중첩 |
 | `#[derive(View)]` | 화면/도메인 구역 조립 진입점 | `Use<dyn Svc>`, `Job<Self>`, `Prop<T>`, `Emit<T>`(중첩 자식 View용), 로컬 뷰 상태, 자식 `Widget`, 자식 `View` | 루트 `View`로 `launch` 시 `Emit<T>` 선언, 파일당 복수 컴포넌트 |
 
-- **자식 `View` 중첩 & 통신 원칙**: 자식 `View`의 `Use<dyn Svc>` 바운드는 부모 `View`를 거쳐 루트 `ctx`의 `Provide<S>`로 컴파일 타임 전파됩니다. 자식 `View` → 부모 `View` 통보는 `Emit<T>` → `@event="handler($value)"`(같은 턴 ②단계 드레인)로 처리하며, 형제 컴포넌트 간 통신은 공통 조상 `View`로 상태를 끌어올립니다(`Use<dyn Svc>`를 숨은 형제 이벤트 버스로 남용 금지).
+- **자식 `View` 중첩 & 통신 원칙**: 자식 `View`의 `Use<dyn Svc>` 바운드는 부모 `View`를 거쳐 루트 `ctx`의 `Provide<S>`로 컴파일 타임 전파됩니다. 자식 `View` → 부모 `View` 통보는 `Emit<T>` → `@event={handler}`(같은 턴 ②단계 드레인) 또는 `#[ui(two_way = "emit")]` 암시적 양방향(`active={tab}`)으로 처리하며, 형제 컴포넌트 간 통신은 공통 조상 `View`로 상태를 끌어올립니다(`Use<dyn Svc>`를 숨은 형제 이벤트 버스로 남용 금지).
+- **초기화·기본값 매크로**: `#[ui(default = <expr>)]`(로컬/`Prop<T>`, 문자열 리터럴 자동 `String::from`)와 `#[ui(on_init = "method")]`(`create()` 직후·`mount()` 직전 1회 실행)를 지원합니다.
 - **루트 `View` `Emit<T>` 차단**: 받을 부모가 없는 루트 `View`가 `Emit<T>`를 선언하면 `krui::launch` / `NativeApp::builder`에서 `RootViewHasNoEmit` 컴파일 에러로 차단됩니다.
 
-- **포트 보호**: `Prop<T>`는 `Deref<Target = T>`만 구현해 자식의 외부 변이를 차단하며, 생성된 `__ui_set_prop_*` / `__ui_drain_emit_*` 메서드는 sealed `PortAccessToken`으로 외부 직접 호출을 막습니다.
+- **포트 보호**: `Prop<T>`는 `Deref<Target = T>`만 구현해 자식의 외부 변이를 차단하며, 생성된 `__ui_set_prop_*` / `__ui_prop_slot_*` / `__ui_drain_emit_*` 메서드는 sealed `PortAccessToken`으로 외부 직접 호출을 막습니다.
 - **가시성 격리**: `ui-macros`가 생성하는 `UiMountState*`와 `impl ComponentInstance`는 `const _: () = { ... };` 내부에 감싸여 모듈 네임스페이스를 오염시키지 않습니다.
 - **비동기 & 협력적 취소**: 서비스 메서드는 `Async<T>`를 반환합니다. 장시간 작업은 `Async::new_cancellable(|flag: CancelFlag| async move { ... })`를 사용해 `Job::run` 재실행이나 컴포넌트 언마운트 시 즉시 작업을 중단합니다.
 

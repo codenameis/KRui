@@ -90,7 +90,7 @@ fn lsp_stdio_serves_diagnostics_intel_and_revalidates_on_rs_change() {
     let rs_path = dir.join("counter.rs");
     let css_path = dir.join("counter.css");
     let htmlx_src =
-        "<div class=\"cardz\"><span>{{ title }}</span><button @click=\"inc\">+</button></div>";
+        "<div class=\"cardz\"><span>{title}</span><button @click={inc}>+</button></div>";
     let rs_src = r#"
 #[derive(Widget)]
 pub struct Counter {
@@ -189,16 +189,16 @@ impl Counter {
         "expected no Error after adding title, got {diags2:?}"
     );
 
-    // 4. completion, hover, definition, codeAction
+    // 4. completion, hover, definition, codeAction, krui/widgetCatalog
     assert_lsp_intel_queries(&mut stdin, &mut stdout, &htmlx_uri);
 
     // 5. shutdown + exit -> exit code 0
     write_lsp_message(
         &mut stdin,
-        r#"{"jsonrpc":"2.0","id":6,"method":"shutdown","params":null}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"shutdown","params":null}"#,
     )
     .expect("send shutdown");
-    let shut = read_until_id(&mut stdout, 6);
+    let shut = read_until_id(&mut stdout, 7);
     assert_eq!(
         shut.get("result"),
         Some(&krui_cli::lsp_json::JsonValue::Null)
@@ -220,7 +220,7 @@ fn assert_lsp_intel_queries(
     write_lsp_message(
         stdin,
         &format!(
-            r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{{"textDocument":{{"uri":"{htmlx_uri}"}},"position":{{"line":0,"character":28}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{{"textDocument":{{"uri":"{htmlx_uri}"}},"position":{{"line":0,"character":26}}}}}}"#
         ),
     )
     .expect("send completion");
@@ -239,7 +239,7 @@ fn assert_lsp_intel_queries(
     write_lsp_message(
         stdin,
         &format!(
-            r#"{{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"{htmlx_uri}"}},"position":{{"line":0,"character":30}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"{htmlx_uri}"}},"position":{{"line":0,"character":28}}}}}}"#
         ),
     )
     .expect("send hover");
@@ -256,7 +256,7 @@ fn assert_lsp_intel_queries(
     write_lsp_message(
         stdin,
         &format!(
-            r#"{{"jsonrpc":"2.0","id":4,"method":"textDocument/definition","params":{{"textDocument":{{"uri":"{htmlx_uri}"}},"position":{{"line":0,"character":30}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":4,"method":"textDocument/definition","params":{{"textDocument":{{"uri":"{htmlx_uri}"}},"position":{{"line":0,"character":28}}}}}}"#
         ),
     )
     .expect("send definition");
@@ -284,6 +284,23 @@ fn assert_lsp_intel_queries(
                 .get("title")
                 .and_then(|t| t.as_str())
                 .is_some_and(|s| s.contains("card"))))
+    );
+
+    write_lsp_message(
+        stdin,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"krui/widgetCatalog","params":{{"textDocument":{{"uri":"{htmlx_uri}"}}}}}}"#
+        ),
+    )
+    .expect("send widgetCatalog");
+    let catalog = read_until_id(stdout, 6);
+    assert!(
+        catalog
+            .get("result")
+            .and_then(|r| r.as_array())
+            .is_some_and(|arr| arr
+                .iter()
+                .any(|c| c.get("tag").and_then(|t| t.as_str()) == Some("counter")))
     );
 }
 

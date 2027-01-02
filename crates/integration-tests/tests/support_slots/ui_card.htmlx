@@ -1,4 +1,4 @@
-<section class="card" :class.is-elevated="elevated">
+<section class="card" class.is-elevated={elevated}>
   <header class="card-header">
     <div class="card-title"><slot name="title" /></div>
     <div class="card-actions"><slot name="actions" /></div>

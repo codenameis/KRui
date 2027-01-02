@@ -1,0 +1,93 @@
+.fd-page {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+  padding: 40px 24px;
+  background-color: #f7f8fa;
+  color: #181a1f;
+  box-sizing: border-box;
+}
+
+.fd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 520px;
+  padding: 28px;
+  border-radius: 4px;
+  border: 1px solid #dde1e8;
+  background-color: #ffffff;
+}
+
+.fd-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #dde1e8;
+}
+
+.fd-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #181a1f;
+}
+
+.fd-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: #5b6270;
+}
+
+.fd-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-actions {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.fd-status {
+  padding: 10px 12px;
+  border-left: 3px solid #1b365d;
+  background-color: #f7f8fa;
+  font-size: 13px;
+  color: #181a1f;
+}
+
+.fd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.fd-item {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #dde1e8;
+  border-radius: 4px;
+  background-color: #ffffff;
+  font-size: 13px;
+}
+
+.fd-item-name {
+  font-weight: 600;
+  color: #181a1f;
+}
+
+.fd-item-note {
+  color: #5b6270;
+}

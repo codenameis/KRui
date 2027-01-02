@@ -620,11 +620,11 @@
 
   function scheduleResize() {
     if (state.deviceFrame !== "none") return;
-    if (studio && studio.isCustomPreset()) return;
+    if (studio && (studio.isCustomPreset() || studio.isWorkbenchFixed())) return;
     clearTimeout(state.resizeTimer);
     state.resizeTimer = setTimeout(() => {
       if (state.deviceFrame !== "none") return;
-      if (studio && studio.isCustomPreset()) return;
+      if (studio && (studio.isCustomPreset() || studio.isWorkbenchFixed())) return;
       const w = Math.max(240, Math.min(1920, Math.floor(stage.clientWidth - 24)));
       const h = Math.max(200, Math.min(1200, Math.floor(stage.clientHeight - 24)));
       if (w === state.lastSentSize.w && h === state.lastSentSize.h) return;
@@ -657,6 +657,12 @@
       }
       state.pinned = Boolean(msg.pinned);
       if (btnPin) btnPin.classList.toggle("active", state.pinned);
+      return;
+    }
+    if (msg.type === "widgetCatalog") {
+      if (studio && typeof studio.setWidgetCatalog === "function") {
+        studio.setWidgetCatalog(msg.items);
+      }
       return;
     }
     switch (msg.kind) {

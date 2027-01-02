@@ -6,40 +6,25 @@ use crate::attr_safety::{
     is_unsafe_url_attr,
 };
 use crate::expr_parse::{Expr, FieldValidator, parse_expr};
-use crate::reader::RawAttr;
+use crate::reader::{RawAttr, RawAttrValue};
 use crate::span::{HtmlxError, SourceSpan};
 use std::collections::BTreeSet;
 
 /// Argument mode passed to an `@event` handler method.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EventArg {
-    None,
-    Value,
-    Event,
+    Auto,
+    Expr(Expr),
 }
 
-/// Parsed `@event[.stop][.prevent]="handler[($value|$event)]"` binding.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Parsed `@event[.stop][.prevent]={handler[(arg_expr)]}` binding.
+#[derive(Clone, Debug, PartialEq)]
 pub struct EventBinding {
     pub kebab_name: String,
     pub stop_propagation: bool,
     pub prevent_default: bool,
     pub handler: String,
     pub arg: EventArg,
-}
-
-/// Form control target property for `bind:*` two-way bindings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TwoWayBindKind {
-    Value,
-    Checked,
-}
-
-/// Parsed `bind:value` / `bind:checked` binding.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TwoWayBind {
-    pub kind: TwoWayBindKind,
-    pub path: Vec<String>,
 }
 
 /// Classified attributes on an HTML element or custom component tag.
@@ -51,7 +36,6 @@ pub struct ParsedAttrs {
     pub class_toggles: Vec<(String, Expr)>,
     pub css_vars: Vec<(String, Expr)>,
     pub events: Vec<EventBinding>,
-    pub two_way_binds: Vec<TwoWayBind>,
     pub node_ref: Option<String>,
     pub design: DesignAttrs,
 }
@@ -65,7 +49,6 @@ impl ParsedAttrs {
             class_toggles: Vec::new(),
             css_vars: Vec::new(),
             events: Vec::new(),
-            two_way_binds: Vec::new(),
             node_ref: None,
             design: DesignAttrs::default(),
         }
@@ -164,11 +147,11 @@ pub(super) fn classify_attrs(
         if name_low == ":ref" {
             return Err(HtmlxError::new(
                 attr_span,
-                "dynamic `:ref` is unsupported; use static `ref=\"field_name\"`",
+                "dynamic `:ref` is unsupported; use `ref={field_name}`",
             ));
         }
         if name_low == "ref" {
-            let r = parse_node_ref_attr(attr.value.as_deref(), ctx, attr_span)?;
+            let r = parse_node_ref_attr(attr.value.as_ref(), ctx, attr_span)?;
             if parsed.node_ref.replace(r).is_some() {
                 return Err(HtmlxError::new(
                     attr_span,
@@ -177,21 +160,39 @@ pub(super) fn classify_attrs(
             }
             continue;
         }
+        if name_low.starts_with("bind:") {
+            return Err(HtmlxError::new(
+                attr_span,
+                "legacy `bind:*` is removed; write `value={field}` or `checked={field}` directly",
+            ));
+        }
         if name.starts_with("d:") {
+            let val = match attr.value.as_ref() {
+                Some(RawAttrValue::Quoted(s)) => Some(s.as_str()),
+                Some(RawAttrValue::Braced(_)) => {
+                    return Err(HtmlxError::new(
+                        attr_span,
+                        format!(
+                            "design-time attribute `{name}` requires a quoted value (`\"...\"`)"
+                        ),
+                    ));
+                }
+                None => None,
+            };
             apply_design_attr(
                 &mut parsed.design,
                 name,
-                attr.value.as_deref(),
+                val,
                 DesignTarget::Element,
                 attr_span,
             )?;
             continue;
         }
-        if is_legacy_layout_attr(&name_low) {
+        if name.starts_with(':') {
             return Err(HtmlxError::new(
                 attr_span,
                 format!(
-                    "inline/legacy layout attribute `{name}` is forbidden in `.htmlx`; move styling to `<name>.css`"
+                    "leading `:` binding prefix is removed on `{name}`; use `prop={{expr}}`, `class.name={{expr}}`, or `style.--var={{expr}}`"
                 ),
             ));
         }
@@ -199,70 +200,133 @@ pub(super) fn classify_attrs(
             return Err(HtmlxError::new(
                 attr_span,
                 format!(
-                    "unsafe HTML attribute `{name}` is forbidden in `.htmlx`; use `@event` bindings instead"
+                    "unsafe HTML attribute `{name}` is forbidden in `.htmlx`; use `@event={{handler}}` bindings instead"
                 ),
             ));
-        }
-        if let Some(bind_prop) = name.strip_prefix("bind:") {
-            parsed.two_way_binds.push(parse_two_way_bind(
-                bind_prop,
-                attr.value.as_deref(),
-                ctx,
-                attr_span,
-            )?);
-            continue;
-        }
-        if let Some(binding_name) = name.strip_prefix(':') {
-            let val = attr.value.as_deref().ok_or_else(|| {
-                HtmlxError::new(
-                    attr_span,
-                    format!("binding attribute `{name}` requires a value"),
-                )
-            })?;
-            parse_colon_binding(binding_name, val, ctx, attr_span, &mut parsed)?;
-            continue;
         }
         if let Some(ev_raw) = name.strip_prefix('@') {
             parsed.events.push(parse_checked_event_attr(
                 name,
                 ev_raw,
-                attr.value.as_deref(),
-                ctx.is_custom,
+                attr.value.as_ref(),
+                ctx,
                 attr_span,
             )?);
             continue;
         }
-        let val = attr.value.clone().unwrap_or_default();
-        if is_unsafe_url_attr(name, &val) {
+        if name_low.starts_with("class.") {
+            parse_class_toggle_attr(name, attr.value.as_ref(), ctx, attr_span, &mut parsed)?;
+            continue;
+        }
+        if name_low.starts_with("style.") {
+            parse_css_var_attr(name, attr.value.as_ref(), ctx, attr_span, &mut parsed)?;
+            continue;
+        }
+        if name_low == "style" {
             return Err(HtmlxError::new(
                 attr_span,
-                format!("unsafe URL scheme in attribute `{name}` is forbidden in `.htmlx`"),
+                "arbitrary `style` attribute is forbidden in `.htmlx`; move styling to `<name>.css` or use `style.--var={expr}`",
             ));
         }
-        if name_low == "class" {
-            if ctx.is_custom {
-                parsed.static_attrs.push((name_low, val));
-            } else {
-                for cls in val.split_whitespace() {
-                    parsed.static_classes.push(cls.to_string());
-                }
-            }
-        } else if ctx.is_custom {
+        if !ctx.is_custom && is_legacy_layout_attr(&name_low) {
             return Err(HtmlxError::new(
                 attr_span,
                 format!(
-                    "static attribute `{name}` is unsupported on custom component tags; pass a `:prop` or set it inside the child template"
+                    "inline/legacy layout attribute `{name}` is forbidden in `.htmlx`; move styling to `<name>.css`"
                 ),
             ));
-        } else {
-            parsed.static_attrs.push((name.to_string(), val));
         }
+        classify_value_attr(
+            name,
+            &name_low,
+            attr.value.as_ref(),
+            ctx,
+            attr_span,
+            &mut parsed,
+        )?;
     }
     Ok(parsed)
 }
 
+fn classify_value_attr(
+    name: &str,
+    name_low: &str,
+    raw_val: Option<&RawAttrValue>,
+    ctx: &AttrCtx<'_>,
+    span: SourceSpan,
+    parsed: &mut ParsedAttrs,
+) -> Result<(), HtmlxError> {
+    if ctx.is_custom {
+        if !is_valid_kebab_ident(name) {
+            return Err(HtmlxError::new(
+                span,
+                format!("invalid custom component prop name `{name}`"),
+            ));
+        }
+        if name_low != "class"
+            && (parsed.static_attrs.iter().any(|(k, _)| k == name)
+                || parsed.bound_attrs.iter().any(|(k, _)| k == name))
+        {
+            return Err(HtmlxError::new(
+                span,
+                format!("duplicate prop `{name}` on custom component tag"),
+            ));
+        }
+        return match raw_val {
+            Some(RawAttrValue::Quoted(val)) => {
+                parsed.static_attrs.push((name.to_string(), val.clone()));
+                Ok(())
+            }
+            Some(RawAttrValue::Braced(src)) => {
+                let expr = parse_expr(src, span, ctx.loop_vars, ctx.validator)?;
+                parsed.bound_attrs.push((name.to_string(), expr));
+                Ok(())
+            }
+            None => Err(HtmlxError::new(
+                span,
+                format!(
+                    "custom component prop `{name}` requires a value (`{name}=\"...\"` or `{name}={{expr}}`)"
+                ),
+            )),
+        };
+    }
+    match raw_val {
+        Some(RawAttrValue::Braced(src)) => {
+            let expr = parse_expr(src, span, ctx.loop_vars, ctx.validator)?;
+            if let Expr::Str(ref lit) = expr
+                && is_unsafe_url_attr(name_low, lit)
+            {
+                return Err(HtmlxError::new(
+                    span,
+                    format!("unsafe URL literal in `{name}` binding"),
+                ));
+            }
+            parsed.bound_attrs.push((name_low.to_string(), expr));
+        }
+        Some(RawAttrValue::Quoted(val)) => {
+            if is_unsafe_url_attr(name, val) {
+                return Err(HtmlxError::new(
+                    span,
+                    format!("unsafe URL scheme in attribute `{name}` is forbidden in `.htmlx`"),
+                ));
+            }
+            if name_low == "class" {
+                for cls in val.split_whitespace() {
+                    parsed.static_classes.push(cls.to_string());
+                }
+            } else {
+                parsed.static_attrs.push((name.to_string(), val.clone()));
+            }
+        }
+        None => {
+            parsed.static_attrs.push((name.to_string(), String::new()));
+        }
+    }
+    Ok(())
+}
+
 fn parse_node_ref_attr(
-    raw_val: Option<&str>,
+    raw_val: Option<&RawAttrValue>,
     ctx: &AttrCtx<'_>,
     span: SourceSpan,
 ) -> Result<String, HtmlxError> {
@@ -272,15 +336,19 @@ fn parse_node_ref_attr(
             "`ref` is unsupported on custom component tags to preserve encapsulation",
         ));
     }
-    let name = raw_val
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && is_ident(s))
-        .ok_or_else(|| {
-            HtmlxError::new(
-                span,
-                "`ref=\"field_name\"` requires a valid `NodeRef` field identifier",
-            )
-        })?;
+    let Some(RawAttrValue::Braced(inner)) = raw_val else {
+        return Err(HtmlxError::new(
+            span,
+            "`ref={field_name}` requires a braced `NodeRef` field identifier",
+        ));
+    };
+    let name = inner.trim();
+    if name.is_empty() || !is_ident(name) {
+        return Err(HtmlxError::new(
+            span,
+            "`ref={field_name}` requires a valid `NodeRef` field identifier",
+        ));
+    }
     if let Some(v) = ctx.validator {
         v.validate_node_ref(name)
             .map_err(|msg| HtmlxError::new(span, msg))?;
@@ -300,212 +368,73 @@ pub(super) fn validate_element_node_ref(
     if in_each {
         return Err(HtmlxError::new(
             span,
-            format!("`ref=\"{name}\"` cannot appear inside `<template each>`"),
+            format!("`ref={{{name}}}` cannot appear inside `<template each>`"),
         ));
     }
     if !used_refs.insert(name.to_string()) {
         return Err(HtmlxError::new(
             span,
-            format!("duplicate `ref=\"{name}\"` in the same component template"),
+            format!("duplicate `ref={{{name}}}` in the same component template"),
         ));
     }
     Ok(())
 }
 
-fn parse_two_way_bind(
-    bind_prop: &str,
-    raw_val: Option<&str>,
-    ctx: &AttrCtx<'_>,
-    span: SourceSpan,
-) -> Result<TwoWayBind, HtmlxError> {
-    if ctx.is_custom {
-        return Err(HtmlxError::new(
-            span,
-            "`bind:*` is only supported on native HTML form elements, not custom components",
-        ));
-    }
-    let kind = match bind_prop {
-        "value" => TwoWayBindKind::Value,
-        "checked" => TwoWayBindKind::Checked,
-        other => {
-            return Err(HtmlxError::new(
-                span,
-                format!("unsupported `bind:{other}`; only `bind:value` and `bind:checked` exist"),
-            ));
-        }
-    };
-    let val = raw_val.ok_or_else(|| {
-        HtmlxError::new(
-            span,
-            format!("`bind:{bind_prop}` requires a mutable local field path"),
-        )
-    })?;
-    let Expr::Path(path) = parse_expr(val, span, ctx.loop_vars, ctx.validator)? else {
-        return Err(HtmlxError::new(
-            span,
-            format!("`bind:{bind_prop}` requires a plain field path, not an expression"),
-        ));
-    };
-    let Some(root) = path.first() else {
-        return Err(HtmlxError::new(span, "empty `bind:` target path"));
-    };
-    if ctx.loop_vars.iter().any(|v| v == root) {
-        return Err(HtmlxError::new(
-            span,
-            format!("`bind:{bind_prop}` cannot mutate loop variable `{root}`"),
-        ));
-    }
-    if let Some(v) = ctx.validator {
-        v.validate_bind_root(bind_prop, root)
-            .map_err(|msg| HtmlxError::new(span, msg))?;
-    }
-    Ok(TwoWayBind { kind, path })
-}
-
-pub(super) fn validate_element_two_way_binds(
-    tag: &str,
-    attrs: &ParsedAttrs,
-    span: SourceSpan,
-) -> Result<(), HtmlxError> {
-    let Some(bind) = attrs.two_way_binds.first() else {
-        return Ok(());
-    };
-    if attrs.two_way_binds.len() > 1 {
-        return Err(HtmlxError::new(
-            span,
-            "an element may declare at most one `bind:value` or `bind:checked` directive",
-        ));
-    }
-    let has_input = attrs.events.iter().any(|e| e.kebab_name == "input");
-    match bind.kind {
-        TwoWayBindKind::Value => {
-            if !matches!(tag, "input" | "textarea" | "select") {
-                return Err(HtmlxError::new(
-                    span,
-                    format!(
-                        "`bind:value` is unsupported on `<{tag}>`; use `<input>`, `<textarea>`, or `<select>`"
-                    ),
-                ));
-            }
-            if attrs.bound_attrs.iter().any(|(k, _)| k == "value") || has_input {
-                return Err(HtmlxError::new(
-                    span,
-                    "`bind:value` conflicts with `:value` or `@input` on the same element",
-                ));
-            }
-        }
-        TwoWayBindKind::Checked => {
-            if tag != "input" {
-                return Err(HtmlxError::new(
-                    span,
-                    format!("`bind:checked` is only supported on `<input>`, not `<{tag}>`"),
-                ));
-            }
-            let is_checkbox = attrs
-                .static_attrs
-                .iter()
-                .any(|(k, v)| k.eq_ignore_ascii_case("type") && v.eq_ignore_ascii_case("checkbox"));
-            if !is_checkbox
-                || attrs
-                    .bound_attrs
-                    .iter()
-                    .any(|(k, _)| k.eq_ignore_ascii_case("type"))
-            {
-                return Err(HtmlxError::new(
-                    span,
-                    "`bind:checked` requires an explicit static `<input type=\"checkbox\">`",
-                ));
-            }
-            if attrs.bound_attrs.iter().any(|(k, _)| k == "checked") || has_input {
-                return Err(HtmlxError::new(
-                    span,
-                    "`bind:checked` conflicts with `:checked` or `@input` on the same element",
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn parse_colon_binding(
-    binding_name: &str,
-    val: &str,
+fn parse_class_toggle_attr(
+    name: &str,
+    raw_val: Option<&RawAttrValue>,
     ctx: &AttrCtx<'_>,
     span: SourceSpan,
     parsed: &mut ParsedAttrs,
 ) -> Result<(), HtmlxError> {
-    let bind_low = binding_name.to_ascii_lowercase();
-    if ctx.is_custom && bind_low.starts_with("style.") {
+    let cls = name.get("class.".len()..).unwrap_or("");
+    if cls.is_empty() {
         return Err(HtmlxError::new(
             span,
-            "`:style.--*` bindings are unsupported on custom component tags; pass a `:prop` or style via CSS",
+            "empty class name in `class.<name>={expr}` binding",
         ));
     }
-    if !ctx.is_custom && is_legacy_layout_attr(&bind_low) {
+    let Some(RawAttrValue::Braced(src)) = raw_val else {
         return Err(HtmlxError::new(
             span,
-            format!("inline/legacy layout binding `:{binding_name}` is forbidden in `.htmlx`"),
+            format!("`{name}` requires a braced condition (`{name}={{expr}}`)"),
         ));
-    }
-    if bind_low == "style" {
-        return Err(HtmlxError::new(
-            span,
-            "arbitrary `:style` string binding is forbidden; use `:style.--var-name=\"expr\"`",
-        ));
-    }
-    if !ctx.is_custom && is_forbidden_raw_attr(&bind_low) {
-        return Err(HtmlxError::new(
-            span,
-            format!("unsafe HTML attribute binding `:{binding_name}` is forbidden in `.htmlx`"),
-        ));
-    }
-    if bind_low.starts_with("class.") {
-        let cls = binding_name.get("class.".len()..).unwrap_or("");
-        if cls.is_empty() {
-            return Err(HtmlxError::new(
-                span,
-                "empty class name in `:class.` binding",
-            ));
-        }
-        let expr = parse_expr(val, span, ctx.loop_vars, ctx.validator)?;
-        parsed.class_toggles.push((cls.to_string(), expr));
-        return Ok(());
-    }
-    if bind_low.starts_with("style.") {
-        let style_prop = binding_name.get("style.".len()..).unwrap_or("");
-        if !style_prop.starts_with("--") || style_prop.len() <= 2 {
-            return Err(HtmlxError::new(
-                span,
-                format!(
-                    "`:style.{style_prop}` is forbidden; only CSS custom properties (`:style.--name`) may be bound"
-                ),
-            ));
-        }
-        let expr = parse_expr(val, span, ctx.loop_vars, ctx.validator)?;
-        parsed.css_vars.push((style_prop.to_string(), expr));
-        return Ok(());
-    }
-    let expr = parse_expr(val, span, ctx.loop_vars, ctx.validator)?;
-    if let Expr::Str(ref lit) = expr
-        && is_unsafe_url_attr(&bind_low, lit)
-    {
-        return Err(HtmlxError::new(
-            span,
-            format!("unsafe URL literal in `:{binding_name}` binding"),
-        ));
-    }
-    let key = if ctx.is_custom {
-        if !is_valid_kebab_ident(binding_name) {
-            return Err(HtmlxError::new(
-                span,
-                format!("invalid custom component prop name `:{binding_name}`"),
-            ));
-        }
-        binding_name.to_string()
-    } else {
-        bind_low
     };
-    parsed.bound_attrs.push((key, expr));
+    let expr = parse_expr(src, span, ctx.loop_vars, ctx.validator)?;
+    parsed.class_toggles.push((cls.to_string(), expr));
+    Ok(())
+}
+
+fn parse_css_var_attr(
+    name: &str,
+    raw_val: Option<&RawAttrValue>,
+    ctx: &AttrCtx<'_>,
+    span: SourceSpan,
+    parsed: &mut ParsedAttrs,
+) -> Result<(), HtmlxError> {
+    if ctx.is_custom {
+        return Err(HtmlxError::new(
+            span,
+            "`style.--*` bindings are unsupported on custom component tags; pass a prop or style via CSS",
+        ));
+    }
+    let style_prop = name.get("style.".len()..).unwrap_or("");
+    if !style_prop.starts_with("--") || style_prop.len() <= 2 {
+        return Err(HtmlxError::new(
+            span,
+            format!(
+                "`style.{style_prop}` is forbidden; only CSS custom properties (`style.--name={{expr}}`) may be bound"
+            ),
+        ));
+    }
+    let Some(RawAttrValue::Braced(src)) = raw_val else {
+        return Err(HtmlxError::new(
+            span,
+            format!("`{name}` requires a braced expression (`{name}={{expr}}`)"),
+        ));
+    };
+    let expr = parse_expr(src, span, ctx.loop_vars, ctx.validator)?;
+    parsed.css_vars.push((style_prop.to_string(), expr));
     Ok(())
 }
 
@@ -520,27 +449,24 @@ fn is_valid_kebab_ident(name: &str) -> bool {
 fn parse_checked_event_attr(
     name: &str,
     ev_raw: &str,
-    raw_val: Option<&str>,
-    is_custom: bool,
+    raw_val: Option<&RawAttrValue>,
+    ctx: &AttrCtx<'_>,
     span: SourceSpan,
 ) -> Result<EventBinding, HtmlxError> {
-    let val = raw_val.ok_or_else(|| {
-        HtmlxError::new(span, format!("event attribute `{name}` requires a handler"))
-    })?;
-    let ev = parse_event_binding(ev_raw, val, span)?;
-    if is_custom && (ev.stop_propagation || ev.prevent_default) {
+    let Some(RawAttrValue::Braced(val)) = raw_val else {
+        return Err(HtmlxError::new(
+            span,
+            format!("event attribute `{name}` requires a braced handler (`{name}={{handler}}`)"),
+        ));
+    };
+    let ev = parse_event_binding(ev_raw, val, ctx, span)?;
+    if ctx.is_custom && (ev.stop_propagation || ev.prevent_default) {
         return Err(HtmlxError::new(
             span,
             "`.stop` / `.prevent` modifiers are unsupported on custom component emits",
         ));
     }
-    if is_custom && ev.arg == EventArg::Event {
-        return Err(HtmlxError::new(
-            span,
-            "custom component emit uses `$value`, not `$event`",
-        ));
-    }
-    if is_custom && !is_valid_kebab_ident(&ev.kebab_name) {
+    if ctx.is_custom && !is_valid_kebab_ident(&ev.kebab_name) {
         return Err(HtmlxError::new(
             span,
             format!("invalid custom component event name `@{}`", ev.kebab_name),
@@ -552,6 +478,7 @@ fn parse_checked_event_attr(
 fn parse_event_binding(
     ev_raw: &str,
     handler_raw: &str,
+    ctx: &AttrCtx<'_>,
     span: SourceSpan,
 ) -> Result<EventBinding, HtmlxError> {
     let mut parts = ev_raw.split('.');
@@ -588,32 +515,28 @@ fn parse_event_binding(
             ));
         };
         let handler = handler_raw_name.trim();
-        let arg = match arg_raw.trim() {
-            "$value" => EventArg::Value,
-            "$event" => EventArg::Event,
-            _ => {
-                return Err(HtmlxError::new(
-                    span,
-                    format!(
-                        "event handler `{handler_raw}` must be `handler`, `handler($value)`, or `handler($event)`"
-                    ),
-                ));
-            }
-        };
         if !is_ident(handler) {
             return Err(HtmlxError::new(
                 span,
+                format!("event handler `{handler_raw}` must be `handler` or `handler(arg_expr)`"),
+            ));
+        }
+        let arg_trimmed = arg_raw.trim();
+        if arg_trimmed == "$value" || arg_trimmed == "$event" {
+            return Err(HtmlxError::new(
+                span,
                 format!(
-                    "event handler `{handler_raw}` must be `handler`, `handler($value)`, or `handler($event)`"
+                    "explicit `{arg_trimmed}` is no longer needed; write `@{kebab_name}={{{handler}}}` and accept the payload in your Rust method signature"
                 ),
             ));
         }
+        let arg_expr = parse_expr(arg_trimmed, span, &[], ctx.validator)?;
         Ok(EventBinding {
             kebab_name: kebab_name.to_string(),
             stop_propagation,
             prevent_default,
             handler: handler.to_string(),
-            arg,
+            arg: EventArg::Expr(arg_expr),
         })
     } else if is_ident(trimmed) {
         Ok(EventBinding {
@@ -621,13 +544,13 @@ fn parse_event_binding(
             stop_propagation,
             prevent_default,
             handler: trimmed.to_string(),
-            arg: EventArg::None,
+            arg: EventArg::Auto,
         })
     } else {
         Err(HtmlxError::new(
             span,
             format!(
-                "event handler `{handler_raw}` must be a method identifier, `method($value)`, or `method($event)`"
+                "event handler `{handler_raw}` must be a method identifier or `method(arg_expr)`"
             ),
         ))
     }

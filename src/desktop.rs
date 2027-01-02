@@ -147,3 +147,64 @@ pub fn run_headless<V: ViewRoot<Ctx>, Ctx>(ctx: &Ctx, frames: usize) -> Result<(
     );
     Ok(())
 }
+
+/// Interactive headless session supporting frame stepping and PNG framebuffer capture.
+pub struct HeadlessSession<'a, V: ViewRoot<Ctx>, Ctx> {
+    session: EngineSession<NativeApp<V, Ctx, &'a Ctx>>,
+    elapsed_us: u64,
+}
+
+impl<'a, V: ViewRoot<Ctx>, Ctx> HeadlessSession<'a, V, Ctx> {
+    /// Builds a headless session sized to `width` x `height` using `config`.
+    pub fn new(
+        ctx: &'a Ctx,
+        width: u32,
+        height: u32,
+        config: RendererRuntimeConfig,
+    ) -> Result<Self, String> {
+        let handle = krui_signals::try_tokio_handle()
+            .map_err(|err| format!("failed to initialize shared tokio runtime: {err}"))?;
+        let app = NativeApp::<V, Ctx, &'a Ctx>::builder(ctx)
+            .asset_loader(Arc::new(krui_assets::FsAssetLoader::new()))
+            .with_tokio_handle(handle)
+            .non_quiescent_policy(NonQuiescentCommitPolicy::CommitPartial)
+            .build();
+        Ok(Self {
+            session: EngineSession::with_config(app, width, height, config),
+            elapsed_us: 0,
+        })
+    }
+
+    /// Mutable access to the hosted [`NativeApp`] for input dispatch and semantics queries.
+    pub fn app_mut(&mut self) -> &mut NativeApp<V, Ctx, &'a Ctx> {
+        self.session.app_mut()
+    }
+
+    /// Polls pending work, advances simulation time by `dt_secs`, and renders waiting for GPU work.
+    pub fn step_frame(&mut self, dt_secs: f32) {
+        let step_dt = if dt_secs.is_finite() && dt_secs > 0.0 {
+            dt_secs
+        } else {
+            0.0
+        };
+        let _ = self.session.poll_and_step_with_gpu_wait(
+            krui_ui_types::Timestamp::from_micros(self.elapsed_us),
+            step_dt,
+        );
+        let step_us = (f64::from(step_dt) * 1_000_000.0).round() as u64;
+        self.elapsed_us = self.elapsed_us.saturating_add(step_us);
+    }
+
+    /// Returns the most recently rendered RGBA framebuffer bytes when available.
+    pub fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
+        self.session.framebuffer_rgba()
+    }
+
+    /// Saves the most recently rendered framebuffer as a straight-alpha PNG file.
+    pub fn save_framebuffer_png(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), String> {
+        self.session.save_framebuffer_png(path)
+    }
+}

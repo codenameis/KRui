@@ -3,26 +3,26 @@
     <button
       type="button"
       class="request-btn"
-      :disabled="fetching"
-      @click="on_request_click"
+      disabled={fetching}
+      @click={on_request_click}
     >
-      <template if="fetching">서비스 통신 중...</template>
+      <template if={fetching}>서비스 통신 중...</template>
       <template else>+ 새 컨트롤 받아오기</template>
     </button>
-    <button type="button" class="reorder-btn" @click="on_reverse_items">정렬 반전</button>
+    <button type="button" class="reorder-btn" @click={on_reverse_items}>정렬 반전</button>
   </header>
 
   <section class="chip-grid">
-    <template each="item in items" key="item.id" d:count="2">
+    <template each={item in items} key={item.id} d:count="2">
       <item-chip
-        :id="item.id"
-        :title="item.title"
-        @select="on_chip_select($value)"
+        id={item.id}
+        title={item.title}
+        @select={on_chip_select}
       />
     </template>
   </section>
 
   <output class="console" d:text="[컨트롤 #1] 클릭 이벤트 메시지 출력">
-    {{ output_message }}
+    {output_message}
   </output>
 </main>

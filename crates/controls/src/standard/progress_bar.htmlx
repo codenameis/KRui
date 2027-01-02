@@ -1,20 +1,20 @@
 <div class="ui-progress-host">
-  <template if="kind == 'linear'">
-    <div class="ui-progress-linear" :class.is-indeterminate="indeterminate">
+  <template if={kind == "linear"}>
+    <div class="ui-progress-linear" class.is-indeterminate={indeterminate}>
       <div class="ui-progress-track">
-        <div class="ui-progress-fill" :style.--progress-pct="pct_css"></div>
+        <div class="ui-progress-fill" style.--progress-pct={pct_css}></div>
       </div>
-      <span class="ui-progress-label">{{ label }}</span>
+      <span class="ui-progress-label">{display_label}</span>
     </div>
   </template>
   <template else>
     <div class="ui-progress-circular-wrap">
       <div
         class="ui-progress-ring"
-        :class.is-indeterminate="indeterminate"
-        :style.--progress-deg="deg_css"
+        class.is-indeterminate={indeterminate}
+        style.--progress-deg={deg_css}
       >
-        <div class="ui-progress-ring-inner">{{ label }}</div>
+        <div class="ui-progress-ring-inner">{display_label}</div>
       </div>
     </div>
   </template>

@@ -1,0 +1,14 @@
+<div class="tb-field" class.is-error={error != ""}>
+  <label class="tb-label">{label}</label>
+  <input
+    class="tb-input"
+    class.is-error={error != ""}
+    type="text"
+    placeholder={placeholder}
+    value={value}
+    @input={on_input}
+  />
+  <template if={error != ""}>
+    <span class="tb-error">{error}</span>
+  </template>
+</div>

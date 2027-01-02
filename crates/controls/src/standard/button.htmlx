@@ -1,22 +1,22 @@
 <button
   type="button"
   class="ui-btn"
-  :class.ui-btn-primary="variant == 'primary'"
-  :class.ui-btn-secondary="variant == 'secondary'"
-  :class.ui-btn-outline="variant == 'outline'"
-  :class.ui-btn-ghost="variant == 'ghost'"
-  :class.ui-btn-icon="variant == 'icon'"
-  :disabled="disabled"
-  @click="on_click"
+  class.ui-btn-primary={variant == "primary"}
+  class.ui-btn-secondary={variant == "secondary"}
+  class.ui-btn-outline={variant == "outline"}
+  class.ui-btn-ghost={variant == "ghost"}
+  class.ui-btn-icon={variant == "icon"}
+  disabled={disabled}
+  @click={on_click}
 >
-  <template if="has_icon_svg">
-    <svg class="ui-icon ui-icon-md ui-btn-svg" :src="icon_src" aria-hidden="true"></svg>
+  <template if={has_icon_svg}>
+    <svg class="ui-icon ui-icon-md ui-btn-svg" src={icon_src} aria-hidden="true"></svg>
   </template>
-  <template else-if="icon != ''">
-    <span class="ui-btn-glyph">{{ icon }}</span>
+  <template else-if={icon != ""}>
+    <span class="ui-btn-glyph">{icon}</span>
   </template>
-  <template if="label != ''">
-    <span class="ui-btn-label">{{ label }}</span>
+  <template if={label != ""}>
+    <span class="ui-btn-label">{label}</span>
   </template>
   <slot />
 </button>

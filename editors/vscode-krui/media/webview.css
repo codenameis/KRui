@@ -119,10 +119,9 @@ button.tool-btn.active {
   min-height: 0;
   overflow: hidden;
   outline: none;
-  background:
-    radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.08), transparent 48%),
-    radial-gradient(circle at 80% 80%, rgba(14, 165, 233, 0.07), transparent 48%),
-    var(--vscode-editor-background, #111317);
+  background-color: var(--vscode-editor-background, #111317);
+  background-image: radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+  background-size: 16px 16px;
 }
 
 #artboard-frame {
@@ -434,4 +433,78 @@ button.tool-btn.active {
   display: flex;
   justify-content: flex-end;
   margin-top: 6px;
+}
+
+.wb-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  background: var(--vscode-editorGroupHeader-tabsBackground, #1d2027);
+}
+
+.wb-bar[hidden] {
+  display: none;
+}
+
+.wb-meta {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.usage-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.22));
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.usage-code {
+  display: block;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.option-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.widget-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.22));
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.widget-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.widget-card-meta {
+  font-size: 10px;
+  opacity: 0.72;
+  font-family: var(--vscode-editor-font-family, monospace);
+  word-break: break-word;
+}
+
+.widget-card-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
 }

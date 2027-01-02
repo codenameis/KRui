@@ -9,6 +9,6 @@
     <div class="tw-avatar is-emerald is-stacked"><span>AL</span></div>
     <div class="tw-avatar is-rose is-stacked"><span>SN</span></div>
     <div class="tw-avatar is-slate is-stacked"><span>DW</span></div>
-    <div class="tw-avatar is-more is-stacked"><span>{{ overflow_label }}</span></div>
+    <div class="tw-avatar is-more is-stacked"><span>{overflow_label}</span></div>
   </div>
 </div>

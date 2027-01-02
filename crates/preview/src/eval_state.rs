@@ -1,8 +1,17 @@
 //! Expression evaluator, design-time state seeding, and Studio State drawer mutations.
 
+mod loop_schema;
+
+use crate::component_contract::{
+    ComponentContract, PropValueKind, builtin_icon_names, extract_ui_local_defaults,
+};
 use crate::workspace_index::{SeedLiteral, SiblingRsMeta};
 use krui_htmlx_parser::{
     BinOp, ComponentIr, ElementIr, Expr, ParsedTemplate, TemplateNode, TextPart,
+};
+use loop_schema::{
+    collect_loop_subfields, collect_loop_subfields_nodes, collect_snapshots, literal_hint,
+    make_sample_item,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,6 +77,7 @@ pub struct StudioFieldSnapshot {
     pub value: String,
     pub writable: bool,
     pub list_len: Option<usize>,
+    pub options: Vec<String>,
 }
 
 /// Scoped state store backing standalone `.htmlx` rendering and live State drawer edits.
@@ -75,6 +85,7 @@ pub struct StudioFieldSnapshot {
 pub struct PreviewStateStore {
     values: BTreeMap<String, PreviewValue>,
     roles: BTreeMap<String, String>,
+    options: BTreeMap<String, Vec<String>>,
     list_templates: BTreeMap<String, BTreeMap<String, PreviewValue>>,
     actions: Vec<String>,
     next_item_seq: usize,
@@ -84,6 +95,17 @@ impl PreviewStateStore {
     /// Seeds defaults from sibling `.rs` metadata and synthesizes missing `.htmlx` bindings.
     #[must_use]
     pub fn seed(template: &ParsedTemplate, rs_meta: &SiblingRsMeta) -> Self {
+        Self::seed_with_contract(template, rs_meta, None, None)
+    }
+
+    /// Seeds defaults honoring `#[ui(default = ...)]`, root `d:prop.*`, and [`ComponentContract`] options.
+    #[must_use]
+    pub fn seed_with_contract(
+        template: &ParsedTemplate,
+        rs_meta: &SiblingRsMeta,
+        rs_src: Option<&str>,
+        contract: Option<&ComponentContract>,
+    ) -> Self {
         let mut store = Self {
             actions: rs_meta.actions.clone(),
             ..Self::default()
@@ -91,23 +113,53 @@ impl PreviewStateStore {
         for prop in &rs_meta.prop_fields {
             store.roles.insert(prop.clone(), "prop".to_string());
         }
+        if let Some(src) = rs_src {
+            for (field, lit) in extract_ui_local_defaults(src) {
+                store.set_path(&field, seed_literal_to_preview(lit));
+            }
+        }
         for (path, lit) in &rs_meta.scalar_defaults {
-            let val = match lit {
-                SeedLiteral::Bool(b) => PreviewValue::Bool(*b),
-                SeedLiteral::Int(i) => PreviewValue::Int(*i),
-                SeedLiteral::Float(f) => PreviewValue::Float(*f),
-                SeedLiteral::Str(s) => PreviewValue::Str(s.clone()),
-            };
-            store.set_path(path, val);
+            store.set_path(path, seed_literal_to_preview(lit.clone()));
+        }
+        if let Some(c) = contract {
+            for p in &c.props {
+                match &p.value_kind {
+                    PropValueKind::StringUnion { literals, .. } if !literals.is_empty() => {
+                        store.options.insert(p.field_name.clone(), literals.clone());
+                    }
+                    PropValueKind::IconName => {
+                        let names = builtin_icon_names()
+                            .iter()
+                            .map(|s| (*s).to_string())
+                            .collect();
+                        store.options.insert(p.field_name.clone(), names);
+                        if !store.values.contains_key(&p.field_name) {
+                            let default_icon = if p.field_name == "name" {
+                                "sparkles"
+                            } else {
+                                ""
+                            };
+                            store.set_path(
+                                &p.field_name,
+                                PreviewValue::Str(default_icon.to_string()),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         let mut loop_vars = BTreeSet::new();
         seed_from_element(&template.root, &mut loop_vars, &mut store, 0);
+        for (prop_kebab, raw) in &template.root.attrs.design.prop_overrides {
+            store.set_path(&prop_kebab.replace('-', "_"), parse_design_prop_value(raw));
+        }
         if store.values.contains_key("svg_src") || store.values.contains_key("icon_src") {
-            let needs_default_name = store
+            let needs_name = store
                 .values
                 .get("name")
                 .is_none_or(|v| v.to_display_string().trim().is_empty());
-            if needs_default_name && store.roles.contains_key("name") {
+            if needs_name && store.roles.contains_key("name") {
                 store.values.insert(
                     "name".to_string(),
                     PreviewValue::Str("sparkles".to_string()),
@@ -116,6 +168,12 @@ impl PreviewStateStore {
             derive_control_icon_props(&mut store.values);
         }
         store
+    }
+
+    /// Reads a top-level value stored under `field`.
+    #[must_use]
+    pub fn value_at(&self, field: &str) -> Option<&PreviewValue> {
+        self.values.get(field)
     }
 
     /// Evaluates `expr` against top-level store values plus optional `props` and `loop_scope`.
@@ -221,7 +279,7 @@ impl PreviewStateStore {
     pub fn field_snapshots(&self) -> Vec<StudioFieldSnapshot> {
         let mut out = Vec::new();
         for (name, val) in &self.values {
-            collect_snapshots(name, val, &self.roles, &mut out);
+            collect_snapshots(name, val, &self.roles, &self.options, &mut out);
         }
         out
     }
@@ -384,8 +442,13 @@ fn seed_from_element(
     store: &mut PreviewStateStore,
     depth: usize,
 ) {
-    for (_, expr) in &el.attrs.bound_attrs {
-        seed_from_expr(expr, loop_vars, store, PreviewValue::Str(String::new()));
+    for (attr, expr) in &el.attrs.bound_attrs {
+        let hint = if attr == "disabled" || (attr == "checked" && el.tag == "input") {
+            PreviewValue::Bool(false)
+        } else {
+            PreviewValue::Str(String::new())
+        };
+        seed_from_expr(expr, loop_vars, store, hint);
     }
     for (_, expr) in &el.attrs.class_toggles {
         seed_from_expr(expr, loop_vars, store, PreviewValue::Bool(false));
@@ -406,19 +469,40 @@ fn seed_from_element(
             PreviewValue::Str(default.to_string()),
         );
     }
-    for bind in &el.attrs.two_way_binds {
-        let default = match bind.kind {
-            krui_htmlx_parser::TwoWayBindKind::Value => PreviewValue::Str(String::new()),
-            krui_htmlx_parser::TwoWayBindKind::Checked => PreviewValue::Bool(false),
-        };
-        if bind.path.first().is_some_and(|r| !loop_vars.contains(r)) {
-            store.ensure_missing_path(&bind.path, default);
-        }
-    }
     if let Some(parts) = &el.inline_text {
         seed_from_text_parts(parts, loop_vars, store);
     }
     seed_from_nodes(&el.children, loop_vars, store, depth + 1);
+}
+
+fn seed_literal_to_preview(lit: SeedLiteral) -> PreviewValue {
+    match lit {
+        SeedLiteral::Bool(b) => PreviewValue::Bool(b),
+        SeedLiteral::Int(i) => PreviewValue::Int(i),
+        SeedLiteral::Float(f) => PreviewValue::Float(f),
+        SeedLiteral::Str(s) => PreviewValue::Str(s),
+    }
+}
+
+/// Parses a quoted `d:prop.<name>="..."` string into a typed [`PreviewValue`].
+#[must_use]
+pub(crate) fn parse_design_prop_value(raw: &str) -> PreviewValue {
+    let t = raw.trim();
+    if t.eq_ignore_ascii_case("true") {
+        return PreviewValue::Bool(true);
+    }
+    if t.eq_ignore_ascii_case("false") {
+        return PreviewValue::Bool(false);
+    }
+    if let Ok(i) = t.parse::<i64>() {
+        return PreviewValue::Int(i);
+    }
+    if let Ok(f) = t.parse::<f64>()
+        && f.is_finite()
+    {
+        return PreviewValue::Float(f);
+    }
+    PreviewValue::Str(raw.to_string())
 }
 
 fn seed_from_component(
@@ -609,152 +693,5 @@ fn seed_from_expr(
             seed_from_expr(rhs, loop_vars, store, next_hint);
         }
         Expr::Bool(_) | Expr::Int(_) | Expr::Float(_) | Expr::Str(_) => {}
-    }
-}
-
-fn literal_hint(expr: &Expr) -> Option<PreviewValue> {
-    match expr {
-        Expr::Bool(_) => Some(PreviewValue::Bool(false)),
-        Expr::Int(_) => Some(PreviewValue::Int(0)),
-        Expr::Float(_) => Some(PreviewValue::Float(0.0)),
-        Expr::Str(_) => Some(PreviewValue::Str(String::new())),
-        _ => None,
-    }
-}
-
-fn collect_loop_subfields(expr: &Expr, item_var: &str, out: &mut BTreeMap<String, PreviewValue>) {
-    match expr {
-        Expr::Path(parts)
-            if parts.first().map(String::as_str) == Some(item_var) && parts.len() >= 2 =>
-        {
-            out.entry(parts[1].clone())
-                .or_insert_with(|| PreviewValue::Str(parts[1].clone()));
-        }
-        Expr::Not(inner) => collect_loop_subfields(inner, item_var, out),
-        Expr::Binary { lhs, rhs, .. } => {
-            collect_loop_subfields(lhs, item_var, out);
-            collect_loop_subfields(rhs, item_var, out);
-        }
-        _ => {}
-    }
-}
-
-fn collect_loop_subfields_nodes(
-    nodes: &[TemplateNode],
-    item_var: &str,
-    out: &mut BTreeMap<String, PreviewValue>,
-) {
-    for node in nodes {
-        match node {
-            TemplateNode::Element(el) => {
-                for (_, e) in &el.attrs.bound_attrs {
-                    collect_loop_subfields(e, item_var, out);
-                }
-                for (_, e) in &el.attrs.class_toggles {
-                    collect_loop_subfields(e, item_var, out);
-                }
-                if let Some(parts) = &el.inline_text {
-                    for p in parts {
-                        if let TextPart::Expr(e) = p {
-                            collect_loop_subfields(e, item_var, out);
-                        }
-                    }
-                }
-                collect_loop_subfields_nodes(&el.children, item_var, out);
-            }
-            TemplateNode::Component(comp) => {
-                for (_, e) in &comp.attrs.bound_attrs {
-                    collect_loop_subfields(e, item_var, out);
-                }
-                for (_, sn) in &comp.slots {
-                    collect_loop_subfields_nodes(sn, item_var, out);
-                }
-            }
-            TemplateNode::If {
-                cond,
-                then_children,
-                else_children,
-                ..
-            } => {
-                collect_loop_subfields(cond, item_var, out);
-                collect_loop_subfields_nodes(then_children, item_var, out);
-                collect_loop_subfields_nodes(else_children, item_var, out);
-            }
-            TemplateNode::Each {
-                list_expr,
-                key_expr,
-                children,
-                ..
-            } => {
-                collect_loop_subfields(list_expr, item_var, out);
-                collect_loop_subfields(key_expr, item_var, out);
-                collect_loop_subfields_nodes(children, item_var, out);
-            }
-            TemplateNode::Text(parts, _) => {
-                for p in parts {
-                    if let TextPart::Expr(e) = p {
-                        collect_loop_subfields(e, item_var, out);
-                    }
-                }
-            }
-            TemplateNode::Slot { .. } => {}
-        }
-    }
-}
-
-fn make_sample_item(seq: usize, schema: &BTreeMap<String, PreviewValue>) -> PreviewValue {
-    if schema.is_empty() {
-        return PreviewValue::Str(format!("Item {seq}"));
-    }
-    let mut obj = BTreeMap::new();
-    for field in schema.keys() {
-        let val = if field == "id" {
-            PreviewValue::Int(seq as i64)
-        } else {
-            PreviewValue::Str(format!("{field} {seq}"))
-        };
-        obj.insert(field.clone(), val);
-    }
-    PreviewValue::Object(obj)
-}
-
-fn collect_snapshots(
-    prefix: &str,
-    val: &PreviewValue,
-    roles: &BTreeMap<String, String>,
-    out: &mut Vec<StudioFieldSnapshot>,
-) {
-    match val {
-        PreviewValue::Object(map) => {
-            for (k, v) in map {
-                collect_snapshots(&format!("{prefix}.{k}"), v, roles, out);
-            }
-        }
-        PreviewValue::List(items) => {
-            out.push(StudioFieldSnapshot {
-                name: prefix.to_string(),
-                kind: "list".to_string(),
-                role: roles
-                    .get(prefix)
-                    .cloned()
-                    .unwrap_or_else(|| "state".to_string()),
-                value: format!("{}", items.len()),
-                writable: true,
-                list_len: Some(items.len()),
-            });
-        }
-        scalar => {
-            out.push(StudioFieldSnapshot {
-                name: prefix.to_string(),
-                kind: scalar.kind_name().to_string(),
-                role: roles
-                    .get(prefix)
-                    .cloned()
-                    .unwrap_or_else(|| "state".to_string()),
-                value: scalar.to_display_string(),
-                writable: true,
-                list_len: None,
-            });
-        }
     }
 }

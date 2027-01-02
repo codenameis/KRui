@@ -1,5 +1,5 @@
 <main class="hello-root">
   <h1>Hello, KRui!</h1>
-  <p>Count: {{ count }}</p>
-  <button type="button" @click="inc">Increment</button>
+  <p>Count: {count}</p>
+  <button type="button" @click={inc}>Increment</button>
 </main>

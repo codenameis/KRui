@@ -1,6 +1,6 @@
 <main class="outer-view">
-  <button type="button" class="init-btn" @click="on_init">Init</button>
-  <mid-view :prefix="prefix" @forwarded="on_mid_forwarded($value)" />
-  <output class="outer-result">{{ result }}</output>
-  <span class="outer-count">{{ count }}</span>
+  <button type="button" class="init-btn" @click={on_init}>Init</button>
+  <mid-view prefix={prefix} @forwarded={on_mid_forwarded} />
+  <output class="outer-result">{result}</output>
+  <span class="outer-count">{count}</span>
 </main>

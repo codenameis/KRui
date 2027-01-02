@@ -2,14 +2,17 @@
 
 use super::catalog::{
     ComponentCatalogEntry, CssSymbolIndex, WorkspaceIntelCache, kebab_field_match,
-    levenshtein_best, load_sibling_rs,
+    levenshtein_best, load_sibling_rs, opening_tag_end,
+};
+use super::component_assist::{
+    PropCheckCtx, check_component_props_and_imports, check_design_value_attr,
+    mask_comments_and_quotes,
 };
 use super::{IntelDiagnostic, IntelSeverity, IntelSpan};
 use crate::workspace_index::{ComponentKindMeta, SiblingRsMeta, VirtualBufferMap};
 use krui_htmlx_parser::{
-    ComponentIr, DomEventPayloadKind, ElementIr, EventArg, EventBinding, FieldValidator,
-    HtmlxError, LineIndex, SourceSpan, TemplateNode, find_dom_event, parse_htmlx_standalone,
-    parse_htmlx_with_validator, pascal_to_kebab,
+    ComponentIr, ElementIr, EventArg, EventBinding, FieldValidator, HtmlxError, LineIndex,
+    SourceSpan, TemplateNode, find_dom_event, parse_htmlx_standalone, parse_htmlx_with_validator,
 };
 use std::path::Path;
 
@@ -62,40 +65,6 @@ impl FieldValidator for SiblingRsFieldValidator<'_> {
         }
         Err(format!("unknown `NodeRef` field `{name}`"))
     }
-
-    fn validate_bind_root(&self, bind_prop: &str, root: &str) -> Result<(), String> {
-        if !self.meta.field_types.contains_key(root) {
-            let hint = levenshtein_best(
-                root,
-                self.meta
-                    .field_types
-                    .keys()
-                    .filter(|k| {
-                        !self.meta.symbols.non_expr_fields.contains(*k)
-                            && !self.meta.prop_fields.iter().any(|p| p == *k)
-                    })
-                    .map(String::as_str),
-                2,
-            );
-            return match hint {
-                Some(cand) => Err(format!(
-                    "unknown field `{root}` in `bind:{bind_prop}`; did you mean `{cand}`?"
-                )),
-                None => Err(format!("unknown field `{root}` in `bind:{bind_prop}`")),
-            };
-        }
-        if self.meta.prop_fields.iter().any(|p| p == root) {
-            return Err(format!(
-                "`bind:{bind_prop}` target `{root}` cannot be a read-only `Prop<T>` field"
-            ));
-        }
-        if self.meta.symbols.non_expr_fields.contains(root) {
-            return Err(format!(
-                "`bind:{bind_prop}` target `{root}` must be a mutable local state field"
-            ));
-        }
-        Ok(())
-    }
 }
 
 struct CheckCtx<'a> {
@@ -112,6 +81,11 @@ struct CheckCtx<'a> {
 }
 
 /// Runs syntax parsing plus multi-diagnostic semantic and CSS Warning/Hint checks.
+pub(super) struct SiblingRsContext<'a> {
+    pub(super) rs_path: Option<&'a Path>,
+    pub(super) meta: &'a SiblingRsMeta,
+}
+
 pub(super) fn analyze_document_inner(
     htmlx_path: &Path,
     src: &str,
@@ -119,27 +93,57 @@ pub(super) fn analyze_document_inner(
     vbufs: &VirtualBufferMap,
     cache: &mut WorkspaceIntelCache,
 ) -> Vec<IntelDiagnostic> {
-    let lines = LineIndex::new(src);
     let (rs_path, parent_meta) = load_sibling_rs(htmlx_path, vbufs);
+    analyze_document_with_meta(
+        htmlx_path,
+        src,
+        workspace_root,
+        SiblingRsContext {
+            rs_path: rs_path.as_deref(),
+            meta: &parent_meta,
+        },
+        vbufs,
+        cache,
+    )
+}
+
+pub(super) fn analyze_document_with_meta(
+    htmlx_path: &Path,
+    src: &str,
+    workspace_root: &Path,
+    sibling: SiblingRsContext<'_>,
+    vbufs: &VirtualBufferMap,
+    cache: &mut WorkspaceIntelCache,
+) -> Vec<IntelDiagnostic> {
+    let (rs_path, parent_meta) = (sibling.rs_path, sibling.meta);
+    let lines = LineIndex::new(src);
     let has_parent_rs = rs_path.is_some() && parent_meta.struct_name.is_some();
     let parsed = if has_parent_rs {
-        let validator = SiblingRsFieldValidator { meta: &parent_meta };
+        let validator = SiblingRsFieldValidator { meta: parent_meta };
         parse_htmlx_with_validator(src, &validator)
     } else {
         parse_htmlx_standalone(src)
     };
     let parsed = match parsed {
         Ok(tpl) => tpl,
-        Err(err) => return vec![classify_parse_error(src, &lines, &err)],
+        Err(err) => {
+            let mut diags = Vec::new();
+            collect_legacy_syntax_diagnostics(src, &lines, &mut diags);
+            let err_line = err.span.line.max(1);
+            if !diags.iter().any(|d| d.span.start_line == err_line) {
+                diags.push(classify_parse_error(src, &lines, &err));
+            }
+            return diags;
+        }
     };
-    let css_index = cache.css_index_for(htmlx_path, workspace_root, &parent_meta, vbufs);
+    let css_index = cache.css_index_for(htmlx_path, workspace_root, parent_meta, vbufs);
     let mut out = Vec::new();
     let mut ctx = CheckCtx {
         htmlx_path,
         src,
         lines: &lines,
         workspace_root,
-        parent_meta: &parent_meta,
+        parent_meta,
         has_parent_rs,
         vbufs,
         css_index: &css_index,
@@ -153,6 +157,7 @@ pub(super) fn analyze_document_inner(
 fn check_element(el: &ElementIr, ctx: &mut CheckCtx<'_>) {
     let tag_end = opening_tag_end(ctx.src, el.span.start_byte);
     let tag_slice = ctx.src.get(el.span.start_byte..tag_end).unwrap_or("");
+    check_design_value_attr(el, tag_slice, ctx.lines, ctx.out);
     for ev in &el.attrs.events {
         check_dom_event(ev, el.span, tag_slice, ctx);
         check_handler_signature(ev, el.span, tag_slice, ctx);
@@ -238,27 +243,6 @@ fn check_dom_event(
             ),
         ));
     }
-    if ev.arg == EventArg::Value && spec.payload == DomEventPayloadKind::None {
-        ctx.out.push(simple_diag(
-            span,
-            IntelSeverity::Error,
-            "invalid-event-arg",
-            format!(
-                "DOM event `@{}` does not carry a `$value` payload",
-                ev.kebab_name
-            ),
-        ));
-    } else if ev.arg == EventArg::Event && spec.payload == DomEventPayloadKind::None {
-        ctx.out.push(simple_diag(
-            span,
-            IntelSeverity::Warning,
-            "redundant-event-arg",
-            format!(
-                "DOM event `@{}` does not carry an `$event` payload; omit `($event)`",
-                ev.kebab_name
-            ),
-        ));
-    }
 }
 
 fn check_handler_signature(
@@ -298,31 +282,19 @@ fn check_handler_signature(
         });
         return;
     }
-    if let Some(param_opt) = ctx.parent_meta.symbols.action_params.get(&ev.handler) {
-        let expects_arg = param_opt.is_some();
-        let passes_arg = ev.arg != EventArg::None;
-        if expects_arg && !passes_arg {
-            ctx.out.push(simple_diag(
-                span,
-                IntelSeverity::Warning,
-                "handler-arity-mismatch",
-                format!(
-                    "handler `{}` expects a parameter (`{}`), but no `$value`/`$event` argument was passed",
-                    ev.handler,
-                    param_opt.as_deref().unwrap_or("_")
-                ),
-            ));
-        } else if !expects_arg && passes_arg {
-            ctx.out.push(simple_diag(
-                span,
-                IntelSeverity::Warning,
-                "handler-arity-mismatch",
-                format!(
-                    "handler `{}` takes no event parameter, but an argument was passed",
-                    ev.handler
-                ),
-            ));
-        }
+    if let Some(param_opt) = ctx.parent_meta.symbols.action_params.get(&ev.handler)
+        && matches!(ev.arg, EventArg::Expr(_))
+        && param_opt.is_none()
+    {
+        ctx.out.push(simple_diag(
+            span,
+            IntelSeverity::Warning,
+            "handler-arity-mismatch",
+            format!(
+                "handler `{}` takes no parameter, but an explicit argument was passed",
+                ev.handler
+            ),
+        ));
     }
 }
 
@@ -418,41 +390,17 @@ fn check_component_contract(
             ),
         ));
     }
-    let child_props_kebab: Vec<String> = child
-        .meta
-        .prop_fields
-        .iter()
-        .map(|f| pascal_to_kebab(f).replace('_', "-"))
-        .collect();
-    for (prop_kebab, _) in &comp.attrs.bound_attrs {
-        if !child
-            .meta
-            .prop_fields
-            .iter()
-            .any(|p| kebab_field_match(prop_kebab, p))
-        {
-            let needle = format!(":{prop_kebab}");
-            let span = find_attr_name_span(ctx.lines, comp.span.start_byte, tag_slice, &needle)
-                .unwrap_or(tag_span);
-            let hint =
-                levenshtein_best(prop_kebab, child_props_kebab.iter().map(String::as_str), 2);
-            let msg = match hint {
-                Some(c) => format!(
-                    "unknown prop `:{prop_kebab}` on `<{}>`; did you mean `:{c}`?",
-                    comp.kebab_tag
-                ),
-                None => format!("unknown prop `:{prop_kebab}` on `<{}>`", comp.kebab_tag),
-            };
-            ctx.out.push(IntelDiagnostic {
-                span,
-                severity: IntelSeverity::Error,
-                code: "unknown-prop".to_string(),
-                message: msg,
-                suggestion: hint.map(|c| format!(":{c}")),
-                replacement_span: hint.map(|_| span),
-            });
-        }
-    }
+    check_component_props_and_imports(
+        comp,
+        child,
+        &PropCheckCtx {
+            parent_meta: ctx.parent_meta,
+            tag_span,
+            tag_slice,
+            lines: ctx.lines,
+        },
+        ctx.out,
+    );
     let child_emits_kebab: Vec<String> = child
         .meta
         .symbols
@@ -519,7 +467,7 @@ fn check_element_css(el: &ElementIr, tag_slice: &str, ctx: &mut CheckCtx<'_>) {
     }
     for (var_name, _) in &el.attrs.css_vars {
         if !ctx.css_index.custom_props.contains(var_name) {
-            let needle = format!(":style.{var_name}");
+            let needle = format!("style.{var_name}");
             let span = find_attr_name_span(ctx.lines, el.span.start_byte, tag_slice, &needle)
                 .unwrap_or_else(|| IntelSpan::from_source_span(el.span));
             let hint = levenshtein_best(
@@ -560,7 +508,7 @@ fn check_single_css_class(
         return;
     }
     let span = if is_toggle {
-        let needle = format!(":class.{cls}");
+        let needle = format!("class.{cls}");
         find_attr_name_span(ctx.lines, el_span.start_byte, tag_slice, &needle)
             .and_then(|_| find_token_in_slice(ctx.lines, el_span.start_byte, tag_slice, cls))
     } else {
@@ -627,7 +575,9 @@ fn classify_parse_error(src: &str, lines: &LineIndex<'_>, err: &HtmlxError) -> I
             };
         }
     }
-    if err.message.contains("requires a `key=") {
+    if err.message.contains("requires a braced `key={...}`")
+        || err.message.contains("requires a `key=")
+    {
         return simple_diag(
             base_span,
             IntelSeverity::Error,
@@ -680,21 +630,6 @@ fn simple_diag(
 fn extract_backtick_after<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
     let rest = text.get(text.find(marker)? + marker.len()..)?;
     rest.get(..rest.find('`')?)
-}
-
-pub(super) fn opening_tag_end(src: &str, start_byte: usize) -> usize {
-    let rest = src.get(start_byte..).unwrap_or("");
-    let mut quote: Option<u8> = None;
-    for (idx, b) in rest.bytes().enumerate() {
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'>' => return start_byte + idx + 1,
-            None => {}
-        }
-    }
-    src.len()
 }
 
 fn has_empty_class_value(tag_slice: &str) -> bool {
@@ -785,4 +720,50 @@ fn find_token_in_slice(
         from = end;
     }
     None
+}
+
+fn collect_legacy_syntax_diagnostics(
+    src: &str,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<IntelDiagnostic>,
+) {
+    let scrubbed = mask_comments_and_quotes(src);
+    if let Some(pos) = scrubbed.find("{{") {
+        let end = scrubbed
+            .get(pos + 2..)
+            .and_then(|r| r.find("}}"))
+            .map_or(pos + 2, |rel| pos + 4 + rel);
+        let span = IntelSpan::from_source_span(lines.span(pos, end));
+        let inner = src.get(pos + 2..end.saturating_sub(2)).unwrap_or("").trim();
+        out.push(IntelDiagnostic {
+            span,
+            severity: IntelSeverity::Error,
+            code: "legacy-double-brace".to_string(),
+            message: "legacy `{{ ... }}` is removed; use single braces `{expr}`".to_string(),
+            suggestion: Some(format!("{{{inner}}}")),
+            replacement_span: Some(span),
+        });
+    }
+    if let Some(pos) = scrubbed.find("bind:") {
+        out.push(IntelDiagnostic {
+            span: IntelSpan::from_source_span(lines.span(pos, (pos + 10).min(src.len()))),
+            severity: IntelSeverity::Error,
+            code: "legacy-bind-prefix".to_string(),
+            message: "legacy `bind:*` is removed; use implicit two-way `value={field}` or `checked={flag}`".to_string(),
+            suggestion: None,
+            replacement_span: None,
+        });
+    }
+    for marker in ["$value", "$event"] {
+        if let Some(pos) = scrubbed.find(marker) {
+            out.push(IntelDiagnostic {
+                span: IntelSpan::from_source_span(lines.span(pos, pos + marker.len())),
+                severity: IntelSeverity::Error,
+                code: "legacy-event-var".to_string(),
+                message: format!("`{marker}` is removed; use auto-dispatch `@event={{handler}}`"),
+                suggestion: None,
+                replacement_span: None,
+            });
+        }
+    }
 }

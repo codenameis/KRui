@@ -2,7 +2,7 @@
   "KRui template if": {
     "prefix": "tif",
     "body": [
-      "<template if=\"${1:condition}\">",
+      "<template if={${1:condition}}>",
       "  $0",
       "</template>"
     ],
@@ -11,7 +11,7 @@
   "KRui template else-if": {
     "prefix": "telseif",
     "body": [
-      "<template else-if=\"${1:condition}\">",
+      "<template else-if={${1:condition}}>",
       "  $0",
       "</template>"
     ],
@@ -29,7 +29,7 @@
   "KRui template each": {
     "prefix": "teach",
     "body": [
-      "<template each=\"${1:item} in ${2:items}\" key=\"${1:item}.${3:id}\">",
+      "<template each={${1:item} in ${2:items}} key={${1:item}.${3:id}}>",
       "  $0",
       "</template>"
     ],
@@ -38,7 +38,7 @@
   "KRui interpolation": {
     "prefix": "interp",
     "body": [
-      "{{ ${1:expr} }}"
+      "{${1:expr}}"
     ],
     "description": "KRui text interpolation"
   },
@@ -58,47 +58,54 @@
     ],
     "description": "KRui named slot fill inside a custom component call"
   },
-  "KRui bind value": {
-    "prefix": "bindv",
+  "KRui two-way value": {
+    "prefix": "valbind",
     "body": [
-      "bind:value=\"${1:text}\""
+      "value={${1:text}}"
     ],
-    "description": "KRui two-way String binding for input/textarea"
+    "description": "KRui implicit two-way value binding for input/textarea/select"
   },
-  "KRui bind checked": {
-    "prefix": "bindc",
+  "KRui two-way checked": {
+    "prefix": "chkbind",
     "body": [
-      "bind:checked=\"${1:checked}\""
+      "checked={${1:agreed}}"
     ],
-    "description": "KRui two-way bool binding for checkbox input"
+    "description": "KRui implicit two-way bool binding for checkbox input"
   },
   "KRui click event": {
     "prefix": "evclick",
     "body": [
-      "@click=\"${1:on_click}\""
+      "@click={${1:on_click}}"
     ],
     "description": "KRui DOM click event handler"
   },
   "KRui input event": {
     "prefix": "evinput",
     "body": [
-      "@input=\"${1:on_input}(\\$value)\""
+      "@input={${1:on_input}}"
     ],
-    "description": "KRui DOM input event handler with $value"
+    "description": "KRui DOM input event handler (auto-dispatched)"
   },
   "KRui conditional class": {
     "prefix": "cls",
     "body": [
-      ":class.${1:is-active}=\"${2:active}\""
+      "class.${1:is-active}={${2:active}}"
     ],
     "description": "KRui conditional CSS class toggle"
   },
   "KRui CSS custom property binding": {
     "prefix": "cssvar",
     "body": [
-      ":style.--${1:token}=\"${2:value}\""
+      "style.--${1:token}={${2:value}}"
     ],
     "description": "KRui dynamic CSS variable binding"
+  },
+  "KRui design prop override": {
+    "prefix": "dprop",
+    "body": [
+      "d:prop.${1:variant}=\"${2:primary}\""
+    ],
+    "description": "KRui Live Preview design-time prop seed/override"
   },
   "KRui design repeat count": {
     "prefix": "dcount",

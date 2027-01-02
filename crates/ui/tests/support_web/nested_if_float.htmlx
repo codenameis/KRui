@@ -1,13 +1,13 @@
 <section id="nif-root">
-  <button id="outer-btn" type="button" @click="on_flip">Outer</button>
-  <button id="inner-btn" type="button" @click="on_inner">Inner</button>
-  <button id="high-btn" type="button" @click="on_high">High</button>
-  <template if="outer">
+  <button id="outer-btn" type="button" @click={on_flip}>Outer</button>
+  <button id="inner-btn" type="button" @click={on_inner}>Inner</button>
+  <button id="high-btn" type="button" @click={on_high}>High</button>
+  <template if={outer}>
     <div id="outer-branch">
-      <template if="inner">
+      <template if={inner}>
         <span id="state-label">inner-on</span>
       </template>
-      <template else-if="ratio > 0.5">
+      <template else-if={ratio > 0.5}>
         <span id="state-label">ratio-high</span>
       </template>
       <template else>

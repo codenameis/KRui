@@ -4,6 +4,7 @@ use ui::{Emit, Prop, Widget};
 #[derive(Widget)]
 pub struct UiSelectPicker {
     label: Prop<&'static str>,
+    #[ui(two_way = "change_select")]
     selected_value: Prop<String>,
     date_text: Prop<String>,
     time_text: Prop<String>,

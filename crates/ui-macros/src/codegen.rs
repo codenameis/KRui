@@ -124,6 +124,7 @@ fn emit_state_and_impl(input: StateImplInput<'_>) -> TokenStream {
         &mount_state_ident,
         &header_parts,
         input.has_slots,
+        input.spec.on_init.as_ref(),
         input.spec.before_reconcile.as_ref(),
         input.root_tokens,
     );
@@ -244,6 +245,7 @@ fn emit_component_impl_body(
     mount_state_ident: &syn::Ident,
     parts: &ImplHeaderParts,
     has_slots: bool,
+    on_init: Option<&syn::Ident>,
     before_reconcile: Option<&syn::Ident>,
     root_tokens: emit_ctx::RootCodegen,
 ) -> TokenStream {
@@ -307,15 +309,10 @@ fn emit_component_impl_body(
         &clear_emits,
     );
 
+    let create_fn = emit_create_fn(widget_checks, create_fields, on_init);
+
     quote! {
-        fn create(
-            __ctx: &__Ctx,
-            __owner_id: ::ui::__private::ComponentId,
-            __runtime: &::ui::__private::RuntimeHandle,
-        ) -> Self {
-            #(#widget_checks)*
-            Self { #(#create_fields,)* }
-        }
+        #create_fn
 
         #mount_and_lifecycle
 
@@ -376,6 +373,31 @@ fn emit_component_impl_body(
         }
 
         #slot_anchor_fn
+    }
+}
+
+fn emit_create_fn(
+    widget_checks: &[TokenStream],
+    create_fields: &[TokenStream],
+    on_init: Option<&syn::Ident>,
+) -> TokenStream {
+    let create_body = match on_init {
+        Some(init_fn) => quote! {
+            let mut __me = Self { #(#create_fields,)* };
+            __me.#init_fn();
+            __me
+        },
+        None => quote! { Self { #(#create_fields,)* } },
+    };
+    quote! {
+        fn create(
+            __ctx: &__Ctx,
+            __owner_id: ::ui::__private::ComponentId,
+            __runtime: &::ui::__private::RuntimeHandle,
+        ) -> Self {
+            #(#widget_checks)*
+            #create_body
+        }
     }
 }
 
@@ -492,6 +514,23 @@ fn emit_port_methods(
         match &field.role {
             FieldRole::Prop { inner_ty } => {
                 let setter = format_ident!("__ui_set_prop_{}", fname);
+                let slot_getter = format_ident!("__ui_prop_slot_{}", fname);
+                let sync_setter = format_ident!("__ui_sync_prop_{}", fname);
+                let sync_body = match &field.two_way_emit {
+                    Some(emit_ident) => quote! {
+                        if let ::std::option::Option::Some(__val) = self.#emit_ident.__last_cloned() {
+                            if *__target != __val {
+                                *__target = __val;
+                                return true;
+                            }
+                        }
+                        false
+                    },
+                    None => quote! {
+                        let _ = __target;
+                        false
+                    },
+                };
                 methods.push(quote! {
                     #[doc(hidden)]
                     pub fn #setter(
@@ -500,6 +539,23 @@ fn emit_port_methods(
                         __next: &#inner_ty,
                     ) -> bool {
                         self.#fname.__update_if_changed(__next)
+                    }
+
+                    #[doc(hidden)]
+                    pub fn #slot_getter(
+                        &mut self,
+                        _: ::ui::__private::PortAccessToken,
+                    ) -> &mut ::ui::__private::Prop<#inner_ty> {
+                        &mut self.#fname
+                    }
+
+                    #[doc(hidden)]
+                    pub fn #sync_setter(
+                        &mut self,
+                        _: ::ui::__private::PortAccessToken,
+                        __target: &mut #inner_ty,
+                    ) -> bool {
+                        #sync_body
                     }
                 });
             }
@@ -559,8 +615,23 @@ fn emit_create_fields(spec: &ComponentSpec) -> Vec<TokenStream> {
         .iter()
         .map(|field| {
             let fname = &field.ident;
+            let default_val = field.default_expr.as_ref().map(|expr| {
+                if field.is_string_ty
+                    && let syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(s),
+                        ..
+                    }) = expr
+                {
+                    quote! { ::std::string::String::from(#s) }
+                } else {
+                    quote! { (#expr) }
+                }
+            });
             match &field.role {
-                FieldRole::Prop { .. } => quote! { #fname: ::ui::__private::Prop::default() },
+                FieldRole::Prop { .. } => match default_val {
+                    Some(v) => quote! { #fname: ::ui::__private::Prop::__with_default(#v) },
+                    None => quote! { #fname: ::ui::__private::Prop::default() },
+                },
                 FieldRole::Emit { .. } => quote! { #fname: ::ui::__private::Emit::default() },
                 FieldRole::Use { service_ty } => quote! {
                     #fname: <__Ctx as ::ui::__private::Provide<#service_ty>>::provide(__ctx)
@@ -570,7 +641,10 @@ fn emit_create_fields(spec: &ComponentSpec) -> Vec<TokenStream> {
                 },
                 FieldRole::NodeRef => quote! { #fname: ::ui::NodeRef::default() },
                 FieldRole::StylesheetSlot => quote! { #fname: ::std::default::Default::default() },
-                FieldRole::Local => quote! { #fname: ::std::default::Default::default() },
+                FieldRole::Local => match default_val {
+                    Some(v) => quote! { #fname: #v },
+                    None => quote! { #fname: ::std::default::Default::default() },
+                },
             }
         })
         .collect()

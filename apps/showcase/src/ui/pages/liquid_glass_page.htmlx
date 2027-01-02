@@ -8,98 +8,66 @@
     <header class="lg-glass-panel lg-hero">
       <div>
         <span class="lg-eyebrow">DEDICATED THEME PAGE</span>
-        <h1 class="lg-title">Liquid Glass</h1>
-        <p class="lg-sub">Purified @dpawlikowski/liquid-glass CSS · Dual-Kawase backdrop blur · Inset specular rims</p>
+        <h1 class="lg-title">Glassmorphism</h1>
+        <p class="lg-sub">Pure CSS translucent glass panels · Dual-Kawase backdrop blur · Inset specular rims</p>
       </div>
-      <lg-page-control :current="state.dot_page" @select="on_page_dot($value)" />
+      <lg-page-control current={dot_page} />
     </header>
 
     <div class="lg-grid">
       <article class="lg-glass-panel">
         <span class="lg-card-title">1. Slider (Continuous &amp; Discrete)</span>
-        <lg-slider
-          :label="'Optical Refraction Blur'"
-          :value="state.slider_value"
-          :pct_css="state.slider_pct_css"
-          :discrete="false"
-          :value_str="state.slider_str"
-          @change="on_slider_change($value)"
-        />
-        <lg-slider
-          :label="'Discrete Stop Snap'"
-          :value="state.slider_value"
-          :pct_css="state.slider_pct_css"
-          :discrete="true"
-          :value_str="state.slider_str"
-          @change="on_slider_change($value)"
-        />
+        <lg-slider label="Optical Refraction Blur" value={slider_value} discrete={false} />
+        <lg-slider label="Discrete Stop Snap" value={slider_value} discrete={true} />
       </article>
 
       <article class="lg-glass-panel">
         <span class="lg-card-title">2. Search Field &amp; 3. Stepper</span>
-        <lg-search-field
-          :query="state.search_query"
-          :placeholder="'Search glass materials...'"
-          @change="on_search_change($value)"
-          @clear="on_search_clear"
-        />
-        <lg-stepper
-          :label="'Highlight Intensity'"
-          :value="state.stepper_value"
-          :min_val="0"
-          :max_val="12"
-          @step="on_stepper($value)"
-        />
+        <lg-search-field query={search_query} placeholder="Search glass materials..." @clear={on_search_clear} />
+        <lg-stepper label="Highlight Intensity" value={stepper_value} min_val={0} max_val={12} @step={on_stepper} />
       </article>
 
       <article class="lg-glass-panel">
         <span class="lg-card-title">4. Disclosure (Accordion) &amp; 5. Popover / Tooltip</span>
-        <lg-disclosure :title="'Blur &amp; Specular Pipeline'" :open="disclosure.disclosure_open" @toggle="on_toggle_disclosure">
+        <lg-disclosure title="Blur &amp; Specular Pipeline" open={disclosure.disclosure_open} @toggle={on_toggle_disclosure}>
           <span>Zero SVG displacement URL hacks; pure native backdrop-filter blur and 5-layer inset specular shadows.</span>
         </lg-disclosure>
         <lg-popover
-          :open="overlays.popover_open"
-          :tooltip_visible="overlays.tooltip_visible"
-          @toggle_popover="on_toggle_popover"
-          @toggle_tooltip="on_toggle_tooltip"
+          open={overlays.popover_open}
+          tooltip_visible={overlays.tooltip_visible}
+          @toggle_popover={on_toggle_popover}
+          @toggle_tooltip={on_toggle_tooltip}
         />
       </article>
 
       <article class="lg-glass-panel">
         <span class="lg-card-title">6. Rating Indicator &amp; 7. Gauge</span>
-        <lg-rating :score="state.rating_score" @change="on_rating($value)" />
-        <lg-gauge
-          :label="'FPS Load'"
-          :value="state.gauge_value"
-          :pct_css="state.gauge_pct_css"
-          :deg_css="state.gauge_deg_css"
-          @adjust="on_gauge_adjust($value)"
-        />
+        <lg-rating score={rating_score} />
+        <lg-gauge label="FPS Load" value={gauge_value} @adjust={on_gauge_adjust} />
       </article>
 
       <article class="lg-glass-panel">
         <span class="lg-card-title">8. Digit Entry (OTP / PIN) &amp; Color Well</span>
         <lg-digit-entry
-          :d1="state.otp_d1"
-          :d2="state.otp_d2"
-          :d3="state.otp_d3"
-          :d4="state.otp_d4"
-          :d5="state.otp_d5"
-          :d6="state.otp_d6"
-          :status="state.otp_status"
-          @fill_demo="on_otp_demo"
-          @clear_all="on_otp_clear"
+          d1={otp_d1}
+          d2={otp_d2}
+          d3={otp_d3}
+          d4={otp_d4}
+          d5={otp_d5}
+          d6={otp_d6}
+          status={otp_status}
+          @fill_demo={on_otp_demo}
+          @clear_all={on_otp_clear}
         />
-        <lg-color-well :selected="state.selected_tint" @pick="on_pick_tint($value)" />
+        <lg-color-well selected={selected_tint} @pick={on_pick_tint} />
       </article>
 
       <article class="lg-glass-panel">
         <span class="lg-card-title">Optional: Outline View (Tree View)</span>
         <lg-outline-tree
-          :expanded="disclosure.tree_expanded"
-          :selected="state.tree_selected"
-          @toggle="on_tree_toggle"
-          @select="on_tree_select($value)"
+          expanded={disclosure.tree_expanded}
+          selected={tree_selected}
+          @toggle={on_tree_toggle}
         />
       </article>
     </div>

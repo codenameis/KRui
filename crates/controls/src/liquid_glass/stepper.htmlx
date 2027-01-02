@@ -1,8 +1,8 @@
 <div class="lg-stepper-row">
-  <span class="lg-label">{{ label }}</span>
+  <span class="lg-label">{label}</span>
   <div class="lg-stepper-capsule">
-    <button type="button" class="lg-stepper-btn" :disabled="value <= min_val" @click="on_dec"><ui-icon :name="'remove'" :size="'xs'" /></button>
-    <span class="lg-stepper-val">{{ value }}</span>
-    <button type="button" class="lg-stepper-btn" :disabled="value >= max_val" @click="on_inc"><ui-icon :name="'add'" :size="'xs'" /></button>
+    <button type="button" class="lg-stepper-btn" disabled={value <= min_val} @click={on_dec}><ui-icon name="remove" size="xs" /></button>
+    <span class="lg-stepper-val">{value}</span>
+    <button type="button" class="lg-stepper-btn" disabled={value >= max_val} @click={on_inc}><ui-icon name="add" size="xs" /></button>
   </div>
 </div>

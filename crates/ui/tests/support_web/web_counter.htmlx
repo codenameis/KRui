@@ -1,15 +1,15 @@
 <section id="web-root" class="counter-box">
-  <button id="add-btn" type="button" @click="on_add">추가</button>
-  <input id="name-input" type="text" :value="text" @input="on_input($value)" />
-  <span id="count-out">{{ count }}:{{ text }}</span>
-  <div id="outer-box" @click="on_outer">
-    <button id="inner-bubble" type="button" @click="on_inner">버블</button>
-    <button id="inner-stop" type="button" @click.stop="on_inner">차단</button>
-    <span id="bubble-out">{{ outer_clicks }}/{{ inner_clicks }}</span>
+  <button id="add-btn" type="button" @click={on_add}>추가</button>
+  <input id="name-input" type="text" value={text} @input={on_input} />
+  <span id="count-out">{count}:{text}</span>
+  <div id="outer-box" @click={on_outer}>
+    <button id="inner-bubble" type="button" @click={on_inner}>버블</button>
+    <button id="inner-stop" type="button" @click.stop={on_inner}>차단</button>
+    <span id="bubble-out">{outer_clicks}/{inner_clicks}</span>
   </div>
   <ul id="row-list">
-    <template each="row in items" key="row.id">
-      <li class="row-item">{{ row.title }}</li>
+    <template each={row in items} key={row.id}>
+      <li class="row-item">{row.title}</li>
     </template>
   </ul>
 </section>

@@ -3,6 +3,7 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct M3NavRail {
+    #[ui(two_way = "select")]
     active: Prop<u8>,
     select: Emit<u8>,
 }

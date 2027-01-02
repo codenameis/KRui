@@ -148,6 +148,7 @@ pub struct DesignAttrs {
     pub if_override: Option<bool>,
     pub repeat_count: Option<u32>,
     pub class_toggles: Vec<(String, bool)>,
+    pub prop_overrides: Vec<(String, String)>,
 }
 
 /// Template mode passed when validating `d:*` attributes on `<template>`.
@@ -183,7 +184,9 @@ pub struct DomEventSpec {
     pub summary: &'static str,
 }
 
-const DESIGN_ATTR_NAMES: &[&str] = &["d:text", "d:src", "d:value", "d:if", "d:count", "d:class."];
+const DESIGN_ATTR_NAMES: &[&str] = &[
+    "d:text", "d:src", "d:value", "d:if", "d:count", "d:class.", "d:prop.",
+];
 
 const STANDARD_DOM_EVENTS: &[DomEventSpec] = &[
     DomEventSpec {
@@ -428,9 +431,29 @@ pub(super) fn apply_design_attr(
             let b = parse_design_bool(val).ok_or_else(err)?;
             design.class_toggles.push((n[8..].to_string(), b));
         }
+        n if n.starts_with("d:prop.") && n.len() > 7 && target == DesignTarget::Element => {
+            let prop_path = &n[7..];
+            if !is_valid_design_prop_path(prop_path) {
+                return Err(err());
+            }
+            design
+                .prop_overrides
+                .push((prop_path.to_string(), val.unwrap_or_default().to_string()));
+        }
         _ => return Err(err()),
     }
     Ok(())
+}
+
+fn is_valid_design_prop_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
 }
 
 pub(super) fn is_ident(s: &str) -> bool {

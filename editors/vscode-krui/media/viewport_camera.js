@@ -63,15 +63,16 @@
     };
   }
 
-  function computeFitCamera(stageW, stageH, artW, artH, pad) {
+  function computeFitCamera(stageW, stageH, artW, artH, pad, maxZoom) {
     const padding = finiteOr(pad, FIT_PADDING_PX);
+    const zoomCap = finiteOr(maxZoom, 1.0);
     const sw = Math.max(0, finiteOr(stageW, 0));
     const sh = Math.max(0, finiteOr(stageH, 0));
     const aw = Math.max(1, finiteOr(artW, 1));
     const ah = Math.max(1, finiteOr(artH, 1));
     const availW = Math.max(32, sw - padding * 2);
     const availH = Math.max(32, sh - padding * 2);
-    const z = clampZoom(Math.min(1.0, availW / aw, availH / ah));
+    const z = clampZoom(Math.min(zoomCap, availW / aw, availH / ah));
     const cam = computeCenteredCamera(sw, sh, aw, ah, z);
     cam.fitMode = true;
     return cam;

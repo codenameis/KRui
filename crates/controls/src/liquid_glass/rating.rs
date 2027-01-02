@@ -3,6 +3,7 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct LgRating {
+    #[ui(two_way = "change")]
     score: Prop<u8>,
     change: Emit<u8>,
 }

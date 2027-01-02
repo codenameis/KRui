@@ -16,6 +16,7 @@ pub(super) struct HtmlEventTarget<'a> {
     pub(super) state_ts: &'a TokenStream,
     pub(super) span: Span,
     pub(super) invalidate_on_input: &'a [syn::Ident],
+    pub(super) spec: &'a crate::struct_analyze::ComponentSpec,
 }
 
 struct CompClassTarget<'a> {
@@ -81,14 +82,22 @@ fn emit_html_event_dispatch(
     payload_v: &syn::Ident,
 ) -> syn::Result<TokenStream> {
     let state_ts = target.state_ts;
-    let invalidate = if matches!(ev.kebab_name.as_str(), "input" | "change") {
+    let is_input_ev = matches!(ev.kebab_name.as_str(), "input" | "change");
+    let invalidate = if is_input_ev {
         let fields = target.invalidate_on_input;
         quote! { #(#state_ts.#fields = ::std::option::Option::None;)* }
     } else {
         quote! {}
     };
-    let call = match (spec.payload_kind, ev.arg) {
-        (EventPayloadKind::None, EventArg::None) => {
+    let call = match (&ev.arg, spec.payload_kind) {
+        (EventArg::Expr(arg_expr), _) => {
+            let arg_ts = emit_expr(arg_expr, target.spec, &[]);
+            quote! {
+                let __arg = #arg_ts;
+                self.#handler(__arg);
+            }
+        }
+        (EventArg::Auto, EventPayloadKind::None) => {
             return Ok(quote! {
                 if __event.target == #state_ts.#ev_f
                     && ::std::matches!(&__event.kind, ::ui::__private::EventKind::#payload_v)
@@ -99,43 +108,24 @@ fn emit_html_event_dispatch(
                 }
             });
         }
-        (EventPayloadKind::None, _) => {
-            return Err(syn::Error::new(
-                target.span,
-                format!("event `@{}` does not provide a payload", ev.kebab_name),
-            ));
+        (EventArg::Auto, EventPayloadKind::StringValue | EventPayloadKind::Key) => {
+            quote! { ::ui::__private::dispatch_event_handler(self, __val.clone(), Self::#handler); }
         }
-        (EventPayloadKind::StringValue, EventArg::None)
-        | (EventPayloadKind::Key, EventArg::None)
-        | (EventPayloadKind::Pointer, EventArg::None)
-        | (EventPayloadKind::Wheel, EventArg::None) => quote! { self.#handler(); },
-        (EventPayloadKind::StringValue, EventArg::Value) => {
-            quote! { self.#handler(__val.clone()); }
-        }
-        (EventPayloadKind::Key, EventArg::Value) => quote! { self.#handler(__val.key.clone()); },
-        (EventPayloadKind::Key, EventArg::Event) => quote! { self.#handler(__val.clone()); },
-        (EventPayloadKind::Pointer, EventArg::Event)
-        | (EventPayloadKind::Wheel, EventArg::Event) => quote! { self.#handler(*__val); },
-        (EventPayloadKind::StringValue, EventArg::Event) => {
-            return Err(syn::Error::new(
-                target.span,
-                format!(
-                    "event `@{}` provides `$value` (String), not `$event`",
-                    ev.kebab_name
-                ),
-            ));
-        }
-        (EventPayloadKind::Pointer, EventArg::Value)
-        | (EventPayloadKind::Wheel, EventArg::Value) => {
-            return Err(syn::Error::new(
-                target.span,
-                format!(
-                    "event `@{}` provides typed `$event`, not `$value`",
-                    ev.kebab_name
-                ),
-            ));
+        (EventArg::Auto, EventPayloadKind::Pointer | EventPayloadKind::Wheel) => {
+            quote! { ::ui::__private::dispatch_event_handler(self, *__val, Self::#handler); }
         }
     };
+    if spec.payload_kind == EventPayloadKind::None {
+        return Ok(quote! {
+            if __event.target == #state_ts.#ev_f
+                && ::std::matches!(&__event.kind, ::ui::__private::EventKind::#payload_v)
+            {
+                __state.__ui_self_dirty = true;
+                #call
+                return true;
+            }
+        });
+    }
     Ok(quote! {
         if __event.target == #state_ts.#ev_f {
             if let ::ui::__private::EventKind::#payload_v(__val) = &__event.kind {
@@ -215,28 +205,17 @@ pub(super) fn emit_component_node(
     out.root_collect.push(quote! {
         __ui_out.push(<#child_ty as ::ui::__private::ComponentInstance<__Ctx>>::root_node(&#state_ts.#cs));
     });
-    let prop_calls: Vec<TokenStream> = comp
-        .attrs
-        .bound_attrs
-        .iter()
-        .filter(|(k, _)| k != "class")
-        .map(|(k, e)| {
-            let setter_name = format!("__ui_set_prop_{}", kebab_to_snake(k));
-            let setter = super::parse_ident(&setter_name, scope.span)?;
-            let val_ts = emit_expr(e, ctx.spec, scope.loop_vars);
-            Ok(quote! { #setter(::ui::__private::__port_token(), &(#val_ts)) })
-        })
-        .collect::<syn::Result<Vec<_>>>()?;
-    let mount_props = prop_calls.iter().map(|c| quote! { let _ = #cf.#c; });
-    let rec_props: Vec<TokenStream> = prop_calls
-        .iter()
-        .map(|c| quote! { __prop_changed |= #state_ts.#cf.#c; })
-        .collect();
+    let prop_tokens = build_component_prop_tokens(ctx, comp, scope, &cf, state_ts)?;
+    let static_prop_calls = &prop_tokens.static_prop_calls;
+    let mount_props = &prop_tokens.mount_props;
+    let rec_props = &prop_tokens.rec_props;
+    let two_way_syncs = &prop_tokens.two_way_syncs;
     let parent_kebab = &ctx.spec.kebab_tag;
     let child_kebab = &comp.kebab_tag;
     out.mount.push(quote! {
         let __child_owner = __runtime.next_component_id();
         let mut #cf = <#child_ty as ::ui::__private::ComponentInstance<__Ctx>>::create(__ctx, __child_owner, __runtime);
+        #(#static_prop_calls)*
         #(#mount_props)*
         let mut #cs = #cf.mount(__child_owner, __tree, #parent_ts, __ctx, __runtime);
         let __child_root = <#child_ty as ::ui::__private::ComponentInstance<__Ctx>>::root_node(&#cs);
@@ -249,10 +228,118 @@ pub(super) fn emit_component_node(
         cs: &cs,
         scope,
     };
-    emit_component_classes(ctx, comp, &cls_target, &rec_props, out);
+    emit_component_classes(ctx, comp, &cls_target, rec_props, out);
+    emit_component_lifecycle_and_drains(ctx, comp, &cls_target, two_way_syncs, out)?;
+    let mut slot_unmounts = Vec::new();
+    let slot_target = SlotFillHost {
+        comp_id: id,
+        cf: &cf,
+        cs: &cs,
+        scope,
+        emit_list,
+    };
+    for (sidx, slot) in comp.slots.iter().enumerate() {
+        emit_single_slot_fill(ctx, &slot_target, sidx, slot, out, &mut slot_unmounts)?;
+    }
+    out.unmount.extend(slot_unmounts);
+    out.unmount
+        .push(quote! { #state_ts.#cf.unmount(#state_ts.#cs, __tree); });
+    Ok(())
+}
+
+struct ComponentPropTokens {
+    static_prop_calls: Vec<TokenStream>,
+    mount_props: Vec<TokenStream>,
+    rec_props: Vec<TokenStream>,
+    two_way_syncs: Vec<TokenStream>,
+}
+
+fn build_component_prop_tokens(
+    ctx: &CodegenCtx<'_>,
+    comp: &ComponentIr,
+    scope: &EmitScope<'_>,
+    cf: &syn::Ident,
+    state_ts: &TokenStream,
+) -> syn::Result<ComponentPropTokens> {
+    let static_prop_calls: Vec<TokenStream> = comp
+        .attrs
+        .static_attrs
+        .iter()
+        .filter(|(k, _)| k != "class")
+        .map(|(k, val)| {
+            let slot_fn =
+                super::parse_ident(&format!("__ui_prop_slot_{}", kebab_to_snake(k)), scope.span)?;
+            Ok(quote! {
+                let _ = ::ui::__private::Prop::__update_from_static_str(
+                    #cf.#slot_fn(::ui::__private::__port_token()),
+                    #val,
+                );
+            })
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    let prop_calls: Vec<TokenStream> = comp
+        .attrs
+        .bound_attrs
+        .iter()
+        .filter(|(k, _)| k != "class")
+        .map(|(k, e)| {
+            let setter =
+                super::parse_ident(&format!("__ui_set_prop_{}", kebab_to_snake(k)), scope.span)?;
+            let val_ts = emit_expr(e, ctx.spec, scope.loop_vars);
+            Ok(quote! { #setter(::ui::__private::__port_token(), &(#val_ts)) })
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    let mount_props = prop_calls
+        .iter()
+        .map(|c| quote! { let _ = #cf.#c; })
+        .collect();
+    let rec_props = prop_calls
+        .iter()
+        .map(|c| quote! { __prop_changed |= #state_ts.#cf.#c; })
+        .collect();
+    let two_way_syncs: Vec<TokenStream> = comp
+        .attrs
+        .bound_attrs
+        .iter()
+        .filter(|(k, _)| k != "class")
+        .filter_map(|(k, expr)| {
+            writable_local_path_parts(ctx.spec, expr, scope.loop_vars).map(|parts| (k, parts))
+        })
+        .map(|(k, parts)| {
+            let sync_fn =
+                super::parse_ident(&format!("__ui_sync_prop_{}", kebab_to_snake(k)), scope.span)?;
+            let idents: Vec<syn::Ident> = parts
+                .iter()
+                .map(|p| super::parse_ident(p, scope.span))
+                .collect::<syn::Result<Vec<_>>>()?;
+            Ok(quote! {
+                if #state_ts.#cf.#sync_fn(::ui::__private::__port_token(), &mut self.#(#idents).*) {
+                    __did = true;
+                    __state.__ui_self_dirty = true;
+                }
+            })
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    Ok(ComponentPropTokens {
+        static_prop_calls,
+        mount_props,
+        rec_props,
+        two_way_syncs,
+    })
+}
+
+fn emit_component_lifecycle_and_drains(
+    ctx: &CodegenCtx<'_>,
+    comp: &ComponentIr,
+    target: &CompClassTarget<'_>,
+    two_way_syncs: &[TokenStream],
+    out: &mut GeneratedBlock,
+) -> syn::Result<()> {
+    let (scope, cf, cs) = (target.scope, target.cf, target.cs);
+    let state_ts = &scope.state_ts;
     out.dispatch.push(quote! {
-            if #state_ts.#cf.dispatch_event(&mut #state_ts.#cs, __event, __ctx, __runtime) { __state.__ui_child_dirty = true; return true; }
-        });
+        if #state_ts.#cf.dispatch_event(&mut #state_ts.#cs, __event, __ctx, __runtime) { __state.__ui_child_dirty = true; return true; }
+    });
     out.apply_job.push(quote! {
         if let ::std::option::Option::Some(__jr) = __pending.take() {
             __pending = #state_ts.#cf.apply_completed_job(&mut #state_ts.#cs, __jr);
@@ -269,37 +356,48 @@ pub(super) fn emit_component_node(
         ::ui::__private::ComponentInstance::flush_node_commands(&mut #state_ts.#cf, &mut #state_ts.#cs, __tree);
     });
     for ev in &comp.attrs.events {
-        let drainer_name = format!("__ui_drain_emit_{}", kebab_to_snake(&ev.kebab_name));
-        let drainer = super::parse_ident(&drainer_name, scope.span)?;
+        let drainer = super::parse_ident(
+            &format!("__ui_drain_emit_{}", kebab_to_snake(&ev.kebab_name)),
+            scope.span,
+        )?;
         let handler = super::parse_ident(&ev.handler, scope.span)?;
-        let call = if ev.arg == EventArg::Value {
-            quote! { self.#handler(__val); }
-        } else {
-            quote! { self.#handler(); }
+        let call = match &ev.arg {
+            EventArg::Auto => {
+                quote! { ::ui::__private::dispatch_event_handler(self, __val, Self::#handler); }
+            }
+            EventArg::Expr(arg_expr) => {
+                let arg_ts = emit_expr(arg_expr, ctx.spec, &[]);
+                quote! { let _ = __val; let __arg = #arg_ts; self.#handler(__arg); }
+            }
         };
         out.drain_emits.push(quote! {
             let __emits: ::std::vec::Vec<_> = #state_ts.#cf.#drainer(::ui::__private::__port_token()).collect();
             for __val in __emits { __did = true; __state.__ui_self_dirty = true; #call }
         });
     }
+    // Run implicit two-way sync AFTER explicit handlers drain their linked emits so explicit
+    // handlers (e.g. tri-state toggles or input validators) own the transition without inversion.
     out.drain_emits.push(quote! {
+        #(#two_way_syncs)*
         #state_ts.#cf.clear_pending_emits(&mut #state_ts.#cs);
     });
-    let mut slot_unmounts = Vec::new();
-    let slot_target = SlotFillHost {
-        comp_id: id,
-        cf: &cf,
-        cs: &cs,
-        scope,
-        emit_list,
-    };
-    for (sidx, slot) in comp.slots.iter().enumerate() {
-        emit_single_slot_fill(ctx, &slot_target, sidx, slot, out, &mut slot_unmounts)?;
-    }
-    out.unmount.extend(slot_unmounts);
-    out.unmount
-        .push(quote! { #state_ts.#cf.unmount(#state_ts.#cs, __tree); });
     Ok(())
+}
+
+pub(super) fn writable_local_path_parts<'a>(
+    spec: &crate::struct_analyze::ComponentSpec,
+    expr: &'a crate::htmlx_parse::Expr,
+    loop_vars: &[String],
+) -> Option<&'a [String]> {
+    let crate::htmlx_parse::Expr::Path(parts) = expr else {
+        return None;
+    };
+    let root = parts.first()?;
+    if loop_vars.iter().any(|v| v == root) {
+        return None;
+    }
+    let field = spec.find_field(root)?;
+    matches!(field.role, crate::struct_analyze::FieldRole::Local).then_some(parts.as_slice())
 }
 
 struct SlotFillHost<'a> {

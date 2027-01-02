@@ -1,4 +1,4 @@
 <div class="preview-view">
-  <button type="button" class="preview-load-btn" @click="on_load">Load</button>
-  <span class="preview-text">{{ preview_text }}</span>
+  <button type="button" class="preview-load-btn" @click={on_load}>Load</button>
+  <span class="preview-text">{preview_text}</span>
 </div>

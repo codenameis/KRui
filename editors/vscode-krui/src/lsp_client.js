@@ -6,7 +6,7 @@ const path = require("path");
 const DEFAULT_REQUEST_TIMEOUT_MS = 8000;
 const DID_CHANGE_DEBOUNCE_MS = 100;
 const MAX_RESTARTS = 3;
-const LSP_TRIGGER_CHARS = ["<", ":", "@", ".", " ", "{", "\""];
+const LSP_TRIGGER_CHARS = ["<", "{", "@", ".", " ", "\""];
 
 function encodeLspFrame(message) {
   const json = JSON.stringify(message);
@@ -111,6 +111,7 @@ function mapCompletionItem(vscode, item) {
   const kind = Number(item.kind || 1);
   const ci = new vscode.CompletionItem(String(item.label || ""), kind);
   if (item.detail) ci.detail = String(item.detail);
+  if (item.sortText) ci.sortText = String(item.sortText);
   if (item.documentation && typeof item.documentation.value === "string") {
     ci.documentation = new vscode.MarkdownString(item.documentation.value);
   }
@@ -481,6 +482,13 @@ function createKruiLspClient(deps) {
     diagnostics.clear();
   }
 
+  async function fetchWidgetCatalog(docPath) {
+    if (!initialized) return [];
+    const params = docPath ? { textDocument: { uri: pathToFileUri(docPath) } } : {};
+    const res = await sendRequest("krui/widgetCatalog", params);
+    return Array.isArray(res) ? res : [];
+  }
+
   return {
     triggerCharacters: LSP_TRIGGER_CHARS,
     isRunning: () => Boolean(child && initialized),
@@ -495,6 +503,7 @@ function createKruiLspClient(deps) {
     provideHover,
     provideDefinition,
     provideCodeActions,
+    fetchWidgetCatalog,
     dispose,
   };
 }

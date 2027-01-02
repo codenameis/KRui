@@ -1,5 +1,8 @@
 //! Workspace custom component catalog, CSS symbol extraction, and shared position/fuzzy helpers.
 
+use crate::component_contract::{
+    ComponentContract, ContractBuildInput, PropValueKind, build_component_contract,
+};
 use crate::mounter::discover_crate_styles;
 use crate::workspace_index::{
     SeedLiteral, SiblingRsMeta, VirtualBufferMap, discover_shell_css_paths,
@@ -7,7 +10,7 @@ use crate::workspace_index::{
     resolve_component_files, resolve_component_template,
 };
 use krui_controls::themes::BuiltInTheme;
-use krui_htmlx_parser::{kebab_to_snake, parse_htmlx_standalone};
+use krui_htmlx_parser::{is_valid_custom_tag, kebab_to_snake, parse_htmlx_standalone};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +39,7 @@ pub(super) struct ComponentCatalogEntry {
     pub(super) htmlx_path: PathBuf,
     pub(super) rs_path: Option<PathBuf>,
     pub(super) meta: SiblingRsMeta,
+    pub(super) contract: ComponentContract,
     pub(super) declared_slots: BTreeSet<Option<String>>,
     pub(super) slots_parsed: bool,
 }
@@ -56,6 +60,7 @@ pub struct WorkspaceIntelCache {
     components: BTreeMap<String, ComponentCatalogEntry>,
     css_by_htmlx: HashMap<String, CssSymbolIndex>,
     theme_css_union: Option<CssSymbolIndex>,
+    pub(super) struct_fields_cache: BTreeMap<String, Vec<(String, String)>>,
 }
 
 impl WorkspaceIntelCache {
@@ -71,6 +76,7 @@ impl WorkspaceIntelCache {
         self.cached_crate_root = None;
         self.components.clear();
         self.css_by_htmlx.clear();
+        self.struct_fields_cache.clear();
     }
 
     /// Invalidates cached data affected by a change at `path`.
@@ -128,7 +134,12 @@ impl WorkspaceIntelCache {
         if let Some(files) =
             resolve_component_template(htmlx_path, kebab_tag, workspace_root, parent_meta, vbufs)
         {
-            return Some(load_component_entry(kebab_tag, &files.htmlx_path, vbufs));
+            return Some(load_component_entry(
+                kebab_tag,
+                &files.htmlx_path,
+                workspace_root,
+                vbufs,
+            ));
         }
         let catalog = self.components_for(htmlx_path, workspace_root, vbufs);
         catalog.get(kebab_tag).cloned()
@@ -170,41 +181,57 @@ pub(super) fn load_sibling_rs(
 }
 
 pub(super) fn format_component_hover(entry: &ComponentCatalogEntry) -> String {
-    let mut md = format!("**`<{}>`**", entry.kebab_tag);
-    if let Some(name) = &entry.meta.struct_name {
-        md.push_str(&format!(" (`{name}`)"));
+    build_contract_hover(&entry.contract)
+}
+
+pub(super) fn build_contract_hover(contract: &ComponentContract) -> String {
+    let mut md = format!(
+        "**`<{}>`** (`{}` · {})",
+        contract.kebab_tag, contract.struct_name, contract.group_label
+    );
+    if let Some(imp) = &contract.rust_import {
+        md.push_str(&format!("\n\n```rust\nuse {imp};\n```"));
     }
-    if !entry.meta.prop_fields.is_empty() {
-        md.push_str("\n\n**Props:** ");
-        let items: Vec<String> = entry
-            .meta
-            .prop_fields
+    if !contract.props.is_empty() {
+        md.push_str("\n\n**Props:**\n");
+        for p in &contract.props {
+            let syntax = if p.accepts_static_str {
+                format!("{}=\"...\"", p.kebab_name)
+            } else {
+                format!("{}={{...}}", p.kebab_name)
+            };
+            let mut notes = Vec::new();
+            if let Some(tw) = &p.two_way_emit {
+                notes.push(format!("two-way ↔ @{}", tw.replace('_', "-")));
+            }
+            if let Some(def) = &p.default_literal {
+                notes.push(format!("default `{def}`"));
+            }
+            if let PropValueKind::StringUnion { literals, .. } = &p.value_kind {
+                notes.push(literals.join(" | "));
+            }
+            let suffix = if notes.is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", notes.join(" · "))
+            };
+            md.push_str(&format!("- `{syntax}` (`{}`){suffix}\n", p.rust_type));
+        }
+    }
+    if !contract.emits.is_empty() {
+        md.push_str("\n**Emits:** ");
+        let items: Vec<String> = contract
+            .emits
             .iter()
-            .map(|p| {
-                let ty = entry.meta.field_types.get(p).map_or("Prop", String::as_str);
-                format!("`:{}` (`{ty}`)", p.replace('_', "-"))
-            })
+            .map(|e| format!("`@{}` (`Emit<{}>`)", e.kebab_name, e.payload_type))
             .collect();
         md.push_str(&items.join(", "));
     }
-    if !entry.meta.symbols.emit_fields.is_empty() {
-        md.push_str("\n\n**Emits:** ");
-        let items: Vec<String> = entry
-            .meta
-            .symbols
-            .emit_fields
-            .iter()
-            .map(|(k, v)| format!("`@{}` (`Emit<{v}>`)", k.replace('_', "-")))
-            .collect();
-        md.push_str(&items.join(", "));
-    }
-    let named_slots: Vec<&str> = entry
-        .declared_slots
-        .iter()
-        .filter_map(|s| s.as_deref())
-        .collect();
-    if !named_slots.is_empty() {
-        md.push_str(&format!("\n\n**Slots:** `{}`", named_slots.join("`, `")));
+    if !contract.named_slots.is_empty() {
+        md.push_str(&format!(
+            "\n\n**Slots:** `{}`",
+            contract.named_slots.join("`, `")
+        ));
     }
     md
 }
@@ -231,10 +258,17 @@ fn scan_workspace_components(
     }
     if let Some(cr) = crate_root {
         collect_htmlx_files(&cr.join("src"), 0, &mut files);
+    } else if workspace_root.is_dir() {
+        collect_htmlx_files(workspace_root, 0, &mut files);
     }
     for path in files {
         let files_info = resolve_component_files(&path, vbufs);
-        let entry = load_component_entry(&files_info.scope_tag, &files_info.htmlx_path, vbufs);
+        let entry = load_component_entry(
+            &files_info.scope_tag,
+            &files_info.htmlx_path,
+            workspace_root,
+            vbufs,
+        );
         out.entry(entry.kebab_tag.clone()).or_insert(entry);
     }
 }
@@ -267,22 +301,43 @@ fn collect_htmlx_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 fn load_component_entry(
     fallback_tag: &str,
     htmlx_path: &Path,
+    workspace_root: &Path,
     vbufs: &VirtualBufferMap,
 ) -> ComponentCatalogEntry {
-    let (rs_path, meta) = load_sibling_rs(htmlx_path, vbufs);
+    let rs_candidate = htmlx_path.with_extension("rs");
+    let rs_src = read_with_virtual(&rs_candidate, vbufs).ok();
+    let (rs_path, meta) = if let Some(src) = rs_src.as_deref() {
+        (Some(rs_candidate), parse_sibling_rs_meta(src))
+    } else if rs_candidate.is_file() {
+        (Some(rs_candidate), SiblingRsMeta::default())
+    } else {
+        (None, SiblingRsMeta::default())
+    };
     let kebab_tag = meta
         .scope_tag
         .clone()
         .unwrap_or_else(|| fallback_tag.to_string());
-    let (declared_slots, slots_parsed) = read_with_virtual(htmlx_path, vbufs)
-        .ok()
-        .and_then(|src| parse_htmlx_standalone(&src).ok())
+    let htmlx_src = read_with_virtual(htmlx_path, vbufs).ok();
+    let (declared_slots, slots_parsed) = htmlx_src
+        .as_deref()
+        .and_then(|src| parse_htmlx_standalone(src).ok())
         .map_or_else(|| (BTreeSet::new(), false), |t| (t.declared_slots, true));
+    let contract = build_component_contract(&ContractBuildInput {
+        kebab_tag: &kebab_tag,
+        htmlx_path,
+        rs_path: rs_path.as_deref(),
+        meta: &meta,
+        declared_slots: &declared_slots,
+        htmlx_src: htmlx_src.as_deref(),
+        rs_src: rs_src.as_deref(),
+        workspace_root,
+    });
     ComponentCatalogEntry {
         kebab_tag,
         htmlx_path: htmlx_path.to_path_buf(),
         rs_path,
         meta,
+        contract,
         declared_slots,
         slots_parsed,
     }
@@ -563,8 +618,139 @@ pub(super) fn extract_inner_generic(ty: &str) -> Option<&str> {
         .flatten()
 }
 
+pub(super) fn format_prop_hover(entry: &ComponentCatalogEntry, prop_kebab: &str) -> String {
+    let Some(prop) = entry
+        .contract
+        .props
+        .iter()
+        .find(|p| p.kebab_name == prop_kebab)
+    else {
+        return format!("**`{prop_kebab}`** on `<{}>`", entry.contract.kebab_tag);
+    };
+    let mut md = format!(
+        "**`{}`** on `<{}>`\n\n```rust\n{}: Prop<{}>\n```",
+        prop.kebab_name, entry.contract.kebab_tag, prop.field_name, prop.rust_type
+    );
+    if let Some(tw) = &prop.two_way_emit {
+        md.push_str(&format!("\n\nTwo-way sync ↔ `@{}`", tw.replace('_', "-")));
+    }
+    if let Some(def) = &prop.default_literal {
+        md.push_str(&format!("\n\nDefault: `{def}`"));
+    }
+    if let PropValueKind::StringUnion { literals, .. } = &prop.value_kind {
+        md.push_str(&format!("\n\nVariants: `{}`", literals.join("`, `")));
+    }
+    md
+}
+
+pub(super) fn format_emit_hover(entry: &ComponentCatalogEntry, emit_kebab: &str) -> String {
+    let Some(emit) = entry
+        .contract
+        .emits
+        .iter()
+        .find(|e| e.kebab_name == emit_kebab)
+    else {
+        return format!("**`@{emit_kebab}`** on `<{}>`", entry.contract.kebab_tag);
+    };
+    format!(
+        "**`@{}`** on `<{}>`\n\n```rust\n{}: Emit<{}>\n```\n\nAuto-dispatch: `@{}={{handler}}`",
+        emit.kebab_name,
+        entry.contract.kebab_tag,
+        emit.field_name,
+        emit.payload_type,
+        emit.kebab_name
+    )
+}
+
 /// Maps a kebab-case custom attribute/emit name to its snake_case Rust struct field name.
 #[must_use]
 pub(super) fn kebab_field_match(kebab: &str, snake_name: &str) -> bool {
     kebab_to_snake(kebab) == snake_name
+}
+
+/// Finds the byte offset immediately after the closing `>` of an opening tag,
+/// respecting quoted strings and brace-balanced `{...}` attribute expressions.
+#[must_use]
+pub(super) fn opening_tag_end(src: &str, start_byte: usize) -> usize {
+    let rest = src.get(start_byte..).unwrap_or("");
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut brace_depth = 0_usize;
+    for (idx, b) in rest.bytes().enumerate() {
+        match quote {
+            Some(q) => {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == q {
+                    quote = None;
+                }
+            }
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'{' => brace_depth += 1,
+            None if b == b'}' => brace_depth = brace_depth.saturating_sub(1),
+            None if b == b'>' && brace_depth == 0 => return start_byte + idx + 1,
+            None => {}
+        }
+    }
+    src.len()
+}
+
+pub(super) fn active_each_bindings(src: &str, cursor: usize) -> Vec<(String, String)> {
+    let before = src.get(..cursor).unwrap_or("");
+    let mut stack: Vec<Option<(String, String)>> = Vec::new();
+    let mut i = 0_usize;
+    while let Some(rel) = before.get(i..).and_then(|s| s.find("<template")) {
+        let open_start = i + rel;
+        if let Some(c_rel) = before.get(i..).and_then(|s| s.find("</template>"))
+            && i + c_rel < open_start
+        {
+            stack.pop();
+            i += c_rel + "</template>".len();
+            continue;
+        }
+        let end = opening_tag_end(before, open_start);
+        let tag_str = before.get(open_start..end).unwrap_or("");
+        let binding = tag_str
+            .split_once("each={")
+            .and_then(|(_, r)| r.split_once('}'))
+            .and_then(|(v, _)| v.split_once(" in "))
+            .map(|(item, list)| (item.trim().to_string(), list.trim().to_string()));
+        stack.push(binding);
+        i = end;
+    }
+    while let Some(c_rel) = before.get(i..).and_then(|s| s.find("</template>")) {
+        stack.pop();
+        i += c_rel + "</template>".len();
+    }
+    stack.into_iter().flatten().collect()
+}
+
+pub(super) fn find_enclosing_custom_tag(src: &str, before_pos: usize) -> Option<String> {
+    let before = src.get(..before_pos)?;
+    let mut stack: Vec<String> = Vec::new();
+    let mut i = 0_usize;
+    while let Some(rel) = before.get(i..).and_then(|s| s.find('<')) {
+        let pos = i + rel;
+        let end = opening_tag_end(before, pos);
+        let raw = before.get(pos + 1..end.saturating_sub(1)).unwrap_or("");
+        if let Some(closing) = raw.strip_prefix('/') {
+            let name = closing.trim();
+            if stack.last().is_some_and(|t| t == name) {
+                stack.pop();
+            }
+        } else if !raw.starts_with('!') && !raw.ends_with('/') {
+            let name_len = raw
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b':')
+                .count();
+            let name = raw.get(..name_len).unwrap_or("");
+            if is_valid_custom_tag(name) {
+                stack.push(name.to_string());
+            }
+        }
+        i = end.max(pos + 1);
+    }
+    stack.pop()
 }

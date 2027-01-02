@@ -2,19 +2,19 @@
   type="button"
   class="ui-check-row"
   role="checkbox"
-  :class.is-checked="mode == 'checked'"
-  :class.is-indeterminate="mode == 'indeterminate'"
-  :class.is-disabled="disabled"
-  :disabled="disabled"
-  @click="on_toggle"
+  class.is-checked={checked && !indeterminate}
+  class.is-indeterminate={indeterminate}
+  class.is-disabled={disabled}
+  disabled={disabled}
+  @click={on_toggle}
 >
   <span class="ui-check-box">
-    <template if="mode == 'checked'">
-      <span class="ui-check-mark"><ui-icon :name="'check'" :size="'xs'" /></span>
+    <template if={indeterminate}>
+      <span class="ui-check-dash"><ui-icon name="remove" size="xs" /></span>
     </template>
-    <template else-if="mode == 'indeterminate'">
-      <span class="ui-check-dash"><ui-icon :name="'remove'" :size="'xs'" /></span>
+    <template else-if={checked}>
+      <span class="ui-check-mark"><ui-icon name="check" size="xs" /></span>
     </template>
   </span>
-  <span class="ui-check-label">{{ label }}</span>
+  <span class="ui-check-label">{label}</span>
 </button>

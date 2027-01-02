@@ -2,6 +2,7 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct TwWizardSteps {
+    #[ui(two_way = "select_step")]
     step: Prop<u8>,
     select_step: Emit<u8>,
 }

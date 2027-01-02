@@ -114,7 +114,7 @@ fn rejects_htmlx_root_violations() {
             ),
             (
                 "src/bad.htmlx",
-                "<template if=\"true\"><div></div></template>",
+                "<template if={true}><div></div></template>",
             ),
         ],
         false,
@@ -173,11 +173,11 @@ fn rejects_legacy_markup_violations() {
             ),
             (
                 "src/bad.htmlx",
-                "<ul><template each=\"x in items\"><li>{{ x }}</li></template></ul>",
+                "<ul><template each={x in items}><li>{x}</li></template></ul>",
             ),
         ],
         false,
-        &["requires a `key=\"...\"` attribute"],
+        &["requires a braced `key={...}` attribute"],
     );
 }
 
@@ -191,7 +191,7 @@ fn rejects_binding_typos_and_type_mismatches() {
                 "src/bad.rs",
                 "use ui::Widget;\n#[derive(Widget)]\npub struct Bad { title: String }",
             ),
-            ("src/bad.htmlx", "<div>{{ titel }}</div>"),
+            ("src/bad.htmlx", "<div>{titel}</div>"),
         ],
         false,
         &["unknown field or loop variable `titel`"],
@@ -204,14 +204,14 @@ fn rejects_binding_typos_and_type_mismatches() {
                 "src/child.rs",
                 "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct ChildItem { title: Prop<String> }",
             ),
-            ("src/child.htmlx", "<span>{{ title }}</span>"),
+            ("src/child.htmlx", "<span>{title}</span>"),
             (
                 "src/parent.rs",
                 "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent { label: String }",
             ),
             (
                 "src/parent.htmlx",
-                "<div><child-item :titel=\"label\" /></div>",
+                "<div><child-item titel={label} /></div>",
             ),
         ],
         false,
@@ -225,15 +225,12 @@ fn rejects_binding_typos_and_type_mismatches() {
                 "src/child.rs",
                 "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct ChildItem { id: Prop<u64> }",
             ),
-            ("src/child.htmlx", "<span>{{ id }}</span>"),
+            ("src/child.htmlx", "<span>{id}</span>"),
             (
                 "src/parent.rs",
                 "use crate::child::ChildItem;\nuse ui::View;\n#[derive(View)]\npub struct Parent { bad_id: String }",
             ),
-            (
-                "src/parent.htmlx",
-                "<div><child-item :id=\"bad_id\" /></div>",
-            ),
+            ("src/parent.htmlx", "<div><child-item id={bad_id} /></div>"),
         ],
         false,
         &["E0308"],
@@ -253,7 +250,7 @@ fn rejects_binding_typos_and_type_mismatches() {
             ),
             (
                 "src/parent.htmlx",
-                "<div><child-item @selct=\"on_sel($value)\" /></div>",
+                "<div><child-item @selct={on_sel} /></div>",
             ),
         ],
         false,
@@ -274,11 +271,11 @@ fn rejects_binding_typos_and_type_mismatches() {
             ),
             (
                 "src/parent.htmlx",
-                "<div><child-item @select=\"on_sel($value)\" /></div>",
+                "<div><child-item @select={on_sel} /></div>",
             ),
         ],
         false,
-        &["E0308"],
+        &["UiEventDispatch"],
     );
 }
 
@@ -408,7 +405,7 @@ fn rejects_component_file_layout_violations() {
             ),
             (
                 "src/dup_btn.htmlx",
-                "<button @click=\"on_a\" @click=\"on_b\"></button>",
+                "<button @click={on_a} @click={on_b}></button>",
             ),
         ],
         false,
@@ -505,7 +502,7 @@ fn rejects_slot_name_and_declaration_violations() {
             ),
             (
                 "src/bad.htmlx",
-                "<ul><template each=\"x in items\" key=\"x\"><li><slot /></li></template></ul>",
+                "<ul><template each={x in items} key={x}><li><slot /></li></template></ul>",
             ),
         ],
         false,

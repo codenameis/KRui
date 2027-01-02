@@ -1,9 +1,9 @@
-<div class="lg-disclosure" :class.is-open="open">
-  <button type="button" class="lg-disclosure-head" @click="on_toggle">
-    <span class="lg-disclosure-chevron" :class.is-open="open"><ui-icon :name="'chevron_right'" :size="'xs'" /></span>
-    <span class="lg-disclosure-title">{{ title }}</span>
+<div class="lg-disclosure" class.is-open={open}>
+  <button type="button" class="lg-disclosure-head" @click={on_toggle}>
+    <span class="lg-disclosure-chevron" class.is-open={open}><ui-icon name="chevron_right" size="xs" /></span>
+    <span class="lg-disclosure-title">{title}</span>
   </button>
-  <template if="open">
+  <template if={open}>
     <div class="lg-disclosure-body">
       <slot />
     </div>

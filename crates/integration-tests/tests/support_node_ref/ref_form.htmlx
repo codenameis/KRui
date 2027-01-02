@@ -1,20 +1,20 @@
 <div class="ref-form">
-  <input class="email-input" type="text" ref="email" bind:value="email_text" />
-  <button class="seed-btn" @click="seed_email">Seed</button>
-  <button class="focus-email-btn" @click="focus_and_select_email">Select Email</button>
-  <button class="select-only-btn" @click="select_email_only">Select Only</button>
-  <button class="focus-hidden-btn" @click="focus_hidden_target">Focus Hidden</button>
-  <button class="reveal-only-btn" @click="reveal_only">Reveal Only</button>
-  <button class="reveal-focus-btn" @click="reveal_and_focus_target">Reveal Focus</button>
-  <button class="open-panel-btn" @click="open_and_focus_panel">Open Panel</button>
-  <button class="touch-hidden-panel-btn" @click="touch_hidden_panel">Touch Hidden</button>
-  <button class="scroll-fixed-btn" @click="scroll_fixed_box">Scroll Fixed</button>
-  <input class="panel-input" :class.hidden-panel="!panel_open" type="text" ref="panel_input" bind:value="panel_text" />
+  <input class="email-input" type="text" ref={email} value={email_text} />
+  <button class="seed-btn" @click={seed_email}>Seed</button>
+  <button class="focus-email-btn" @click={focus_and_select_email}>Select Email</button>
+  <button class="select-only-btn" @click={select_email_only}>Select Only</button>
+  <button class="focus-hidden-btn" @click={focus_hidden_target}>Focus Hidden</button>
+  <button class="reveal-only-btn" @click={reveal_only}>Reveal Only</button>
+  <button class="reveal-focus-btn" @click={reveal_and_focus_target}>Reveal Focus</button>
+  <button class="open-panel-btn" @click={open_and_focus_panel}>Open Panel</button>
+  <button class="touch-hidden-panel-btn" @click={touch_hidden_panel}>Touch Hidden</button>
+  <button class="scroll-fixed-btn" @click={scroll_fixed_box}>Scroll Fixed</button>
+  <input class="panel-input" class.hidden-panel={!panel_open} type="text" ref={panel_input} value={panel_text} />
   <div class="scroll-box">
     <div class="spacer"></div>
-    <div class="fixed-box" ref="fixed_box"></div>
-    <template if="show_target">
-      <input class="target-input" type="text" ref="target" />
+    <div class="fixed-box" ref={fixed_box}></div>
+    <template if={show_target}>
+      <input class="target-input" type="text" ref={target} />
     </template>
   </div>
 </div>

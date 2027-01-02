@@ -45,8 +45,8 @@ mod desktop;
     not(target_arch = "wasm32")
 ))]
 pub use desktop::{
-    launch, launch_with_title, launch_with_title_and_hooks, renderer_config_from_env, run_headless,
-    try_launch_with_title, try_launch_with_title_and_hooks,
+    HeadlessSession, launch, launch_with_title, launch_with_title_and_hooks,
+    renderer_config_from_env, run_headless, try_launch_with_title, try_launch_with_title_and_hooks,
 };
 #[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
 mod web_launch;

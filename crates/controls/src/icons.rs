@@ -97,6 +97,29 @@ pub fn resolve_icon_src(icon: &str) -> Option<String> {
     active_icon_pack().resolve_src(trimmed)
 }
 
+/// Canonical list of semantic icon names shipped in the built-in Material and Stroke packs.
+pub const BUILTIN_ICON_NAMES: &[&str] = &[
+    "menu",
+    "star",
+    "home",
+    "dashboard",
+    "widgets",
+    "category",
+    "explore",
+    "settings",
+    "add",
+    "edit",
+    "close",
+    "sparkles",
+    "check",
+    "remove",
+    "expand_more",
+    "chevron_left",
+    "chevron_right",
+    "search",
+    "inbox",
+];
+
 /// Default Apache-2.0 Google Material Symbols Outlined vector pack.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MaterialSymbolsPack;
@@ -410,33 +433,11 @@ fn stroke_icon_body(key: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: &[&str] = &[
-        "menu",
-        "star",
-        "home",
-        "dashboard",
-        "widgets",
-        "category",
-        "explore",
-        "settings",
-        "add",
-        "edit",
-        "close",
-        "sparkles",
-        "check",
-        "remove",
-        "expand_more",
-        "chevron_left",
-        "chevron_right",
-        "search",
-        "inbox",
-    ];
-
     #[test]
     fn builtin_material_and_stroke_packs_parse_every_semantic_icon() {
         let packs: [&dyn IconPack; 2] = [&MaterialSymbolsPack, &StrokeIconPack];
         for pack in packs {
-            for &name in ALL_ICONS {
+            for &name in BUILTIN_ICON_NAMES {
                 let uri = pack
                     .resolve_src(name)
                     .unwrap_or_else(|| panic!("pack `{}` missing `{name}`", pack.name()));

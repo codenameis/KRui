@@ -2,10 +2,12 @@
 
 mod catalog;
 mod completions;
+mod component_assist;
 mod diagnostics;
 mod navigation;
 
 pub use catalog::WorkspaceIntelCache;
+pub use component_assist::build_component_scaffold as build_component_scaffold_snippet;
 
 use crate::workspace_index::VirtualBufferMap;
 use krui_htmlx_parser::SourceSpan;
@@ -82,6 +84,7 @@ pub struct IntelCompletion {
     pub documentation: Option<String>,
     pub insert_text: String,
     pub is_snippet: bool,
+    pub sort_text: Option<String>,
 }
 
 /// Markdown hover card payload anchored to an optional token span.
@@ -102,6 +105,7 @@ pub struct IntelDefinition {
 /// Single replacement edit belonging to an [`IntelCodeAction`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntelTextEdit {
+    pub file_path: Option<PathBuf>,
     pub span: IntelSpan,
     pub new_text: String,
 }
@@ -175,4 +179,19 @@ pub fn code_actions_at(
     cache: &mut WorkspaceIntelCache,
 ) -> Vec<IntelCodeAction> {
     navigation::code_actions_at_inner(htmlx_path, src, pos, workspace_root, vbufs, cache)
+}
+
+/// Lists all discovered custom widgets and their shared [`crate::ComponentContract`] metadata.
+#[must_use]
+pub fn list_widget_catalog(
+    doc_path: &Path,
+    workspace_root: &Path,
+    vbufs: &VirtualBufferMap,
+    cache: &mut WorkspaceIntelCache,
+) -> Vec<crate::ComponentContract> {
+    cache
+        .components_for(doc_path, workspace_root, vbufs)
+        .values()
+        .map(|entry| entry.contract.clone())
+        .collect()
 }

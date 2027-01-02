@@ -1,18 +1,18 @@
 <div class="event-pad-scroll">
   <div
     class="pad"
-    @pointerdown="on_ptr_down($event)"
-    @pointermove="on_ptr_move($event)"
-    @pointerup="on_ptr_up($event)"
-    @pointercancel="on_ptr_cancel($event)"
-    @dblclick="on_dblclick($event)"
-    @contextmenu.prevent="on_contextmenu($event)"
-    @wheel.prevent="on_wheel($event)"
+    @pointerdown={on_ptr_down}
+    @pointermove={on_ptr_move}
+    @pointerup={on_ptr_up}
+    @pointercancel={on_ptr_cancel}
+    @dblclick={on_dblclick}
+    @contextmenu.prevent={on_contextmenu}
+    @wheel.prevent={on_wheel}
   >
-    <input class="key-input" type="text" @keydown="on_keydown($event)" @keyup="on_keyup($event)" />
-    <input class="legacy-input" type="text" @keydown="on_legacy_key($value)" />
-    <span class="pad-log">{{ log }}</span>
-    <span class="pad-metrics">{{ drag_x }}:{{ wheel_dy }}:{{ dbl_count }}:{{ ctx_count }}:{{ cancel_count }}</span>
-    <span class="pad-keys">{{ last_key_mods }}|{{ last_keyup }}|{{ legacy_key }}</span>
+    <input class="key-input" type="text" @keydown={on_keydown} @keyup={on_keyup} />
+    <input class="legacy-input" type="text" @keydown={on_legacy_key} />
+    <span class="pad-log">{log}</span>
+    <span class="pad-metrics">{drag_x}:{wheel_dy}:{dbl_count}:{ctx_count}:{cancel_count}</span>
+    <span class="pad-keys">{last_key_mods}|{last_keyup}|{legacy_key}</span>
   </div>
 </div>

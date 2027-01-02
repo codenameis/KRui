@@ -3,6 +3,7 @@ use ui::{Emit, Prop, Widget};
 #[derive(Widget)]
 #[ui(before_reconcile = "sync_icon")]
 pub struct UiButton {
+    #[ui(default = "primary")]
     variant: Prop<&'static str>,
     label: Prop<&'static str>,
     icon: Prop<&'static str>,

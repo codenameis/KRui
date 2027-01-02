@@ -1,14 +1,14 @@
-<div class="ui-field" :class.is-disabled="disabled">
+<div class="ui-field" class.is-disabled={disabled}>
   <div class="ui-field-header">
-    <label class="ui-field-label">{{ label }}</label>
-    <span class="ui-field-count">{{ count_text }}</span>
+    <label class="ui-field-label">{label}</label>
+    <span class="ui-field-count">{count_text}</span>
   </div>
   <textarea
     class="ui-textarea"
     rows="3"
-    :value="value"
-    :placeholder="placeholder"
-    :disabled="disabled"
-    @input="on_input($value)"
+    value={value}
+    placeholder={placeholder}
+    disabled={disabled}
+    @input={on_input}
   ></textarea>
 </div>

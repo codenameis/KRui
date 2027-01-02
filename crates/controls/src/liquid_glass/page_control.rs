@@ -3,6 +3,7 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct LgPageControl {
+    #[ui(two_way = "select")]
     current: Prop<u8>,
     select: Emit<u8>,
 }

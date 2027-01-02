@@ -23,13 +23,13 @@
     },
     "interpolation": {
       "name": "meta.embedded.expression.htmlx",
-      "begin": "\\{\\{",
+      "begin": "\\{",
       "beginCaptures": {
         "0": {
           "name": "punctuation.section.embedded.begin.htmlx"
         }
       },
-      "end": "\\}\\}",
+      "end": "\\}",
       "endCaptures": {
         "0": {
           "name": "punctuation.section.embedded.end.htmlx"
@@ -44,6 +44,10 @@
     "expr-contents": {
       "patterns": [
         {
+          "name": "keyword.control.loop.htmlx",
+          "match": "\\bin\\b"
+        },
+        {
           "name": "keyword.operator.htmlx",
           "match": "(&&|\\|\\||==|!=|<=|>=|!|<|>)"
         },
@@ -53,7 +57,11 @@
         },
         {
           "name": "constant.numeric.htmlx",
-          "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+          "match": "-?\\b[0-9]+(\\.[0-9]+)?\\b"
+        },
+        {
+          "name": "string.quoted.double.htmlx",
+          "match": "\"([^\"\\\\]|\\\\.)*\""
         },
         {
           "name": "string.quoted.single.htmlx",
@@ -96,8 +104,11 @@
       },
       "patterns": [
         {
+          "include": "#interpolation"
+        },
+        {
           "name": "entity.other.attribute-name.design.htmlx",
-          "match": "\\bd:(?:text|src|value|if|count|class\\.[A-Za-z0-9_-]+)\\b"
+          "match": "\\bd:(?:text|src|value|if|count|class\\.[A-Za-z0-9_-]+|prop\\.[A-Za-z0-9_-]+)\\b"
         },
         {
           "name": "entity.other.attribute-name.event.htmlx",
@@ -105,7 +116,7 @@
         },
         {
           "name": "entity.other.attribute-name.directive.htmlx",
-          "match": "(?:bind:(?:value|checked)|:class\\.[A-Za-z0-9_-]+|:style\\.--[A-Za-z0-9_-]+|:[A-Za-z_][A-Za-z0-9_-]*)"
+          "match": "(?:class\\.[A-Za-z0-9_-]+|style\\.--[A-Za-z0-9_-]+)"
         },
         {
           "name": "entity.other.attribute-name.control.htmlx",
@@ -118,20 +129,7 @@
         {
           "name": "string.quoted.double.attribute.htmlx",
           "begin": "\"",
-          "end": "\"",
-          "patterns": [
-            {
-              "name": "keyword.control.loop.htmlx",
-              "match": "\\bin\\b"
-            },
-            {
-              "name": "variable.parameter.event-arg.htmlx",
-              "match": "\\$(?:value|event)\\b"
-            },
-            {
-              "include": "#expr-contents"
-            }
-          ]
+          "end": "\""
         }
       ]
     }

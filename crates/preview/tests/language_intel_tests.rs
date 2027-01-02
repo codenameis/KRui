@@ -2,8 +2,9 @@
 #![cfg(test)]
 
 use krui_preview::{
-    IntelCompletionKind, IntelPosition, IntelSeverity, VirtualBufferMap, WorkspaceIntelCache,
-    analyze_document, code_actions_at, complete_at, definition_at, hover_at, normalize_path_key,
+    IntelCompletionKind, IntelPosition, IntelSeverity, PropValueKind, VirtualBufferMap,
+    WorkspaceIntelCache, analyze_document, code_actions_at, complete_at, definition_at, hover_at,
+    list_widget_catalog, normalize_path_key,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -78,7 +79,7 @@ pub struct Greeting {
     label: Prop<String>,
 }
 "#;
-    let htmlx = "<div class=\"box\">안녕하세요 {{ labl }}</div>";
+    let htmlx = "<div class=\"box\">안녕하세요 {labl}</div>";
     let htmlx_path = write_pair(&dir, "greeting", htmlx, rs, Some(".box { color: red; }"));
     let vbufs = VirtualBufferMap::new();
     let mut cache = WorkspaceIntelCache::new();
@@ -109,7 +110,7 @@ fn collects_multiple_semantic_component_and_css_diagnostics_in_one_pass() {
     write_pair(
         &dir,
         "my_badge",
-        "<div><span>{{ title }}</span><slot name=\"icon\"></slot></div>",
+        "<div><span>{title}</span><slot name=\"icon\"></slot></div>",
         r#"
 #[derive(Widget)]
 pub struct MyBadge {
@@ -130,8 +131,8 @@ impl DemoPage {
 }
 "#;
     let page_htmlx = r#"<div class="primry totally-custom-cls">
-  <button class="" @click.prevent="missing_fn" :style.--bad-token="ready">Go</button>
-  <my-badge :titl="ready" @press="on_save" />
+  <button class="" @click.prevent={missing_fn} style.--bad-token={ready}>Go</button>
+  <my-badge titl={ready} @press={on_save} />
 </div>"#;
     let page_css = ".primary { color: blue; }\n:root { --good-token: 1px; }\n";
     let page_path = write_pair(&dir, "demo_page", page_htmlx, page_rs, Some(page_css));
@@ -178,8 +179,8 @@ impl DemoPage {
     assert!(
         diags
             .iter()
-            .any(|d| d.code == "unknown-prop" && d.suggestion.as_deref() == Some(":title")),
-        "expected unknown prop :titl error, got: {diags:?}"
+            .any(|d| d.code == "unknown-prop" && d.suggestion.as_deref() == Some("title")),
+        "expected unknown prop titl error, got: {diags:?}"
     );
 }
 
@@ -207,7 +208,7 @@ impl ListPage {
     write_pair(
         &dir,
         "action_chip",
-        "<button>{{ label }}</button>",
+        "<button>{label}</button>",
         r#"
 #[derive(Widget)]
 pub struct ActionChip {
@@ -218,10 +219,10 @@ pub struct ActionChip {
         None,
     );
     let page_htmlx = r#"<div class="panel">
-  <input ref="" bind:value="" @input="on_query($value)" />
-  <action-chip :label="query" @selected="on_query($value)" />
-  <template each="row in items" key="row.id">
-    <span>{{ row. }}</span>
+  <input ref={} value={} @input={on_query} />
+  <action-chip label={query} @selected={on_query} />
+  <template each={row in items} key={row.id}>
+    <span>{row.}</span>
   </template>
 </div>"#;
     let page_css = ".panel { display: flex; --accent-color: #2563eb; }";
@@ -229,24 +230,25 @@ pub struct ActionChip {
     let vbufs = VirtualBufferMap::new();
     let mut cache = WorkspaceIntelCache::new();
 
-    let member_pos = find_pos(page_htmlx, " }}");
+    let mut member_pos = find_pos(page_htmlx, "row.}");
+    member_pos.col_utf16 += 4;
     let members = complete_at(&page_path, page_htmlx, member_pos, &dir, &vbufs, &mut cache);
     assert!(members.iter().any(|c| c.label == "id"));
     assert!(members.iter().any(|c| c.label == "title"));
 
-    let mut ref_pos = find_pos(page_htmlx, "ref=\"\"");
+    let mut ref_pos = find_pos(page_htmlx, "ref={}");
     ref_pos.col_utf16 += 5;
     let refs = complete_at(&page_path, page_htmlx, ref_pos, &dir, &vbufs, &mut cache);
     assert!(refs.iter().any(|c| c.label == "input_ref"));
 
-    let mut bind_pos = find_pos(page_htmlx, "bind:value=\"\"");
-    bind_pos.col_utf16 += 12;
+    let mut bind_pos = find_pos(page_htmlx, "value={}");
+    bind_pos.col_utf16 += 7;
     let binds = complete_at(&page_path, page_htmlx, bind_pos, &dir, &vbufs, &mut cache);
     assert!(binds.iter().any(|c| c.label == "query"));
     assert!(!binds.iter().any(|c| c.label == "input_ref"));
 
-    let comp_attr_src = page_htmlx.replace("<action-chip :label", "<action-chip  :label");
-    let mut comp_attr_pos = find_pos(&comp_attr_src, " :label");
+    let comp_attr_src = page_htmlx.replace("<action-chip label", "<action-chip  label");
+    let mut comp_attr_pos = find_pos(&comp_attr_src, " label");
     comp_attr_pos.col_utf16 += 1;
     let comp_attrs = complete_at(
         &page_path,
@@ -259,12 +261,11 @@ pub struct ActionChip {
     assert!(
         comp_attrs
             .iter()
-            .any(|c| c.label == ":label" && c.kind == IntelCompletionKind::Field)
+            .any(|c| c.label == "@selected" && c.kind == IntelCompletionKind::Event)
     );
     assert!(
-        comp_attrs
-            .iter()
-            .any(|c| c.label == "@selected" && c.kind == IntelCompletionKind::Event)
+        comp_attrs.iter().any(|c| c.label == "class."),
+        "expected remaining attrs including class., got: {comp_attrs:?}"
     );
 }
 
@@ -274,7 +275,7 @@ fn provides_hover_definition_and_quick_fixes() {
     write_pair(
         &dir,
         "action_chip",
-        "<button>{{ label }}</button>",
+        "<button>{label}</button>",
         r#"
 #[derive(Widget)]
 pub struct ActionChip {
@@ -303,8 +304,8 @@ impl ListPage {
 }
 "#;
     let page_htmlx = r#"<div class="panel">
-  <input ref="" bind:value="" @input="on_query($value)" />
-  <action-chip :label="query" @selected="on_query($value)" />
+  <input ref={} value={} @input={on_query} />
+  <action-chip label={query} @selected={on_query} />
 </div>"#;
     let page_path = write_pair(&dir, "list_page", page_htmlx, page_rs, None);
     let vbufs = VirtualBufferMap::new();
@@ -321,7 +322,7 @@ impl ListPage {
     )
     .expect("hover on action-chip");
     assert!(tag_hover.markdown.contains("ActionChip"));
-    assert!(tag_hover.markdown.contains(":label"));
+    assert!(tag_hover.markdown.contains("label"));
 
     // 6. Go-to-Definition on custom tag, handler, and child prop
     let tag_def = definition_at(
@@ -350,7 +351,7 @@ impl ListPage {
     let prop_def = definition_at(
         &page_path,
         page_htmlx,
-        find_pos(page_htmlx, ":label"),
+        find_pos(page_htmlx, "label={query}"),
         &dir,
         &vbufs,
         &mut cache,
@@ -362,7 +363,7 @@ impl ListPage {
     );
 
     // 7. Quick fix for onclick -> @click and missing key on <template each>
-    let legacy = "<button onclick=\"on_clear\">Clear</button>";
+    let legacy = "<button onclick={on_clear}>Clear</button>";
     let legacy_actions = code_actions_at(
         &page_path,
         legacy,
@@ -376,7 +377,7 @@ impl ListPage {
     );
     assert!(legacy_actions.iter().any(|a| a.title.contains("@click")));
 
-    let missing_key = "<div><template each=\"row in items\"><span>x</span></template></div>";
+    let missing_key = "<div><template each={row in items}><span>x</span></template></div>";
     let key_actions = code_actions_at(
         &page_path,
         missing_key,
@@ -389,9 +390,126 @@ impl ListPage {
         &mut cache,
     );
     assert!(
-        key_actions
-            .iter()
-            .any(|a| a.title.contains("key=\"row.id\"")),
+        key_actions.iter().any(|a| a.title.contains("key={row.id}")),
         "expected missing-each-key quick fix, got: {key_actions:?}"
+    );
+}
+
+#[test]
+fn state_dot_chain_fixes_contract_union_and_catalog_work() {
+    let dir = temp_fixture_dir("dot_chain");
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname=\"demo\"\nversion=\"0.1.0\"\nedition=\"2024\"\n",
+    )
+    .expect("cargo");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("src/models.rs"),
+        "pub struct InnerCfg { pub name: String, pub enabled: bool }\npub struct AppState { pub cfg: InnerCfg }\n",
+    )
+    .expect("models");
+    let widget_htmlx = r#"<button class.is-prim={variant == "primary"} class.is-ghost={variant == "ghost"}>{label}</button>"#;
+    let widget_rs = "#[derive(Widget)]\npub struct FancyBtn {\n    #[ui(default = \"primary\")]\n    variant: Prop<&'static str>,\n    label: Prop<&'static str>,\n    #[ui(two_way = \"toggle\")]\n    active: Prop<bool>,\n    toggle: Emit<bool>,\n}\n";
+    let _w = write_pair(&dir.join("src"), "fancy_btn", widget_htmlx, widget_rs, None);
+    let page_rs = "use crate::models::AppState;\n#[derive(View)]\npub struct MainView {\n    state: Prop<AppState>,\n    flag: bool,\n}\n";
+    let page_htmlx = "<div><fancy-btn variant=\"primry\" label={state.cfg.na} /></div>";
+    let page_path = write_pair(&dir.join("src"), "main_view", page_htmlx, page_rs, None);
+    let vbufs = VirtualBufferMap::new();
+    let mut cache = WorkspaceIntelCache::new();
+
+    let mut pos = find_pos(page_htmlx, "state.cfg.na");
+    pos.col_utf16 += 12;
+    let items = complete_at(&page_path, page_htmlx, pos, &dir, &vbufs, &mut cache);
+    assert!(items.iter().any(|i| i.label == "name"), "got: {items:?}");
+    assert!(!items.iter().any(|i| i.label == "enabled"));
+
+    let diags = analyze_document(&page_path, page_htmlx, &dir, &vbufs, &mut cache);
+    assert!(diags.iter().any(|d| d.code == "unknown-prop-variant" && d.suggestion.as_deref() == Some("primary")), "diags={diags:?}");
+    assert!(
+        diags.iter().any(|d| d.code == "missing-component-import"),
+        "diags={diags:?}"
+    );
+    let actions = code_actions_at(
+        &page_path,
+        page_htmlx,
+        find_pos(page_htmlx, "fancy-btn"),
+        &dir,
+        &vbufs,
+        &mut cache,
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.edits.iter().any(|e| e.file_path.is_some())),
+        "actions={actions:?}"
+    );
+
+    let catalog = list_widget_catalog(&page_path, &dir, &vbufs, &mut cache);
+    let fancy = catalog
+        .iter()
+        .find(|c| c.kebab_tag == "fancy-btn")
+        .expect("fancy-btn in catalog");
+    assert!(fancy.props.iter().any(|p| p.kebab_name == "variant" && matches!(&p.value_kind, PropValueKind::StringUnion { literals, .. } if literals.contains(&"primary".to_string()))));
+    assert!(
+        fancy
+            .props
+            .iter()
+            .any(|p| p.kebab_name == "active" && p.two_way_emit.as_deref() == Some("toggle"))
+    );
+}
+
+#[test]
+fn multiline_use_import_quick_fix_and_krui_controls_rewrite_work() {
+    let dir = temp_fixture_dir("multiline_use_fix");
+    let src_dir = dir.join("src");
+    fs::create_dir_all(&src_dir).expect("mkdir src");
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\n[dependencies]\nkrui = { path = \"..\" }\n",
+    )
+    .expect("write Cargo.toml");
+    let controls_dir = dir.join("crates/controls/src/standard");
+    fs::create_dir_all(&controls_dir).expect("mkdir controls");
+    fs::write(
+        controls_dir.join("button.rs"),
+        "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct UiButton {\n    label: Prop<&'static str>,\n}\n",
+    )
+    .expect("write button.rs");
+    fs::write(
+        controls_dir.join("button.htmlx"),
+        "<button type=\"button\">{label}</button>",
+    )
+    .expect("write button.htmlx");
+    let page_rs = src_dir.join("page.rs");
+    let page_htmlx = src_dir.join("page.htmlx");
+    let rs_src = "use ui::{\n    View,\n};\n#[derive(View)]\npub struct Page {}\n";
+    let htmlx_src = "<div><ui-button label=\"OK\" /></div>";
+    fs::write(&page_rs, rs_src).expect("write page.rs");
+    fs::write(&page_htmlx, htmlx_src).expect("write page.htmlx");
+    let vbufs = VirtualBufferMap::new();
+    let mut cache = WorkspaceIntelCache::new();
+    let actions = code_actions_at(
+        &page_htmlx,
+        htmlx_src,
+        find_pos(htmlx_src, "ui-button"),
+        &dir,
+        &vbufs,
+        &mut cache,
+    );
+    let edit = actions
+        .iter()
+        .flat_map(|a| a.edits.iter())
+        .find(|e| e.file_path.as_deref() == Some(page_rs.as_path()))
+        .expect("expected missing-import edit on page.rs");
+    assert_eq!(
+        edit.span.start_line, 4,
+        "must insert after closing `}};` of multi-line use block, got {edit:?}"
+    );
+    assert!(
+        edit.new_text
+            .contains("krui::controls::standard::button::UiButton"),
+        "expected krui::controls:: rewrite for crate depending on krui, got {:?}",
+        edit.new_text
     );
 }

@@ -81,6 +81,19 @@ pub enum StudioCommand {
     InvokeAction {
         path: String,
     },
+    SetWorkbenchMode {
+        mode: String,
+    },
+    SetContainerWidth {
+        width: Option<u32>,
+    },
+    SetMatrixThemeSplit {
+        enabled: bool,
+    },
+    ResetState,
+    SetHostPreview {
+        file: Option<String>,
+    },
     RequestSync,
 }
 

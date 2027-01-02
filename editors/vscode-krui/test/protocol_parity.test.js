@@ -195,6 +195,10 @@ test("viewport_camera zoomAtPoint keeps cursor pivot artboard coordinates invari
   const fitted = camLib.computeFitCamera(600, 400, 1280, 800);
   assert.strictEqual(fitted.fitMode, true);
   assert.ok(fitted.zoom <= 1.0 && fitted.zoom > 0.4);
+
+  const zoomedWidget = camLib.computeFitCamera(800, 600, 220, 120, 24, 2.0);
+  assert.strictEqual(zoomedWidget.fitMode, true);
+  assert.strictEqual(zoomedWidget.zoom, 2.0);
 });
 
 test("package.json enables krui.autoOpenPreview by default with explorer menu", () => {

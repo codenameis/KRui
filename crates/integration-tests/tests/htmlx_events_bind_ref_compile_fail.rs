@@ -93,12 +93,9 @@ fn rejects_invalid_event_payloads_and_modifiers() {
                 "src/pad.rs",
                 "use krui::WheelEvent;\nuse ui::View;\n#[derive(View)]\npub struct Pad {}\nimpl Pad { fn on_wheel(&mut self, _e: WheelEvent) {} }",
             ),
-            (
-                "src/pad.htmlx",
-                "<div @pointermove=\"on_wheel($event)\"></div>",
-            ),
+            ("src/pad.htmlx", "<div @pointermove={on_wheel}></div>"),
         ],
-        &["E0308"],
+        &["UiEventDispatch"],
     );
     assert_case(
         "event_dollar_event_on_click",
@@ -108,9 +105,9 @@ fn rejects_invalid_event_payloads_and_modifiers() {
                 "src/bad.rs",
                 "use ui::View;\n#[derive(View)]\npub struct Bad {}\nimpl Bad { fn on_c(&mut self, _e: u32) {} }",
             ),
-            ("src/bad.htmlx", "<button @click=\"on_c($event)\"></button>"),
+            ("src/bad.htmlx", "<button @click={on_c($event)}></button>"),
         ],
-        &["does not provide a payload"],
+        &["no longer needed"],
     );
     assert_case(
         "event_dollar_value_on_pointer",
@@ -120,9 +117,9 @@ fn rejects_invalid_event_payloads_and_modifiers() {
                 "src/bad.rs",
                 "use ui::View;\n#[derive(View)]\npub struct Bad {}\nimpl Bad { fn on_p(&mut self, _v: String) {} }",
             ),
-            ("src/bad.htmlx", "<div @pointerdown=\"on_p($value)\"></div>"),
+            ("src/bad.htmlx", "<div @pointerdown={on_p($value)}></div>"),
         ],
-        &["provides typed `$event`, not `$value`"],
+        &["no longer needed"],
     );
     assert_case(
         "event_dollar_event_on_custom_emit",
@@ -139,10 +136,10 @@ fn rejects_invalid_event_payloads_and_modifiers() {
             ),
             (
                 "src/bad.htmlx",
-                "<div><my-chip @picked=\"on_p($event)\" /></div>",
+                "<div><my-chip @picked={on_p($event)} /></div>",
             ),
         ],
-        &["uses `$value`, not `$event`"],
+        &["no longer needed"],
     );
     assert_case(
         "event_prevent_on_click_rejected",
@@ -152,7 +149,7 @@ fn rejects_invalid_event_payloads_and_modifiers() {
                 "src/bad.rs",
                 "use ui::View;\n#[derive(View)]\npub struct Bad {}\nimpl Bad { fn on_c(&mut self) {} }",
             ),
-            ("src/bad.htmlx", "<button @click.prevent=\"on_c\"></button>"),
+            ("src/bad.htmlx", "<button @click.prevent={on_c}></button>"),
         ],
         &["`.prevent` modifier is not supported on `@click`"],
     );
@@ -161,105 +158,89 @@ fn rejects_invalid_event_payloads_and_modifiers() {
 #[test]
 fn rejects_two_way_bind_violations() {
     assert_case(
-        "bind_value_non_string",
+        "legacy_bind_value_removed",
         &[
             ("src/lib.rs", "pub mod bad;"),
             (
                 "src/bad.rs",
-                "use ui::View;\n#[derive(View)]\npub struct Bad { count: i32 }",
+                "use ui::View;\n#[derive(View)]\npub struct Bad { name: String }",
             ),
-            ("src/bad.htmlx", "<input bind:value=\"count\" />"),
+            ("src/bad.htmlx", "<input bind:value={name} />"),
         ],
-        &["BindValueField"],
+        &["legacy `bind:*` is removed"],
     );
     assert_case(
-        "bind_checked_non_bool",
+        "static_str_on_non_string_prop",
+        &[
+            ("src/lib.rs", "pub mod flag_box;\npub mod bad;"),
+            (
+                "src/flag_box.rs",
+                "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct FlagBox { disabled: Prop<bool> }",
+            ),
+            ("src/flag_box.htmlx", "<div></div>"),
+            (
+                "src/bad.rs",
+                "use crate::flag_box::FlagBox;\nuse ui::View;\n#[derive(View)]\npub struct Bad {}",
+            ),
+            ("src/bad.htmlx", "<div><flag-box disabled=\"true\" /></div>"),
+        ],
+        &["StaticStrPropTarget"],
+    );
+    assert_case(
+        "two_way_missing_emit",
         &[
             ("src/lib.rs", "pub mod bad;"),
             (
                 "src/bad.rs",
-                "use ui::View;\n#[derive(View)]\npub struct Bad { label: String }",
+                "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct Bad { #[ui(two_way = \"missing\")] value: Prop<String> }",
             ),
-            (
-                "src/bad.htmlx",
-                "<input type=\"checkbox\" bind:checked=\"label\" />",
-            ),
+            ("src/bad.htmlx", "<div>{value}</div>"),
         ],
-        &["BindCheckedField"],
+        &["requires an `Emit<T>` field named `missing`"],
     );
     assert_case(
-        "bind_on_prop_rejected",
+        "two_way_type_mismatch",
         &[
             ("src/lib.rs", "pub mod bad;"),
             (
                 "src/bad.rs",
-                "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct Bad { name: Prop<String> }",
+                "use ui::{Emit, Prop, Widget};\n#[derive(Widget)]\npub struct Bad { #[ui(two_way = \"change\")] value: Prop<String>, change: Emit<u32> }",
             ),
-            ("src/bad.htmlx", "<input bind:value=\"name\" />"),
+            ("src/bad.htmlx", "<div>{value}</div>"),
         ],
-        &["must be a local field, not `Prop`"],
+        &["type mismatch"],
     );
     assert_case(
-        "bind_on_custom_component_rejected",
+        "leading_colon_removed",
+        &[
+            ("src/lib.rs", "pub mod bad;"),
+            (
+                "src/bad.rs",
+                "use ui::View;\n#[derive(View)]\npub struct Bad { name: String }",
+            ),
+            ("src/bad.htmlx", "<input :value=\"name\" />"),
+        ],
+        &["leading `:` binding prefix is removed"],
+    );
+    assert_case(
+        "duplicate_prop_static_and_dynamic",
         &[
             ("src/lib.rs", "pub mod child_box;\npub mod bad;"),
             (
                 "src/child_box.rs",
-                "use ui::Widget;\n#[derive(Widget)]\npub struct ChildBox {}",
+                "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct ChildBox { label: Prop<String> }",
             ),
-            ("src/child_box.htmlx", "<div></div>"),
+            ("src/child_box.htmlx", "<div>{label}</div>"),
             (
                 "src/bad.rs",
                 "use crate::child_box::ChildBox;\nuse ui::View;\n#[derive(View)]\npub struct Bad { name: String }",
             ),
             (
                 "src/bad.htmlx",
-                "<div><child-box bind:value=\"name\" /></div>",
+                "<div><child-box label=\"A\" label={name} /></div>",
             ),
         ],
-        &["only supported on native HTML form elements"],
-    );
-    assert_case(
-        "bind_conflict_with_input_rejected",
-        &[
-            ("src/lib.rs", "pub mod bad;"),
-            (
-                "src/bad.rs",
-                "use ui::View;\n#[derive(View)]\npub struct Bad { name: String }\nimpl Bad { fn on_in(&mut self, _v: String) {} }",
-            ),
-            (
-                "src/bad.htmlx",
-                "<input bind:value=\"name\" @input=\"on_in($value)\" />",
-            ),
-        ],
-        &["conflicts with `:value` or `@input`"],
-    );
-    assert_case(
-        "bind_checked_radio_rejected",
-        &[
-            ("src/lib.rs", "pub mod bad;"),
-            (
-                "src/bad.rs",
-                "use ui::View;\n#[derive(View)]\npub struct Bad { chosen: bool }",
-            ),
-            (
-                "src/bad.htmlx",
-                "<input type=\"radio\" bind:checked=\"chosen\" />",
-            ),
-        ],
-        &["requires an explicit static `<input type=\"checkbox\">`"],
-    );
-    assert_case(
-        "bind_checked_untyped_rejected",
-        &[
-            ("src/lib.rs", "pub mod bad;"),
-            (
-                "src/bad.rs",
-                "use ui::View;\n#[derive(View)]\npub struct Bad { chosen: bool }",
-            ),
-            ("src/bad.htmlx", "<input bind:checked=\"chosen\" />"),
-        ],
-        &["requires an explicit static `<input type=\"checkbox\">`"],
+        &["duplicate prop `label`"],
     );
 }
 
@@ -273,9 +254,9 @@ fn rejects_node_ref_violations() {
                 "src/bad.rs",
                 "use ui::View;\n#[derive(View)]\npub struct Bad {}",
             ),
-            ("src/bad.htmlx", "<input ref=\"email\" />"),
+            ("src/bad.htmlx", "<input ref={email} />"),
         ],
-        &["unknown field `email` in `ref=\"email\"`"],
+        &["unknown field `email` in `ref={email}`"],
     );
     assert_case(
         "ref_non_noderef_field",
@@ -285,7 +266,7 @@ fn rejects_node_ref_violations() {
                 "src/bad.rs",
                 "use ui::View;\n#[derive(View)]\npub struct Bad { email: String }",
             ),
-            ("src/bad.htmlx", "<input ref=\"email\" />"),
+            ("src/bad.htmlx", "<input ref={email} />"),
         ],
         &["requires `email` to have type `NodeRef`"],
     );
@@ -302,7 +283,7 @@ fn rejects_node_ref_violations() {
                 "src/bad.rs",
                 "use crate::child_box::ChildBox;\nuse ui::{NodeRef, View};\n#[derive(View)]\npub struct Bad { box_ref: NodeRef }",
             ),
-            ("src/bad.htmlx", "<div><child-box ref=\"box_ref\" /></div>"),
+            ("src/bad.htmlx", "<div><child-box ref={box_ref} /></div>"),
         ],
         &["unsupported on custom component tags"],
     );
@@ -316,7 +297,7 @@ fn rejects_node_ref_violations() {
             ),
             (
                 "src/bad.htmlx",
-                "<div><template each=\"item in items\" key=\"item\"><span ref=\"row\"></span></template></div>",
+                "<div><template each={item in items} key={item}><span ref={row}></span></template></div>",
             ),
         ],
         &["cannot appear inside `<template each>`"],
@@ -331,9 +312,9 @@ fn rejects_node_ref_violations() {
             ),
             (
                 "src/bad.htmlx",
-                "<div><input ref=\"email\" /><input ref=\"email\" /></div>",
+                "<div><input ref={email} /><input ref={email} /></div>",
             ),
         ],
-        &["duplicate `ref=\"email\"`"],
+        &["duplicate `ref={email}`"],
     );
 }

@@ -508,6 +508,14 @@ impl<A: HostedApp> EngineSession<A> {
         self.renderer.framebuffer_rgba()
     }
 
+    /// Saves the most recently rendered framebuffer as a straight-alpha PNG file.
+    pub fn save_framebuffer_png(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), String> {
+        self.renderer.save_framebuffer_png(path)
+    }
+
     /// Advances session time by `dt_seconds`, builds and renders the scene, and returns `FrameTelemetry`.
     pub fn step_frame(&mut self, dt_seconds: f32) -> FrameTelemetry {
         self.step_frame_internal(dt_seconds, false)
@@ -515,6 +523,17 @@ impl<A: HostedApp> EngineSession<A> {
 
     /// Advances session time by `dt_seconds`, renders the scene, and waits for GPU completion.
     pub fn step_frame_with_gpu_wait(&mut self, dt_seconds: f32) -> FrameTelemetry {
+        self.step_frame_internal(dt_seconds, true)
+    }
+
+    /// Polls hosted app tasks at `now`, absorbs standalone platform side effects, and renders.
+    pub fn poll_and_step_with_gpu_wait(
+        &mut self,
+        now: Timestamp,
+        dt_seconds: f32,
+    ) -> FrameTelemetry {
+        let poll = self.app.poll(now);
+        self.absorb_standalone_platform(poll.platform);
         self.step_frame_internal(dt_seconds, true)
     }
 

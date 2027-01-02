@@ -3,11 +3,11 @@
     class="pw"
     type="password"
     placeholder="핀 입력"
-    :value="pin"
-    @focus="on_focus"
-    @blur="on_blur"
+    value={pin}
+    @focus={on_focus}
+    @blur={on_blur}
   />
-  <input class="chk" type="checkbox" :checked="agreed" />
-  <input class="rng" type="range" min="0" max="10" step="2" :value="level" />
-  <span class="focus-counts">{{ focus_count }}:{{ blur_count }}</span>
+  <input class="chk" type="checkbox" checked={agreed} />
+  <input class="rng" type="range" min="0" max="10" step="2" value={level} />
+  <span class="focus-counts">{focus_count}:{blur_count}</span>
 </form>

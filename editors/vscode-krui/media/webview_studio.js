@@ -202,6 +202,37 @@
       }
       return bar;
     }
+    if (Array.isArray(f.options) && f.options.length > 0 && f.options.length <= 6) {
+      const pills = makeEl("div", "option-pills", null);
+      f.options.forEach((opt) => {
+        const b = makeEl("button", "tool-btn" + (String(f.value) === opt ? " active" : ""), opt);
+        b.type = "button";
+        b.addEventListener("click", () => {
+          send({ cmd: "mutateField", path: f.name, kind: "string", value: opt });
+        });
+        pills.appendChild(b);
+      });
+      return pills;
+    }
+    if (Array.isArray(f.options) && f.options.length > 6) {
+      const sel = document.createElement("select");
+      const curVal = f.value != null ? String(f.value) : "";
+      if (!f.options.includes(curVal)) {
+        const extra = makeEl("option", "", curVal === "" ? "(none)" : curVal);
+        extra.value = curVal;
+        sel.appendChild(extra);
+      }
+      f.options.forEach((opt) => {
+        const o = makeEl("option", "", opt);
+        o.value = opt;
+        sel.appendChild(o);
+      });
+      sel.value = curVal;
+      sel.addEventListener("change", () => {
+        send({ cmd: "mutateField", path: f.name, kind: "string", value: sel.value });
+      });
+      return sel;
+    }
     const input = makeEl("input", "field-input", null);
     input.type = "text";
     input.value = f.value != null ? String(f.value) : "";
@@ -352,7 +383,8 @@
     const sw = els.stage ? els.stage.clientWidth : state.width;
     const sh = els.stage ? els.stage.clientHeight : state.height;
     const { aw, ah } = getArtboardDims(els, state);
-    state.cam = camLib.computeFitCamera(sw, sh, aw, ah);
+    const maxZoom = state.workbench && state.workbench.isStandalone && state.workbench.mode === "fit" ? 2.0 : 1.0;
+    state.cam = camLib.computeFitCamera(sw, sh, aw, ah, undefined, maxZoom);
     applyCameraTransform(els, state, true);
   }
 
@@ -388,14 +420,28 @@
       drawer: byId("studio-drawer"),
       tabInspector: byId("tab-inspector"),
       tabState: byId("tab-state"),
+      tabWidgets: byId("tab-widgets"),
       paneInspector: byId("pane-inspector"),
       paneState: byId("pane-state"),
+      paneWidgets: byId("pane-widgets"),
       meta: byId("studio-meta"),
       summary: byId("studio-selected-summary"),
       boxModel: byId("studio-box-model"),
       tree: byId("studio-visual-tree"),
       fields: byId("studio-fields-list"),
       actions: byId("studio-actions-list"),
+      wbBar: byId("component-workbench-bar"),
+      wbTagLabel: byId("wb-tag-label"),
+      wbSizeLabel: byId("wb-size-label"),
+      wbSplitBtn: byId("wb-split-btn"),
+      wbHostSelect: byId("wb-host-select"),
+      wbUsageCode: byId("wb-usage-code"),
+      btnCopyUsage: byId("btn-copy-usage"),
+      btnInsertUsage: byId("btn-insert-usage"),
+      btnResetState: byId("btn-reset-state"),
+      widgetSearch: byId("widget-search"),
+      widgetGroups: byId("widget-groups"),
+      widgetList: byId("widget-catalog-list"),
       handles: [byId("resize-right"), byId("resize-bottom"), byId("resize-corner")],
     };
     const state = {
@@ -415,12 +461,15 @@
       pendingCanvasPickSync: false,
       lastSelected: null,
       lastResizeAt: 0,
+      workbench: null,
+      widgetCatalog: [],
+      widgetGroupFilter: "All",
     };
     function send(payload) {
       post("studioCmd", { payload });
     }
     state.onRenderScaleNeeded = (immediate) => scheduleRenderScaleSync(state, send, camLib, immediate);
-    bindToolbarControls(els, state, send, onRequestPanelFit, camLib);
+    bindToolbarControls(els, state, send, onRequestPanelFit, camLib, post);
     attachResizeHandle(els.handles[0], true, false, state, send);
     attachResizeHandle(els.handles[1], false, true, state, send);
     attachResizeHandle(els.handles[2], true, true, state, send);
@@ -438,6 +487,11 @@
         return false;
       },
       isCustomPreset: () => state.preset !== "panel-fit" && !state.panelFitPinned,
+      isWorkbenchFixed: () => Boolean(state.workbench && state.workbench.isStandalone && state.workbench.mode !== "full-page"),
+      setWidgetCatalog: (items) => {
+        state.widgetCatalog = Array.isArray(items) ? items : [];
+        renderWidgetCatalog(els, state, post);
+      },
       getZoom: () => state.cam.zoom,
       getLogicalDims: () => getArtboardDims(els, state),
       getRenderScale: () => state.renderScale,
@@ -472,7 +526,7 @@
     };
   }
 
-  function bindToolbarControls(els, state, send, onRequestPanelFit, camLib) {
+  function bindToolbarControls(els, state, send, onRequestPanelFit, camLib, post) {
     if (els.presetSelect) {
       els.presetSelect.addEventListener("change", () => {
         const slug = els.presetSelect.value;
@@ -523,16 +577,154 @@
       });
     }
     if (els.tabInspector && els.tabState) {
-      els.tabInspector.addEventListener("click", () => switchTab(els, true));
-      els.tabState.addEventListener("click", () => switchTab(els, false));
+      els.tabInspector.addEventListener("click", () => switchTab(els, "inspector"));
+      els.tabState.addEventListener("click", () => switchTab(els, "state"));
+    }
+    if (els.tabWidgets) {
+      els.tabWidgets.addEventListener("click", () => {
+        switchTab(els, "widgets");
+        if (state.widgetCatalog.length === 0) post("requestWidgetCatalog", {});
+      });
+    }
+    if (els.btnCopyUsage) {
+      els.btnCopyUsage.addEventListener("click", () => {
+        if (state.workbench && state.workbench.usageSnippet) {
+          post("copyUsage", { text: state.workbench.usageSnippet });
+        }
+      });
+    }
+    if (els.btnInsertUsage) {
+      els.btnInsertUsage.addEventListener("click", () => {
+        if (state.workbench && state.workbench.usageSnippet) {
+          post("insertSnippet", { text: state.workbench.usageSnippet });
+        }
+      });
+    }
+    if (els.btnResetState) {
+      els.btnResetState.addEventListener("click", () => send({ cmd: "resetState" }));
+    }
+    if (els.wbSplitBtn) {
+      els.wbSplitBtn.addEventListener("click", () => {
+        const next = !(state.workbench && state.workbench.themeSplit);
+        send({ cmd: "setMatrixThemeSplit", enabled: next });
+      });
+    }
+    if (els.wbHostSelect) {
+      els.wbHostSelect.addEventListener("change", () => {
+        const file = els.wbHostSelect.value || null;
+        send({ cmd: "setHostPreview", file });
+      });
+    }
+    document.querySelectorAll(".wb-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => send({ cmd: "setWorkbenchMode", mode: btn.dataset.mode || "fit" }));
+    });
+    document.querySelectorAll(".wb-width-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.width;
+        send({ cmd: "setContainerWidth", width: raw ? Number(raw) : null });
+      });
+    });
+    if (els.widgetSearch) {
+      els.widgetSearch.addEventListener("input", () => renderWidgetCatalog(els, state, post));
     }
   }
 
-  function switchTab(els, showInspector) {
-    els.tabInspector.classList.toggle("active", showInspector);
-    els.tabState.classList.toggle("active", !showInspector);
-    els.paneInspector.classList.toggle("active", showInspector);
-    els.paneState.classList.toggle("active", !showInspector);
+  function switchTab(els, tab) {
+    els.tabInspector.classList.toggle("active", tab === "inspector");
+    els.tabState.classList.toggle("active", tab === "state");
+    if (els.tabWidgets) els.tabWidgets.classList.toggle("active", tab === "widgets");
+    els.paneInspector.classList.toggle("active", tab === "inspector");
+    els.paneState.classList.toggle("active", tab === "state");
+    if (els.paneWidgets) els.paneWidgets.classList.toggle("active", tab === "widgets");
+  }
+
+  function syncWorkbenchBar(els, state) {
+    const wb = state.workbench;
+    if (!els.wbBar) return;
+    if (!wb || !wb.isStandalone) {
+      els.wbBar.hidden = true;
+      return;
+    }
+    els.wbBar.hidden = false;
+    if (els.wbTagLabel) els.wbTagLabel.textContent = wb.componentTag ? "<" + wb.componentTag + ">" : "widget";
+    if (els.wbSizeLabel) els.wbSizeLabel.textContent = String(state.width) + "x" + String(state.height) + " px";
+    document.querySelectorAll(".wb-mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === wb.mode);
+    });
+    document.querySelectorAll(".wb-width-btn").forEach((b) => {
+      const target = b.dataset.width ? Number(b.dataset.width) : null;
+      b.classList.toggle("active", target === (wb.containerWidth || null));
+    });
+    if (els.wbSplitBtn) {
+      els.wbSplitBtn.classList.toggle("active", Boolean(wb.themeSplit));
+    }
+    if (els.wbHostSelect) {
+      const hosts = Array.isArray(wb.hosts) ? wb.hosts : [];
+      els.wbHostSelect.hidden = hosts.length === 0;
+      clearEl(els.wbHostSelect);
+      hosts.forEach((h) => {
+        const opt = makeEl("option", "", h.label);
+        opt.value = h.file;
+        els.wbHostSelect.appendChild(opt);
+      });
+      if (wb.activeHost) els.wbHostSelect.value = wb.activeHost;
+    }
+    if (els.wbUsageCode) {
+      els.wbUsageCode.textContent = wb.usageSnippet || "--";
+    }
+  }
+
+  function renderWidgetCatalog(els, state, post) {
+    if (!els.widgetList || !els.widgetGroups) return;
+    const all = state.widgetCatalog || [];
+    const groups = ["All"];
+    all.forEach((w) => {
+      if (w.group && !groups.includes(w.group)) groups.push(w.group);
+    });
+    clearEl(els.widgetGroups);
+    groups.forEach((g) => {
+      const b = makeEl("button", "tool-btn" + (state.widgetGroupFilter === g ? " active" : ""), g);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        state.widgetGroupFilter = g;
+        renderWidgetCatalog(els, state, post);
+      });
+      els.widgetGroups.appendChild(b);
+    });
+    const q = els.widgetSearch ? String(els.widgetSearch.value || "").trim().toLowerCase() : "";
+    const filtered = all.filter((w) => {
+      if (state.widgetGroupFilter !== "All" && w.group !== state.widgetGroupFilter) return false;
+      if (!q) return true;
+      return String(w.tag || "").toLowerCase().includes(q) || String(w.structName || "").toLowerCase().includes(q);
+    });
+    clearEl(els.widgetList);
+    if (filtered.length === 0) {
+      els.widgetList.appendChild(makeEl("div", "studio-card", "No matching widgets."));
+      return;
+    }
+    filtered.forEach((w) => {
+      const card = makeEl("div", "widget-card", null);
+      const head = makeEl("div", "widget-card-head", null);
+      head.appendChild(makeEl("strong", "", "<" + w.tag + ">"));
+      head.appendChild(makeEl("span", "tree-loc", w.group || ""));
+      card.appendChild(head);
+      const cheat = (w.props || []).map((p) => (p.staticStr ? p.name + '="..."' : p.name + "={...}")).join(" ");
+      const emits = (w.emits || []).map((e) => "@" + e.name).join(" ");
+      card.appendChild(makeEl("div", "widget-card-meta", (cheat + " " + emits).trim() || "(no props)"));
+      const acts = makeEl("div", "widget-card-actions", null);
+      if (w.htmlxPath) {
+        const prevBtn = makeEl("button", "tool-btn", "Preview");
+        prevBtn.type = "button";
+        prevBtn.addEventListener("click", () => post("previewFile", { file: w.htmlxPath }));
+        acts.appendChild(prevBtn);
+      }
+      const insBtn = makeEl("button", "tool-btn", "Insert");
+      insBtn.type = "button";
+      insBtn.addEventListener("click", () => post("insertSnippet", { text: w.scaffold || "<" + w.tag + " />" }));
+      acts.appendChild(insBtn);
+      card.appendChild(acts);
+      els.widgetList.appendChild(card);
+    });
   }
 
   function applyStudioSync(els, state, msg, post, send, camLib) {
@@ -549,6 +741,8 @@
     state.isSynthetic = Boolean(msg.isSynthetic);
     state.pickMode = Boolean(msg.pickMode);
     state.lastSelected = msg.selected || null;
+    state.workbench = msg.workbench || null;
+    syncWorkbenchBar(els, state);
     syncCanvasLogicalSize(els, state);
     updatePixelInspectClass(els, state);
     if (els.presetSelect) syncPresetOptions(els.presetSelect, art, state);

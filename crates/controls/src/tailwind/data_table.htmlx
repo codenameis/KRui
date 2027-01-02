@@ -1,8 +1,8 @@
 <div class="tw-table-wrap">
   <div class="tw-table-head">
-    <button type="button" class="tw-th-sort" @click="on_sort">
+    <button type="button" class="tw-th-sort" @click={on_sort}>
       <span>Service</span>
-      <template if="sort_desc"><span>↓</span></template>
+      <template if={sort_desc}><span>↓</span></template>
       <template else><span>↑</span></template>
     </button>
     <span class="tw-th">Tier</span>
@@ -11,14 +11,14 @@
     <span class="tw-th">Action</span>
   </div>
   <div class="tw-table-body">
-    <template each="row in rows" key="row.id">
+    <template each={row in rows} key={row.id}>
       <tw-data-table-row
-        :row_id="row.id"
-        :name="row.name"
-        :role="row.role"
-        :status="row.status"
-        :latency="row.latency"
-        @inspect="on_row_inspect($value)"
+        row_id={row.id}
+        name={row.name}
+        role={row.role}
+        status={row.status}
+        latency={row.latency}
+        @inspect={on_row_inspect}
       />
     </template>
   </div>

@@ -309,6 +309,19 @@ impl ViewTree {
         let mut inner = self.inner.borrow_mut();
         apply_cold_budget(&mut inner, budget)
     }
+
+    /// Drains pending cold-lane work (SVG/image decodes and deferred fonts) using bounded idle passes.
+    pub fn drain_cold_idle(&mut self) -> bool {
+        let mut any_frame = false;
+        for _ in 0..16 {
+            let outcome = self.run_cold(ColdBudget::idle());
+            any_frame |= outcome.needs_frame;
+            if !outcome.has_pending {
+                break;
+            }
+        }
+        any_frame
+    }
 }
 
 fn drain_text_engine_cold_fonts(inner: &mut ViewTreeInner) {

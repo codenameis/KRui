@@ -4,6 +4,7 @@ use ui::{Emit, Prop, Widget};
 pub struct UiTextField {
     label: Prop<&'static str>,
     placeholder: Prop<&'static str>,
+    #[ui(two_way = "change")]
     value: Prop<String>,
     helper: Prop<&'static str>,
     error: Prop<&'static str>,

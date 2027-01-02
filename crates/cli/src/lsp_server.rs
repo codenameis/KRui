@@ -3,12 +3,12 @@
 use crate::lsp_json::{
     JsonValue, file_uri_to_path, format_code_actions, format_completion_list, format_definition,
     format_hover, format_initialize_result, format_publish_diagnostics, format_rpc_error,
-    format_rpc_result, parse_json, read_lsp_message, write_lsp_message,
+    format_rpc_result, format_widget_catalog, parse_json, read_lsp_message, write_lsp_message,
 };
 use krui_preview::{
     IntelPosition, VirtualBufferMap, WorkspaceIntelCache, analyze_document, code_actions_at,
-    complete_at, definition_at, find_workspace_root, hover_at, normalize_path_key,
-    read_with_virtual,
+    complete_at, definition_at, find_workspace_root, hover_at, list_widget_catalog,
+    normalize_path_key, read_with_virtual,
 };
 use std::collections::BTreeMap;
 use std::io::{self, BufReader, BufWriter, Write};
@@ -86,6 +86,7 @@ impl LspServer {
             "textDocument/hover" => self.handle_hover(id, params, out)?,
             "textDocument/definition" => self.handle_definition(id, params, out)?,
             "textDocument/codeAction" => self.handle_code_action(id, params, out)?,
+            "krui/widgetCatalog" => self.handle_widget_catalog(id, params, out)?,
             _ => {
                 if let Some(id_val) = id {
                     write_lsp_message(
@@ -324,6 +325,35 @@ impl LspServer {
         write_lsp_message(
             out,
             &format_rpc_result(&id_val.to_id_json(), &format_code_actions(uri, &actions)),
+        )
+    }
+
+    fn handle_widget_catalog(
+        &mut self,
+        id: Option<&JsonValue>,
+        params: Option<&JsonValue>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let Some(id_val) = id else {
+            return Ok(());
+        };
+        let doc_path = params
+            .and_then(|p| p.get("textDocument"))
+            .and_then(|td| td.get("uri"))
+            .and_then(JsonValue::as_str)
+            .or_else(|| {
+                params
+                    .and_then(|p| p.get("uri"))
+                    .and_then(JsonValue::as_str)
+            })
+            .and_then(file_uri_to_path)
+            .or_else(|| self.workspace_root.clone())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let root = self.root_for(&doc_path);
+        let contracts = list_widget_catalog(&doc_path, &root, &self.vbufs, &mut self.cache);
+        write_lsp_message(
+            out,
+            &format_rpc_result(&id_val.to_id_json(), &format_widget_catalog(&contracts)),
         )
     }
 

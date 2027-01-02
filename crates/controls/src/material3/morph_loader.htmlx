@@ -1,7 +1,7 @@
 <div class="m3e-morph-wrap">
   <div class="m3e-morph-stage">
-    <div class="m3e-morph-shape" :class.is-paused="paused"></div>
-    <div class="m3e-morph-shape is-contained" :class.is-paused="paused"></div>
+    <div class="m3e-morph-shape" class.is-paused={paused}></div>
+    <div class="m3e-morph-shape is-contained" class.is-paused={paused}></div>
   </div>
-  <span class="m3e-morph-label">{{ label }}</span>
+  <span class="m3e-morph-label">{label}</span>
 </div>

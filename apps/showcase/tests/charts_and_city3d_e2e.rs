@@ -358,7 +358,7 @@ fn desktop_main_theme_syncs_across_pages_1_5_6_and_isolates_2_3_4() {
     native.commit(Timestamp::from_millis(ts), &mut commit);
     assert_eq!(chart_bridge::current_theme(), BuiltInTheme::TailwindCss);
 
-    click_showcase_button(&mut native, "Liquid Glass");
+    click_showcase_button(&mut native, "Glassmorphism");
     click_showcase_button(&mut native, "Dark");
     ts += 24;
     native.commit(Timestamp::from_millis(ts), &mut commit);
@@ -375,12 +375,12 @@ fn desktop_main_theme_syncs_across_pages_1_5_6_and_isolates_2_3_4() {
     for tab in [
         "2. Material 3 Expressive",
         "3. Tailwind CSS",
-        "4. Liquid Glass",
+        "4. Glassmorphism",
     ] {
         click_showcase_button(&mut native, tab);
         ts += 24;
         native.commit(Timestamp::from_millis(ts), &mut commit);
-        for switcher in ["Material 3 Expressive", "Tailwind CSS", "Liquid Glass"] {
+        for switcher in ["Material 3 Expressive", "Tailwind CSS", "Glassmorphism"] {
             assert_eq!(
                 find_button_bounds(&mut native, switcher),
                 None,

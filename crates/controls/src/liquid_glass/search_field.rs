@@ -3,6 +3,7 @@ use ui::{Emit, NodeRef, Prop, Widget};
 
 #[derive(Widget)]
 pub struct LgSearchField {
+    #[ui(two_way = "change")]
     query: Prop<String>,
     placeholder: Prop<&'static str>,
     input_ref: NodeRef,

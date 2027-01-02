@@ -14,157 +14,138 @@
         <button
           type="button"
           class="theme-switcher-btn ui-theme-btn"
-          :class.is-active="state.active_theme == 0"
-          @click="select_m3"
+          class.is-active={active_theme == 0}
+          @click={select_theme(0)}
         >Material 3 Expressive</button>
         <button
           type="button"
           class="theme-switcher-btn ui-theme-btn"
-          :class.is-active="state.active_theme == 1"
-          @click="select_tailwind"
+          class.is-active={active_theme == 1}
+          @click={select_theme(1)}
         >Tailwind CSS</button>
         <button
           type="button"
           class="theme-switcher-btn ui-theme-btn"
-          :class.is-active="state.active_theme == 2"
-          @click="select_glass"
-        >Liquid Glass</button>
+          class.is-active={active_theme == 2}
+          @click={select_theme(2)}
+        >Glassmorphism</button>
       </div>
     </header>
 
-    <ui-app-bar :title="'10. Top App Bar / Navbar'" :subtitle="'KRui multi-theme semantic chrome'">
+    <ui-app-bar title="10. Top App Bar / Navbar" subtitle="KRui multi-theme semantic chrome">
       <slot:leading>
-        <ui-button :variant="'icon'" :icon="'menu'" :label="''" :disabled="false" @press="on_toggle_sidebar" />
+        <ui-button variant="icon" icon="menu" @press={on_toggle_sidebar} />
       </slot:leading>
       <slot:actions>
-        <ui-status-badge :kind="'numeric'" :tone="'info'" :text="'24'" />
-        <ui-status-badge :kind="'status'" :tone="'success'" :text="'Active'" />
-        <ui-status-badge :kind="'dot'" :tone="'error'" :text="''" />
+        <ui-status-badge kind="numeric" tone="info" text="24" />
+        <ui-status-badge kind="status" tone="success" text="Active" />
+        <ui-status-badge kind="dot" tone="error" />
       </slot:actions>
     </ui-app-bar>
 
     <div class="ui-grid-2">
-      <ui-surface-card :variant="'elevated'">
+      <ui-surface-card variant="elevated">
         <slot:title><span>1. Button &amp; 2. Segmented Control</span></slot:title>
-        <slot:actions><span class="ui-field-helper">Clicks: {{ state.click_count }}</span></slot:actions>
+        <slot:actions><span class="ui-field-helper">Clicks: {click_count}</span></slot:actions>
         <div class="ui-wrap-row">
-          <ui-button :variant="'primary'" :label="'Primary'" :icon="''" :disabled="false" @press="on_button_press" />
-          <ui-button :variant="'secondary'" :label="'Secondary'" :icon="''" :disabled="false" @press="on_button_press" />
-          <ui-button :variant="'outline'" :label="'Outline'" :icon="''" :disabled="false" @press="on_button_press" />
-          <ui-button :variant="'ghost'" :label="'Ghost'" :icon="''" :disabled="false" @press="on_button_press" />
-          <ui-button :variant="'icon'" :label="''" :icon="'star'" :disabled="false" @press="on_button_press" />
-          <ui-button :variant="'primary'" :label="'Disabled'" :icon="''" :disabled="true" @press="on_button_press" />
+          <ui-button label="Primary" @press={on_button_press} />
+          <ui-button variant="secondary" label="Secondary" @press={on_button_press} />
+          <ui-button variant="outline" label="Outline" @press={on_button_press} />
+          <ui-button variant="ghost" label="Ghost" @press={on_button_press} />
+          <ui-button variant="icon" icon="star" @press={on_button_press} />
+          <ui-button label="Disabled" disabled={true} @press={on_button_press} />
         </div>
-        <ui-segmented-group :selected="state.segmented_idx" :first="'Day'" :second="'Week'" :third="'Month'" @choose="on_segment($value)" />
+        <ui-segmented-group selected={segmented_idx} first="Day" second="Week" third="Month" />
       </ui-surface-card>
 
-      <ui-surface-card :variant="'outlined'">
+      <ui-surface-card variant="outlined">
         <slot:title><span>3. Text Field &amp; 4. Textarea</span></slot:title>
         <slot:actions>
-          <button type="button" class="ui-mini-btn" @click="on_toggle_error">Toggle Error</button>
+          <button type="button" class="ui-mini-btn" @click={on_toggle_error}>Toggle Error</button>
         </slot:actions>
-        <template if="display.show_error">
+        <template if={display.show_error}>
           <ui-text-field
-            :label="'Project Name'"
-            :placeholder="'한글/영문 IME 입력 테스트...'"
-            :value="state.name_value"
-            :helper="''"
-            :error="'Name must be at least 3 characters'"
-            :disabled="false"
-            @change="on_name_input($value)"
+            label="Project Name"
+            placeholder="한글/영문 IME 입력 테스트..."
+            value={name_value}
+            error="Name must be at least 3 characters"
           />
         </template>
         <template else>
           <ui-text-field
-            :label="'Project Name'"
-            :placeholder="'한글/영문 IME 입력 테스트...'"
-            :value="state.name_value"
-            :helper="'Supports native Hangul 2-Bulsik IME'"
-            :error="''"
-            :disabled="false"
-            @change="on_name_input($value)"
+            label="Project Name"
+            placeholder="한글/영문 IME 입력 테스트..."
+            value={name_value}
+            helper="Supports native Hangul 2-Bulsik IME"
           />
         </template>
         <ui-text-field
-          :label="'Read-only Token Slot'"
-          :placeholder="'Disabled field'"
-          :value="state.name_value"
-          :helper="''"
-          :error="''"
-          :disabled="true"
-          @change="on_name_input($value)"
+          label="Read-only Token Slot"
+          placeholder="Disabled field"
+          value={name_value}
+          disabled={true}
         />
         <ui-text-area
-          :label="'Notes (Multi-line Textarea)'"
-          :placeholder="'Write design guidelines or release notes...'"
-          :value="state.notes_value"
-          :count_text="state.notes_count"
-          :disabled="false"
-          @change="on_notes_input($value)"
+          label="Notes (Multi-line Textarea)"
+          placeholder="Write design guidelines or release notes..."
+          value={notes_value}
+          count_text={notes_count}
+          @change={on_notes_input}
         />
         <div class="ui-bind-row">
-          <input class="ui-input" type="text" placeholder="Two-way bind:value IME" bind:value="state.quick_bind_text" />
+          <input class="ui-input" type="text" placeholder="Two-way value IME" value={quick_bind_text} />
           <label class="ui-inline-check">
-            <input type="checkbox" bind:checked="state.quick_bind_checked" />
-            <span>Sync ({{ state.quick_bind_checked }})</span>
+            <input type="checkbox" checked={quick_bind_checked} />
+            <span>Sync ({quick_bind_checked})</span>
           </label>
         </div>
       </ui-surface-card>
 
-      <ui-surface-card :variant="'filled'">
+      <ui-surface-card variant="filled">
         <slot:title><span>5. Switch · 6. Checkbox · 7. Radio</span></slot:title>
         <div class="ui-stack-sm">
-          <ui-switch-toggle :label="'Realtime restyle sync'" :checked="switches.a" :disabled="false" @toggle="on_switch_a($value)" />
-          <ui-switch-toggle :label="'Reduced motion mode'" :checked="switches.b" :disabled="false" @toggle="on_switch_b($value)" />
-          <ui-switch-toggle :label="'Managed lock (disabled)'" :checked="true" :disabled="true" @toggle="on_switch_b($value)" />
+          <ui-switch-toggle label="Realtime restyle sync" checked={switches.a} />
+          <ui-switch-toggle label="Reduced motion mode" checked={switches.b} />
+          <ui-switch-toggle label="Managed lock (disabled)" checked={true} disabled={true} />
         </div>
         <div class="ui-stack-sm">
-          <ui-checkbox-field :label="'Unchecked option'" :mode="'unchecked'" :disabled="false" @toggle="on_cycle_checkbox" />
-          <ui-checkbox-field :label="'Checked option'" :mode="'checked'" :disabled="false" @toggle="on_cycle_checkbox" />
-          <template if="state.checkbox_mode == 0">
-            <ui-checkbox-field :label="'Tri-state (Unchecked)'" :mode="'unchecked'" :disabled="false" @toggle="on_cycle_checkbox" />
-          </template>
-          <template else-if="state.checkbox_mode == 1">
-            <ui-checkbox-field :label="'Tri-state (Checked)'" :mode="'checked'" :disabled="false" @toggle="on_cycle_checkbox" />
-          </template>
-          <template else>
-            <ui-checkbox-field :label="'Tri-state (Indeterminate)'" :mode="'indeterminate'" :disabled="false" @toggle="on_cycle_checkbox" />
-          </template>
-          <ui-checkbox-field :label="'Disabled checkbox'" :mode="'checked'" :disabled="true" @toggle="on_cycle_checkbox" />
+          <ui-checkbox-field label="Unchecked option" checked={false} @toggle={on_cycle_checkbox} />
+          <ui-checkbox-field label="Checked option" checked={true} @toggle={on_cycle_checkbox} />
+          <ui-checkbox-field label="Tri-state" checked={tri.checked} indeterminate={tri.indeterminate} @toggle={on_cycle_checkbox} />
+          <ui-checkbox-field label="Disabled checkbox" checked={true} disabled={true} />
         </div>
-        <ui-radio-group :selected="state.radio_idx" :first="'Compact density'" :second="'Balanced density'" :third="'Comfortable density'" @choose="on_radio($value)" />
+        <ui-radio-group selected={radio_idx} first="Compact density" second="Balanced density" third="Comfortable density" />
       </ui-surface-card>
 
-      <ui-surface-card :variant="'elevated'">
+      <ui-surface-card variant="elevated">
         <slot:title><span>8. Menu / Dropdown &amp; 9. Select / Picker</span></slot:title>
         <ui-dropdown-menu
-          :label="'Actions Menu'"
-          :open="chrome.menu_open"
-          :last_action="state.last_menu_action"
-          @toggle="on_toggle_menu"
-          @select="on_menu_select($value)"
+          label="Actions Menu"
+          open={chrome.menu_open}
+          last_action={last_menu_action}
+          @toggle={on_toggle_menu}
+          @select={on_menu_select}
         />
         <ui-select-picker
-          :label="'Target Renderer Backend'"
-          :selected_value="state.select_value"
-          :date_text="state.date_text"
-          :time_text="state.time_text"
-          @change_select="on_select_change($value)"
-          @step_date="on_step_date($value)"
-          @step_time="on_step_time($value)"
+          label="Target Renderer Backend"
+          selected_value={select_value}
+          date_text={date_text}
+          time_text={time_text}
+          @step_date={on_step_date}
+          @step_time={on_step_time}
         />
       </ui-surface-card>
 
-      <ui-surface-card :variant="'outlined'">
+      <ui-surface-card variant="outlined">
         <slot:title><span>11. Tabs · 12. Sidebar · 13. Cards</span></slot:title>
-        <ui-tab-bar :active="state.tab_idx" :first="'Overview'" :second="'Specs'" :third="'Usage'" @select="on_tab($value)" />
+        <ui-tab-bar active={tab_idx} first="Overview" second="Specs" third="Usage" />
         <div class="ui-tab-panel">
-          <template if="state.tab_idx == 0"><span>Overview panel — shared semantic DOM tree across all 3 themes.</span></template>
-          <template else-if="state.tab_idx == 1"><span>Specs panel — zero diagnostic declarations in krui-css-engine.</span></template>
+          <template if={tab_idx == 0}><span>Overview panel — shared semantic DOM tree across all 3 themes.</span></template>
+          <template else-if={tab_idx == 1}><span>Specs panel — zero diagnostic declarations in krui-css-engine.</span></template>
           <template else><span>Usage panel — import krui::controls::standard directly.</span></template>
         </div>
         <div class="ui-sidebar-demo">
-          <ui-nav-sidebar :expanded="chrome.sidebar_expanded" :active="state.sidebar_idx" @toggle="on_toggle_sidebar" @select="on_sidebar_select($value)" />
+          <ui-nav-sidebar expanded={chrome.sidebar_expanded} active={sidebar_idx} @toggle={on_toggle_sidebar} />
           <div class="ui-card-variant-strip">
             <div class="ui-mini-card ui-card-elevated"><span>Elevated</span></div>
             <div class="ui-mini-card ui-card-outlined"><span>Outlined</span></div>
@@ -173,124 +154,112 @@
         </div>
       </ui-surface-card>
 
-      <ui-surface-card :variant="'elevated'">
+      <ui-surface-card variant="elevated">
         <slot:title><span>14. List · 15. Dialog · 16. Sheet</span></slot:title>
-        <ui-segmented-group :selected="state.list_variant" :first="'Standard'" :second="'Interactive'" :third="'Segmented'" @choose="on_list_variant($value)" />
-        <template if="state.list_variant == 0">
-          <ui-item-list :variant="'standard'" :selected="state.list_idx" @select="on_list_select($value)" />
+        <ui-segmented-group selected={list_variant} first="Standard" second="Interactive" third="Segmented" />
+        <template if={list_variant == 0}>
+          <ui-item-list variant="standard" selected={list_idx} />
         </template>
-        <template else-if="state.list_variant == 1">
-          <ui-item-list :variant="'interactive'" :selected="state.list_idx" @select="on_list_select($value)" />
+        <template else-if={list_variant == 1}>
+          <ui-item-list variant="interactive" selected={list_idx} />
         </template>
         <template else>
-          <ui-item-list :variant="'segmented'" :selected="state.list_idx" @select="on_list_select($value)" />
+          <ui-item-list variant="segmented" selected={list_idx} />
         </template>
         <div class="ui-wrap-row">
-          <ui-button :variant="'primary'" :label="'Open Modal Dialog'" :icon="''" :disabled="false" @press="open_modal" />
-          <ui-button :variant="'secondary'" :label="'Bottom Sheet'" :icon="''" :disabled="false" @press="open_bottom_sheet" />
-          <ui-button :variant="'outline'" :label="'Side Sheet'" :icon="''" :disabled="false" @press="open_side_sheet" />
+          <ui-button label="Open Modal Dialog" @press={open_modal} />
+          <ui-button variant="secondary" label="Bottom Sheet" @press={set_sheet_mode(1)} />
+          <ui-button variant="outline" label="Side Sheet" @press={set_sheet_mode(2)} />
         </div>
       </ui-surface-card>
 
-      <ui-surface-card :variant="'filled'">
+      <ui-surface-card variant="filled">
         <slot:title><span>17. Progress Indicator &amp; 18. Badge</span></slot:title>
         <slot:actions>
-          <ui-segmented-group :selected="state.progress_action" :first="'−10%'" :second="'+10%'" :third="'Loop'" @choose="on_progress_action($value)" />
+          <ui-segmented-group selected={progress_action} first="−10%" second="+10%" third="Loop" @choose={on_progress_action} />
         </slot:actions>
-        <ui-progress-bar
-          :kind="'linear'"
-          :indeterminate="display.indeterminate_progress"
-          :pct_css="state.progress_pct_css"
-          :deg_css="state.progress_deg_css"
-          :label="state.progress_label"
-        />
+        <ui-progress-bar indeterminate={display.indeterminate_progress} value={progress_pct} />
         <div class="ui-wrap-row">
-          <ui-progress-bar
-            :kind="'circular'"
-            :indeterminate="display.indeterminate_progress"
-            :pct_css="state.progress_pct_css"
-            :deg_css="state.progress_deg_css"
-            :label="state.progress_label"
-          />
+          <ui-progress-bar kind="circular" indeterminate={display.indeterminate_progress} value={progress_pct} />
           <div class="ui-badge-cluster">
-            <ui-status-badge :kind="'numeric'" :tone="'info'" :text="'9+'" />
-            <ui-status-badge :kind="'numeric'" :tone="'error'" :text="'24'" />
-            <ui-status-badge :kind="'status'" :tone="'success'" :text="'Healthy'" />
-            <ui-status-badge :kind="'status'" :tone="'warning'" :text="'Beta'" />
-            <ui-status-badge :kind="'status'" :tone="'error'" :text="'Alert'" />
-            <ui-status-badge :kind="'dot'" :tone="'success'" :text="''" />
-            <ui-status-badge :kind="'dot'" :tone="'warning'" :text="''" />
-            <ui-status-badge :kind="'dot'" :tone="'error'" :text="''" />
+            <ui-status-badge kind="numeric" tone="info" text="9+" />
+            <ui-status-badge kind="numeric" tone="error" text="24" />
+            <ui-status-badge kind="status" tone="success" text="Healthy" />
+            <ui-status-badge kind="status" tone="warning" text="Beta" />
+            <ui-status-badge kind="status" tone="error" text="Alert" />
+            <ui-status-badge kind="dot" tone="success" />
+            <ui-status-badge kind="dot" tone="warning" />
+            <ui-status-badge kind="dot" tone="error" />
           </div>
         </div>
       </ui-surface-card>
 
-      <ui-surface-card :variant="'outlined'">
+      <ui-surface-card variant="outlined">
         <slot:title><span>Typography 1. Hierarchy &amp; 2. Semantic Contrast</span></slot:title>
-        <ui-text-block :scale="'display'" :tone="'primary'" :emphasized="false" :text="'Display Heading'" />
-        <ui-text-block :scale="'headline'" :tone="'primary'" :emphasized="true" :text="'Headline Emphasized'" />
-        <ui-text-block :scale="'title'" :tone="'primary'" :emphasized="false" :text="'Title TextBlock'" />
-        <ui-text-block :scale="'body'" :tone="'secondary'" :emphasized="false" :text="'Body Secondary — balanced reading hierarchy across light, dark, and glass surfaces.'" />
-        <ui-text-block :scale="'caption'" :tone="'tertiary'" :emphasized="true" :text="'CAPTION / LABEL EMPHASIZED'" />
+        <ui-text-block scale="display" tone="primary" emphasized={false} text="Display Heading" />
+        <ui-text-block scale="headline" tone="primary" emphasized={true} text="Headline Emphasized" />
+        <ui-text-block scale="title" tone="primary" emphasized={false} text="Title TextBlock" />
+        <ui-text-block scale="body" tone="secondary" emphasized={false} text="Body Secondary — balanced reading hierarchy across light, dark, and glass surfaces." />
+        <ui-text-block scale="caption" tone="tertiary" emphasized={true} text="CAPTION / LABEL EMPHASIZED" />
         <div class="ui-wrap-row">
-          <ui-text-block :scale="'body'" :tone="'disabled'" :emphasized="false" :text="'Disabled'" />
-          <ui-text-block :scale="'body'" :tone="'info'" :emphasized="true" :text="'Info'" />
-          <ui-text-block :scale="'body'" :tone="'success'" :emphasized="true" :text="'Success'" />
-          <ui-text-block :scale="'body'" :tone="'warning'" :emphasized="true" :text="'Warning'" />
-          <ui-text-block :scale="'body'" :tone="'error'" :emphasized="true" :text="'Error'" />
+          <ui-text-block scale="body" tone="disabled" emphasized={false} text="Disabled" />
+          <ui-text-block scale="body" tone="info" emphasized={true} text="Info" />
+          <ui-text-block scale="body" tone="success" emphasized={true} text="Success" />
+          <ui-text-block scale="body" tone="warning" emphasized={true} text="Warning" />
+          <ui-text-block scale="body" tone="error" emphasized={true} text="Error" />
         </div>
       </ui-surface-card>
 
-      <ui-surface-card :variant="'elevated'">
+      <ui-surface-card variant="elevated">
         <slot:title><span>Typography 3. Description List</span></slot:title>
         <ui-description-list
-          :k1="'Engine'"
-          :v1="'KRui Native (Edition 2024)'"
-          :k2="'CSS Parser'"
-          :v2="'krui-css-engine (0 diagnostics)'"
-          :k3="'Unsafe Policy'"
-          :v3="'forbid(unsafe_code)'"
-          :k4="'Theme Mechanism'"
-          :v4="'Managed StylesheetSlot swap'"
+          k1="Engine"
+          v1="KRui Native (Edition 2024)"
+          k2="CSS Parser"
+          v2="krui-css-engine (0 diagnostics)"
+          k3="Unsafe Policy"
+          v3="forbid(unsafe_code)"
+          k4="Theme Mechanism"
+          v4="Managed StylesheetSlot swap"
         />
       </ui-surface-card>
 
-      <ui-surface-card :variant="'outlined'">
+      <ui-surface-card variant="outlined">
         <slot:title><span>Typography 4. Rich / Read-only Content Block</span></slot:title>
         <ui-rich-callout
-          :endpoint="'192.168.10.42:8443'"
-          :token_sample="'krui_tok_9f82a4c7d1e3b506'"
-          :ellipsis_single="'Single-line ellipsis truncation keeps long resource identifiers clean inside narrow native layout panes.'"
-          :ellipsis_multi="'Multi-line clamp (line-clamp: 2) caps dense documentation excerpts cleanly while preserving vertical rhythm and alignment across Material 3, Tailwind CSS, and Liquid Glass themes.'"
-          :callout_text="'Pure CSS tokens transform every shared widget without altering a single markup node.'"
+          endpoint="192.168.10.42:8443"
+          token_sample="krui_tok_9f82a4c7d1e3b506"
+          ellipsis_single="Single-line ellipsis truncation keeps long resource identifiers clean inside narrow native layout panes."
+          ellipsis_multi="Multi-line clamp (line-clamp: 2) caps dense documentation excerpts cleanly while preserving vertical rhythm and alignment across Material 3, Tailwind CSS, and Glassmorphism themes."
+          callout_text="Pure CSS tokens transform every shared widget without altering a single markup node."
         />
       </ui-surface-card>
     </div>
 
-    <ui-modal-dialog :open="overlays.modal_open" @dismiss="close_modal">
+    <ui-modal-dialog open={modal_open} @dismiss={close_modal}>
       <slot:title><span class="ui-dialog-title">Confirm Theme Commit</span></slot:title>
       <span>All 18 common controls and 4 typography blocks inherit styles directly from the active managed CSS slot.</span>
       <slot:actions>
-        <ui-button :variant="'ghost'" :label="'Cancel'" :icon="''" :disabled="false" @press="close_modal" />
-        <ui-button :variant="'primary'" :label="'Confirm'" :icon="''" :disabled="false" @press="close_modal" />
+        <ui-button variant="ghost" label="Cancel" @press={close_modal} />
+        <ui-button label="Confirm" @press={close_modal} />
       </slot:actions>
     </ui-modal-dialog>
 
-    <template if="overlays.sheet_mode == 1">
-      <ui-drawer-sheet :open="true" :side="'bottom'" @dismiss="close_sheet">
+    <template if={sheet_mode == 1}>
+      <ui-drawer-sheet open={true} side="bottom" @dismiss={set_sheet_mode(0)}>
         <slot:title><span class="ui-dialog-title">Bottom Sheet Overlay</span></slot:title>
         <div class="ui-stack-sm">
           <span>Bottom sheet mounted cleanly with @click.stop isolation.</span>
-          <ui-button :variant="'secondary'" :label="'Close Sheet'" :icon="''" :disabled="false" @press="close_sheet" />
+          <ui-button variant="secondary" label="Close Sheet" @press={set_sheet_mode(0)} />
         </div>
       </ui-drawer-sheet>
     </template>
-    <template else-if="overlays.sheet_mode == 2">
-      <ui-drawer-sheet :open="true" :side="'side'" @dismiss="close_sheet">
+    <template else-if={sheet_mode == 2}>
+      <ui-drawer-sheet open={true} side="side" @dismiss={set_sheet_mode(0)}>
         <slot:title><span class="ui-dialog-title">Side Sheet Overlay</span></slot:title>
         <div class="ui-stack-sm">
           <span>Side sheet drawer styled purely by the active theme stylesheet.</span>
-          <ui-button :variant="'secondary'" :label="'Close Sheet'" :icon="''" :disabled="false" @press="close_sheet" />
+          <ui-button variant="secondary" label="Close Sheet" @press={set_sheet_mode(0)} />
         </div>
       </ui-drawer-sheet>
     </template>

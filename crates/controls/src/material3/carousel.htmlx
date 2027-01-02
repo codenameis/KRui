@@ -1,20 +1,20 @@
 <div class="m3e-carousel">
   <div class="m3e-carousel-track">
-    <div class="m3e-carousel-card is-primary" :class.is-focused="active == 0">
+    <div class="m3e-carousel-card is-primary" class.is-focused={active == 0}>
       <span class="m3e-carousel-tag">Hero 01</span>
       <span class="m3e-carousel-title">Expressive Motion</span>
     </div>
-    <div class="m3e-carousel-card is-secondary" :class.is-focused="active == 1">
+    <div class="m3e-carousel-card is-secondary" class.is-focused={active == 1}>
       <span class="m3e-carousel-tag">Hero 02</span>
       <span class="m3e-carousel-title">Dynamic Shape</span>
     </div>
-    <div class="m3e-carousel-card is-tertiary" :class.is-focused="active == 2">
+    <div class="m3e-carousel-card is-tertiary" class.is-focused={active == 2}>
       <span class="m3e-carousel-tag">Hero 03</span>
       <span class="m3e-carousel-title">Tonal Surfaces</span>
     </div>
   </div>
   <div class="m3e-carousel-controls">
-    <button type="button" class="m3e-divider-btn" @click="on_prev">‹ Prev</button>
-    <button type="button" class="m3e-divider-btn" @click="on_next">Next ›</button>
+    <button type="button" class="m3e-divider-btn" @click={on_prev}>‹ Prev</button>
+    <button type="button" class="m3e-divider-btn" @click={on_next}>Next ›</button>
   </div>
 </div>

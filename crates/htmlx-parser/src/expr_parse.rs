@@ -10,7 +10,6 @@ use crate::span::{HtmlxError, SourceSpan};
 pub trait FieldValidator {
     fn validate_expr_root(&self, root: &str) -> Result<(), String>;
     fn validate_node_ref(&self, name: &str) -> Result<(), String>;
-    fn validate_bind_root(&self, bind_prop: &str, root: &str) -> Result<(), String>;
 }
 
 /// Parsed read-only binding expression AST.
@@ -64,6 +63,12 @@ pub fn parse_expr(
     let trimmed = src.trim();
     if trimmed.is_empty() {
         return Err(HtmlxError::new(span, "empty `.htmlx` binding expression"));
+    }
+    if trimmed.starts_with('{') {
+        return Err(HtmlxError::new(
+            span,
+            "double braces `{{ ... }}` are replaced; use single braces `{expr}`",
+        ));
     }
     let tokens = tokenize(trimmed, span)?;
     let mut parser = ExprParser {
@@ -139,8 +144,11 @@ fn read_token(
     let Some(&b) = bytes.first() else {
         return Err(HtmlxError::new(span, "unexpected end of expression"));
     };
-    if b == b'\'' {
-        return read_single_quoted(slice, span).map(|(s, n)| (Tok::Str(s), n));
+    if b == b'\'' || b == b'"' {
+        return read_quoted_str(slice, char::from(b), span).map(|(s, n)| (Tok::Str(s), n));
+    }
+    if b == b'-' && bytes.get(1).is_some_and(u8::is_ascii_digit) {
+        return read_number(slice, span);
     }
     if b.is_ascii_digit() {
         return read_number(slice, span);
@@ -198,12 +206,16 @@ fn match_punct_or_op(
     Ok(res)
 }
 
-fn read_single_quoted(slice: &str, span: SourceSpan) -> Result<(String, usize), HtmlxError> {
+fn read_quoted_str(
+    slice: &str,
+    quote: char,
+    span: SourceSpan,
+) -> Result<(String, usize), HtmlxError> {
     let mut out = String::new();
     let mut chars = slice.char_indices().skip(1);
     while let Some((idx, ch)) = chars.next() {
-        if ch == '\'' {
-            return Ok((out, idx + 1));
+        if ch == quote {
+            return Ok((out, idx + ch.len_utf8()));
         }
         if ch == '\\' {
             let Some((_, esc)) = chars.next() else {
@@ -240,7 +252,7 @@ fn read_single_quoted(slice: &str, span: SourceSpan) -> Result<(String, usize), 
 
 fn read_number(slice: &str, span: SourceSpan) -> Result<(Tok, usize), HtmlxError> {
     let bytes = slice.as_bytes();
-    let mut i = 0_usize;
+    let mut i = usize::from(bytes.first() == Some(&b'-'));
     let mut has_dot = false;
     while let Some(&b) = bytes.get(i) {
         if b.is_ascii_digit() {

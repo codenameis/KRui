@@ -61,6 +61,10 @@
       {
         "command": "krui.restartLanguageServer",
         "title": "KRui: Restart Language Server"
+      },
+      {
+        "command": "krui.insertWidget",
+        "title": "KRui: Insert Widget"
       }
     ],
     "keybindings": [

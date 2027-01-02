@@ -380,7 +380,7 @@ fn liquid_glass_page_and_common_liquid_glass_scroll_inside_main_page() {
         "Page 1 must render pluggable SVG icons as CanvasBatch primitives"
     );
 
-    click_showcase_button(&mut native, "4. Liquid Glass");
+    click_showcase_button(&mut native, "4. Glassmorphism");
     native.commit(Timestamp::from_millis(48), &mut commit);
     assert!(
         native.semantics().nodes.iter().any(|n| {
@@ -388,20 +388,20 @@ fn liquid_glass_page_and_common_liquid_glass_scroll_inside_main_page() {
                 .as_deref()
                 .is_some_and(|l| l.contains("DEDICATED THEME PAGE"))
         }),
-        "expected Page 4 Liquid Glass hero to mount"
+        "expected Page 4 Glassmorphism hero to mount"
     );
     assert_wheel_scrolls_label(&mut native, &mut commit, "Outline View", 64, "Page 4");
 
     click_showcase_button(&mut native, "1. Common");
     native.commit(Timestamp::from_millis(80), &mut commit);
-    click_showcase_button(&mut native, "Liquid Glass");
+    click_showcase_button(&mut native, "Glassmorphism");
     native.commit(Timestamp::from_millis(96), &mut commit);
     assert_wheel_scrolls_label(
         &mut native,
         &mut commit,
         "Common Showcase",
         112,
-        "Common (Liquid Glass)",
+        "Common (Glassmorphism)",
     );
 }
 
@@ -450,7 +450,7 @@ fn desktop_six_page_50_cycle_navigation_has_zero_leak_growth() {
             ("1. Common", Some("Tailwind CSS")),
             ("2. Material 3 Expressive", Some("Trigger Snackbar")),
             ("3. Tailwind CSS", Some("Refresh Rows")),
-            ("4. Liquid Glass", None),
+            ("4. Glassmorphism", None),
             (
                 "5. Charts",
                 Some(if cycle % 2 == 0 {
@@ -515,4 +515,74 @@ fn desktop_six_page_50_cycle_navigation_has_zero_leak_growth() {
         native.core().tree().take_style_diagnostics().is_empty(),
         "style diagnostics accumulated across 50 cycles"
     );
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn headless_session_renders_nonzero_rgba_pixels() {
+    use krui::{HeadlessSession, RenderBackendPreference, RendererRuntimeConfig};
+    use krui_showcase::ShowcaseApp;
+    use krui_showcase::ui::pages::main_page::MainPage;
+
+    let app = ShowcaseApp::new();
+    let cfg = RendererRuntimeConfig {
+        backend_preference: RenderBackendPreference::ForceTinySkia,
+        ..RendererRuntimeConfig::default()
+    };
+    let mut session =
+        HeadlessSession::<MainPage, ShowcaseApp>::new(&app, 640, 400, cfg).expect("headless init");
+    session.step_frame(0.0);
+    session.step_frame(0.016);
+    let rgba = session.framebuffer_rgba().expect("rendered framebuffer");
+    assert_eq!(rgba.len(), 640 * 400 * 4);
+    assert!(
+        rgba.iter().any(|&b| b != 0),
+        "headless framebuffer must contain painted non-zero pixels"
+    );
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn tri_state_checkbox_cycles_all_three_states() {
+    use krui::{FrameCommit, HostedApp, NativeApp, Size, Timestamp};
+    use krui_showcase::ShowcaseApp;
+    use krui_showcase::ui::pages::main_page::MainPage;
+
+    let app = ShowcaseApp::new();
+    let mut native = NativeApp::<MainPage, ShowcaseApp, &ShowcaseApp>::builder(&app).build();
+    native.resize(Size::new(1280.0, 900.0), 1.0);
+    let mut commit = FrameCommit::default();
+    native.commit(Timestamp::from_millis(0), &mut commit);
+
+    let tri_state = |n: &mut NativeApp<MainPage, ShowcaseApp, &ShowcaseApp>| {
+        let sem = n.semantics();
+        let node = sem.nodes.iter().find(|node| {
+            node.label
+                .as_deref()
+                .is_some_and(|l| l.trim() == "Tri-state")
+        })?;
+        let nid = krui::NodeId::try_from(node.id).ok()?;
+        let classes = n.core().tree().inspect_node(nid)?.classes;
+        Some((
+            classes.iter().any(|c| c == "is-checked"),
+            classes.iter().any(|c| c == "is-indeterminate"),
+        ))
+    };
+
+    // Initial: indeterminate (false, true) -> click 1: unchecked (false, false)
+    // -> click 2: checked (true, false) -> click 3: indeterminate (false, true).
+    let before = tri_state(&mut native);
+    click_showcase_button(&mut native, "Tri-state");
+    native.commit(Timestamp::from_millis(32), &mut commit);
+    let after1 = tri_state(&mut native);
+    click_showcase_button(&mut native, "Tri-state");
+    native.commit(Timestamp::from_millis(64), &mut commit);
+    let after2 = tri_state(&mut native);
+    click_showcase_button(&mut native, "Tri-state");
+    native.commit(Timestamp::from_millis(96), &mut commit);
+    let after3 = tri_state(&mut native);
+    assert_eq!(before, Some((false, true)));
+    assert_eq!(after1, Some((false, false)));
+    assert_eq!(after2, Some((true, false)));
+    assert_eq!(after3, Some((false, true)));
 }

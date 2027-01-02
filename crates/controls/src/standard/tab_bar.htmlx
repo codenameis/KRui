@@ -1,5 +1,5 @@
 <nav class="ui-tabs" role="tablist">
-  <button type="button" class="ui-tab" :class.is-active="active == 0" @click="tab_0">{{ first }}</button>
-  <button type="button" class="ui-tab" :class.is-active="active == 1" @click="tab_1">{{ second }}</button>
-  <button type="button" class="ui-tab" :class.is-active="active == 2" @click="tab_2">{{ third }}</button>
+  <button type="button" class="ui-tab" class.is-active={active == 0} @click={select_tab(0)}>{first}</button>
+  <button type="button" class="ui-tab" class.is-active={active == 1} @click={select_tab(1)}>{second}</button>
+  <button type="button" class="ui-tab" class.is-active={active == 2} @click={select_tab(2)}>{third}</button>
 </nav>

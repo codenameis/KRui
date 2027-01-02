@@ -1,17 +1,17 @@
 <p
   class="ui-text"
-  :class.ui-text-display="scale == 'display'"
-  :class.ui-text-headline="scale == 'headline'"
-  :class.ui-text-title="scale == 'title'"
-  :class.ui-text-body="scale == 'body'"
-  :class.ui-text-caption="scale == 'caption'"
-  :class.is-emphasized="emphasized"
-  :class.is-primary="tone == 'primary'"
-  :class.is-secondary="tone == 'secondary'"
-  :class.is-tertiary="tone == 'tertiary'"
-  :class.is-disabled="tone == 'disabled'"
-  :class.is-info="tone == 'info'"
-  :class.is-success="tone == 'success'"
-  :class.is-warning="tone == 'warning'"
-  :class.is-error="tone == 'error'"
->{{ text }}</p>
+  class.ui-text-display={scale == "display"}
+  class.ui-text-headline={scale == "headline"}
+  class.ui-text-title={scale == "title"}
+  class.ui-text-body={scale == "body"}
+  class.ui-text-caption={scale == "caption"}
+  class.is-emphasized={emphasized}
+  class.is-primary={tone == "primary"}
+  class.is-secondary={tone == "secondary"}
+  class.is-tertiary={tone == "tertiary"}
+  class.is-disabled={tone == "disabled"}
+  class.is-info={tone == "info"}
+  class.is-success={tone == "success"}
+  class.is-warning={tone == "warning"}
+  class.is-error={tone == "error"}
+>{text}</p>

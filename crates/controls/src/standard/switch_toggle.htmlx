@@ -2,14 +2,14 @@
   type="button"
   class="ui-switch-row"
   role="switch"
-  :class.is-checked="checked"
-  :class.is-disabled="disabled"
-  :aria-checked="checked"
-  :disabled="disabled"
-  @click="on_toggle"
+  class.is-checked={checked}
+  class.is-disabled={disabled}
+  aria-checked={checked}
+  disabled={disabled}
+  @click={on_toggle}
 >
   <span class="ui-switch-track">
     <span class="ui-switch-thumb"></span>
   </span>
-  <span class="ui-switch-label">{{ label }}</span>
+  <span class="ui-switch-label">{label}</span>
 </button>

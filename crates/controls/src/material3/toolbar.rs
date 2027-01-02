@@ -2,7 +2,9 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct M3Toolbar {
+    #[ui(default = "floating")]
     mode: Prop<&'static str>,
+    #[ui(two_way = "select")]
     active_tool: Prop<u8>,
     select: Emit<u8>,
 }

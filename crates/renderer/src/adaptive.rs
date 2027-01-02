@@ -464,4 +464,18 @@ impl AdaptiveRenderer {
     pub fn framebuffer_rgba(&mut self) -> Option<&[u8]> {
         self.backend.framebuffer_rgba()
     }
+
+    /// Saves the latest rendered framebuffer as a straight-alpha PNG file.
+    pub fn save_framebuffer_png(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), String> {
+        let (width, height) = self
+            .framebuffer_dimensions()
+            .ok_or_else(|| "no rendered framebuffer dimensions available".to_string())?;
+        let rgba = self
+            .framebuffer_rgba()
+            .ok_or_else(|| "no rendered framebuffer pixels available".to_string())?;
+        crate::png_export::save_premultiplied_rgba_png(width, height, rgba, path)
+    }
 }

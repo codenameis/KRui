@@ -2,6 +2,7 @@ use ui::{Emit, Prop, Widget};
 
 #[derive(Widget)]
 pub struct TwPagination {
+    #[ui(two_way = "select_page")]
     page: Prop<u8>,
     summary: Prop<String>,
     select_page: Emit<u8>,
