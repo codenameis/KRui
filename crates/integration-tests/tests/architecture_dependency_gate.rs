@@ -33,7 +33,7 @@ const VERIFY_TOOL_DEPS: &[&str] = &[
     "krui-renderer",
     "krui-web",
     "krui-charts",
-    "krui-controls",
+    "krui-widgets",
     "krui-assets",
     "krui-winit",
     "krui-ui-reactive",
@@ -114,7 +114,7 @@ const ALLOWED_INTERNAL_DEPS: &[AllowedCrateEntry] = &[
             "krui-htmlx-parser",
             "krui-css-engine",
             "krui-core",
-            "krui-controls",
+            "krui-widgets",
             "krui-scene",
             "krui-style",
             "krui-text",
@@ -143,7 +143,7 @@ const ALLOWED_INTERNAL_DEPS: &[AllowedCrateEntry] = &[
         &["ui", "krui-ui-types", "krui-signals", "krui-style"],
     ),
     entry(
-        "krui-controls",
+        "krui-widgets",
         "R4(opt-dep): reusable pure-CSS standard widgets and 3 built-in themes (Sans-IO)",
         &["ui", "krui-ui-types"],
     ),
@@ -246,7 +246,7 @@ const ALLOWED_INTERNAL_DEPS: &[AllowedCrateEntry] = &[
             "krui-scene",
             "krui-winit",
             "krui-charts",
-            "krui-controls",
+            "krui-widgets",
             "krui-assets",
             "krui-web",
         ],
@@ -301,7 +301,7 @@ const FORBIDDEN_TRANSITIVE_DEPS: &[(&str, &[&str])] = &[
         &["krui-core", "krui-native", "krui-css-engine"],
     ),
     (
-        "krui-controls",
+        "krui-widgets",
         &[
             "krui-core",
             "krui-native",
@@ -329,7 +329,7 @@ const SANS_IO_CRATES: &[&str] = &[
     "crates/htmlx-parser/src",
     "crates/text/src",
     "crates/charts/src",
-    "crates/controls/src",
+    "crates/widgets/src",
     "crates/bevy/src",
 ];
 

@@ -23,12 +23,12 @@ use crate::studio_workbench::{
     sync_workbench_on_mount,
 };
 use crate::workspace_index::{VirtualBufferMap, normalize_path_key};
-use krui_controls::themes::BuiltInTheme;
 use krui_core::{HoveredCursorKind, ViewTree};
 use krui_scene::PaintScene;
 use krui_style::{ColorScheme, ColorSchemePreference, LayoutRect};
 use krui_text::TextEngine;
 use krui_ui_types::{InputKind, Mods, NodeId};
+use krui_widgets::themes::BuiltInTheme;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

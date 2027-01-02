@@ -1,4 +1,4 @@
-//! Material 3 Expressive dedicated controls (`feature = "theme-material3"`).
+//! Material 3 Expressive dedicated widgets (`feature = "theme-material3"`).
 
 pub mod carousel;
 pub mod chip_group;

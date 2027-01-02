@@ -315,7 +315,7 @@ flowchart LR
 | Primary Production | `krui-winit`, `krui-renderer`, `krui-engine-host` | Windows, macOS, Linux 데스크톱 단일 및 다중 윈도우, OS 소유 CJK/한국어 IME, AccessKit 접근성, DisplayNative vsync 페이싱, 3D 엔진 공유 장치 HUD 오버레이 지원 |
 | Experimental Preview | `krui-kms`, `krui-android-ffi`, `krui-web` | `krui-kms`: DRM dumb buffer, `DIRTYFB` 플래너, `evdev`/한글 라우터. `krui-android-ffi`: 안전 JNI 및 CPU 프레임버퍼 브리지. `krui-web`: 브라우저 DOM 및 `<canvas>` 브리지 |
 | Planned | `krui-shell-ios` | 향후 `CAMetalLayer` 및 `UITextInput` 기반 iOS 셸 지원 예정 |
-| Sans-IO Controls | `krui-charts`, `krui-bevy` | 호스트 셸과 분리된 독립 차트 및 게임 엔진 연동 컨트롤 크레이트 |
+| Sans-IO Widgets | `krui-widgets`, `krui-charts`, `krui-bevy` | 호스트 셸과 분리된 표준 위젯 및 기본 테마, 독립 차트, 게임 엔진 연동 크레이트 |
 
 ### `unsafe` 감사 결과
 

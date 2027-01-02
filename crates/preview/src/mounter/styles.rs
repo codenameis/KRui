@@ -6,11 +6,11 @@ use crate::workspace_index::{
     VirtualBufferMap, discover_shell_css_paths, extract_include_str_css_paths,
     find_enclosing_crate_root, normalize_path_key, parse_sibling_rs_meta, read_with_virtual,
 };
-use krui_controls::themes::BuiltInTheme;
 use krui_core::ViewTree;
 use krui_css_engine::css_scope::scope_component_css;
 use krui_htmlx_parser::{ElementIr, TemplateNode};
 use krui_ui_types::NodeId;
+use krui_widgets::themes::BuiltInTheme;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -239,7 +239,7 @@ pub(crate) fn discover_crate_styles(
 }
 
 /// 5-stage deterministic theme auto-detection:
-/// 1) sibling `.rs` slot, 2) `crates/controls/src/*` path, 3) markup prefixes,
+/// 1) sibling `.rs` slot, 2) `crates/widgets/src/*` path, 3) markup prefixes,
 /// 4) enclosing crate entrypoints, 5) mounted child component hints, plus `ui-*` fallback.
 pub(crate) fn resolve_auto_theme(
     target_htmlx: &Path,
@@ -252,16 +252,16 @@ pub(crate) fn resolve_auto_theme(
         return rs_detected;
     }
     let norm = normalize_path_key(target_htmlx);
-    if norm.contains("/controls/src/material3/") {
+    if norm.contains("/crates/widgets/src/material3/") {
         return Some(BuiltInTheme::Material3Expressive);
     }
-    if norm.contains("/controls/src/tailwind/") {
+    if norm.contains("/crates/widgets/src/tailwind/") {
         return Some(BuiltInTheme::TailwindCss);
     }
-    if norm.contains("/controls/src/liquid_glass/") {
+    if norm.contains("/crates/widgets/src/liquid_glass/") {
         return Some(BuiltInTheme::LiquidGlass);
     }
-    if norm.contains("/controls/src/standard/") {
+    if norm.contains("/crates/widgets/src/standard/") {
         return Some(BuiltInTheme::Material3Expressive);
     }
     let mut saw_ui = false;

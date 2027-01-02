@@ -1,7 +1,7 @@
 //! Workspace `.htmlx` / `.css` / `.rs` discovery, virtual buffer overlay, and sibling Rust metadata scan.
 
-use krui_controls::themes::BuiltInTheme;
 use krui_htmlx_parser::{kebab_to_pascal, kebab_to_snake, pascal_to_kebab};
+use krui_widgets::themes::BuiltInTheme;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,7 +123,7 @@ pub fn find_workspace_root(file_path: &Path) -> PathBuf {
         file_path
     };
     for anc in start.ancestors().take(12) {
-        if anc.join("crates/controls/Cargo.toml").is_file() && anc.join("Cargo.toml").is_file() {
+        if anc.join("crates/widgets/Cargo.toml").is_file() && anc.join("Cargo.toml").is_file() {
             return anc.to_path_buf();
         }
     }
@@ -196,12 +196,12 @@ pub fn resolve_component_template(
         }
     }
 
-    // 3. Built-in `krui-controls` library (handling `ui-`, `m3-`, `tw-`, `lg-` prefixes).
-    let controls_root = workspace_root.join("crates/controls/src");
+    // 3. Built-in `krui-widgets` library (handling `ui-`, `m3-`, `tw-`, `lg-` prefixes).
+    let widgets_root = workspace_root.join("crates/widgets/src");
     let stripped = strip_control_prefix(&snake);
     for group in ["standard", "material3", "tailwind", "liquid_glass"] {
         for stem in [stripped, snake.as_str()] {
-            let cand = controls_root.join(group).join(format!("{stem}.htmlx"));
+            let cand = widgets_root.join(group).join(format!("{stem}.htmlx"));
             if path_exists_or_virtual(&cand, vbufs) {
                 return Some(resolve_component_files(&cand, vbufs));
             }
@@ -305,25 +305,19 @@ fn resolve_from_use_path(
         return None;
     }
     let last_mod = segs.get(segs.len() - 2)?;
-    if let Some(pos) = segs.iter().position(|s| *s == "controls")
-        && let Some(group) = segs.get(pos + 1)
-    {
-        let struct_name = segs.last().copied().unwrap_or("");
-        let kebab_snake = pascal_to_kebab(struct_name).replace('-', "_");
-        let stripped = strip_control_prefix(&kebab_snake);
-        let mod_cand = workspace_root
-            .join("crates/controls/src")
-            .join(group)
-            .join(format!("{last_mod}.htmlx"));
-        if path_exists_or_virtual(&mod_cand, vbufs) {
-            return Some(resolve_component_files(&mod_cand, vbufs));
-        }
-        let stem_cand = workspace_root
-            .join("crates/controls/src")
-            .join(group)
-            .join(format!("{stripped}.htmlx"));
-        if path_exists_or_virtual(&stem_cand, vbufs) {
-            return Some(resolve_component_files(&stem_cand, vbufs));
+    if let Some(group) = match segs.as_slice() {
+        ["krui_widgets", g, _, ..] | ["krui", "widgets", g, _, ..] => Some(*g),
+        _ => None,
+    } {
+        let kebab_snake = pascal_to_kebab(segs.last().copied().unwrap_or("")).replace('-', "_");
+        for stem in [*last_mod, strip_control_prefix(&kebab_snake)] {
+            let cand = workspace_root
+                .join("crates/widgets/src")
+                .join(group)
+                .join(format!("{stem}.htmlx"));
+            if path_exists_or_virtual(&cand, vbufs) {
+                return Some(resolve_component_files(&cand, vbufs));
+            }
         }
     }
     if segs.first() == Some(&"crate") {
@@ -709,7 +703,7 @@ fn parse_action_extra_param(sig_tail: &str) -> Option<String> {
 }
 
 /// Extracts existing user CSS paths referenced via `include_str!("...css")` in `rs_path`,
-/// excluding built-in `crates/controls/themes/*.css` files so they are never double-loaded.
+/// excluding built-in `crates/widgets/themes/*.css` files so they are never double-loaded.
 pub(crate) fn extract_include_str_css_paths(
     rs_path: &Path,
     src: &str,
@@ -746,7 +740,7 @@ pub(crate) fn extract_include_str_css_paths(
         }
         let resolved = base_dir.join(raw_lit);
         let norm = normalize_path_key(&resolved);
-        if norm.contains("/controls/themes/") {
+        if norm.contains("/crates/widgets/themes/") {
             continue;
         }
         if path_exists_or_virtual(&resolved, vbufs)

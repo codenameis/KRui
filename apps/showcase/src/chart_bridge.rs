@@ -8,7 +8,7 @@ use krui::charts::{
     BandStyle, Chart3dController, ChartColorPack, ChartController, ChartSpec, ChartTheme,
     ColorMap3d, PivotChartController, SeriesStyle,
 };
-use krui::controls::themes::BuiltInTheme;
+use krui::widgets::themes::BuiltInTheme;
 use krui::{ColorScheme, ExternalTextureId, apply_color_alpha};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

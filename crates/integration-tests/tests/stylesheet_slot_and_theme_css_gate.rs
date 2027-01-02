@@ -2,15 +2,15 @@
 //! Verifies zero CSS diagnostics across all 3 built-in themes, `StylesheetSlot` lifecycle
 //! parity on native `ViewTree` and `WebDomTree`, and `TinySkiaRenderer` smoke rendering.
 
-use krui_controls::themes::{
-    BuiltInTheme, LIQUID_GLASS_CSS, MATERIAL3_EXPRESSIVE_CSS, SLOT_COMMON_THEME,
-    SLOT_LIQUID_GLASS_DEDICATED, SLOT_M3_DEDICATED, SLOT_TAILWIND_DEDICATED, TAILWIND_CSS,
-};
 use krui_core::{ElementRoleFlags, ViewTree};
 use krui_css_engine::{CssEngine, DeviceConfig, StyleSheetOrigin};
 use krui_renderer::{RendererBackend, TinySkiaRenderer};
 use krui_scene::{DrawPrimitive, GpuResourceLimits};
 use krui_web::{MockDomBackend, WebDomTree};
+use krui_widgets::themes::{
+    BuiltInTheme, LIQUID_GLASS_CSS, MATERIAL3_EXPRESSIVE_CSS, SLOT_COMMON_THEME,
+    SLOT_LIQUID_GLASS_DEDICATED, SLOT_M3_DEDICATED, SLOT_TAILWIND_DEDICATED, TAILWIND_CSS,
+};
 
 #[test]
 fn all_three_theme_stylesheets_parse_with_zero_css_engine_diagnostics() {

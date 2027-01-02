@@ -1,11 +1,11 @@
 use crate::{ActiveShowcaseTheme, ShowcaseRuntimeFlags};
-use krui::controls::standard::{
+use krui::widgets::standard::{
     UiAppBar, UiButton, UiCheckboxField, UiDescriptionList, UiDrawerSheet, UiDropdownMenu,
     UiItemList, UiModalDialog, UiNavSidebar, UiProgressBar, UiRadioGroup, UiRichCallout,
     UiSegmentedGroup, UiSelectPicker, UiStatusBadge, UiSurfaceCard, UiSwitchToggle, UiTabBar,
     UiTextArea, UiTextBlock, UiTextField,
 };
-use krui::controls::themes::{BuiltInTheme, SLOT_COMMON_THEME};
+use krui::widgets::themes::{BuiltInTheme, SLOT_COMMON_THEME};
 use ui::{StylesheetSlot, Use, View};
 
 #[derive(Clone, Debug)]

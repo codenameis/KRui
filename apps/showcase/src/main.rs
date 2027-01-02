@@ -15,7 +15,7 @@
     )
 )]
 
-use krui::controls::icons::{DirectoryIconPack, StrokeIconPack, set_active_icon_pack};
+use krui::widgets::icons::{DirectoryIconPack, StrokeIconPack, set_active_icon_pack};
 use krui_showcase::ShowcaseApp;
 use krui_showcase::ui::pages::main_page::MainPage;
 use std::collections::HashSet;

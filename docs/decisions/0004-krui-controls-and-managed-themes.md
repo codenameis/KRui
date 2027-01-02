@@ -1,7 +1,7 @@
 # ADR-0004: Reusable `krui-controls` Package & Managed Stylesheet Slots
 
 - **Date**: 2026-12-31
-- **Status**: Accepted
+- **Status**: Accepted (subsequently renamed from `crates/controls` / `krui-controls` to `crates/widgets` / `krui-widgets` to match `#[derive(Widget)]` and VS Code `Widgets`)
 - **Amends**: [ADR-0002](0002-final-architecture-freeze.md) §1–§3 & §6 (26 -> 27 workspace members; adds `krui-controls` in the Sans-IO `CONTROLS` tier and default-impl managed stylesheet slot methods on `RetainedTreeBridge`).
 
 ## Context

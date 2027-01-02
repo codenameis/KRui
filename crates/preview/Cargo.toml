@@ -10,7 +10,7 @@ description = "Standalone .htmlx live preview studio engine, expression evaluato
 krui-htmlx-parser = { workspace = true }
 krui-css-engine = { workspace = true }
 krui-core = { workspace = true, features = ["system-fonts", "image-decode"] }
-krui-controls = { workspace = true, features = ["theme-material3", "theme-tailwind", "theme-liquid-glass"] }
+krui-widgets = { workspace = true, features = ["theme-material3", "theme-tailwind", "theme-liquid-glass"] }
 krui-scene = { workspace = true }
 krui-style = { workspace = true }
 krui-text = { workspace = true, features = ["system-fonts"] }

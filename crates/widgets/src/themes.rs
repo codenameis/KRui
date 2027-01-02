@@ -8,13 +8,13 @@
 use ui::DefaultStylesheet;
 
 /// Managed slot key used by shared/common pages that swap themes dynamically at runtime.
-pub const SLOT_COMMON_THEME: &str = "krui-controls-common-theme";
+pub const SLOT_COMMON_THEME: &str = "krui-widgets-common-theme";
 /// Managed slot key owned exclusively by Material 3 Expressive dedicated pages.
-pub const SLOT_M3_DEDICATED: &str = "krui-controls-m3-dedicated";
+pub const SLOT_M3_DEDICATED: &str = "krui-widgets-m3-dedicated";
 /// Managed slot key owned exclusively by Tailwind CSS dedicated pages.
-pub const SLOT_TAILWIND_DEDICATED: &str = "krui-controls-tailwind-dedicated";
+pub const SLOT_TAILWIND_DEDICATED: &str = "krui-widgets-tailwind-dedicated";
 /// Managed slot key owned exclusively by Liquid Glass dedicated pages.
-pub const SLOT_LIQUID_GLASS_DEDICATED: &str = "krui-controls-liquid-glass-dedicated";
+pub const SLOT_LIQUID_GLASS_DEDICATED: &str = "krui-widgets-liquid-glass-dedicated";
 
 /// Static normalized Material 3 Expressive stylesheet (derived from MIT Beer CSS).
 #[cfg(feature = "theme-material3")]

@@ -1,4 +1,4 @@
-//! Theme-neutral standard UI controls (18 core controls + 4 typography groups).
+//! Theme-neutral standard UI widgets (18 core widgets + 4 typography groups).
 //!
 //! Zero sibling `.css` files live here; every widget emits semantic `.ui-*` classes styled
 //! strictly by whichever managed theme stylesheet slot is mounted.

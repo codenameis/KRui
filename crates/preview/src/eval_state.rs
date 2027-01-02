@@ -375,14 +375,14 @@ impl PreviewStateStore {
     }
 }
 
-/// Applies `krui_controls::icons::resolve_icon_src` for `<ui-button>`/`<ui-icon>` props in preview.
+/// Applies `krui_widgets::icons::resolve_icon_src` for `<ui-button>`/`<ui-icon>` props in preview.
 pub fn derive_control_icon_props(props: &mut BTreeMap<String, PreviewValue>) {
     let icon_val = props
         .get("icon")
         .or_else(|| props.get("name"))
         .map(PreviewValue::to_display_string)
         .unwrap_or_default();
-    if let Some(resolved) = krui_controls::icons::resolve_icon_src(&icon_val) {
+    if let Some(resolved) = krui_widgets::icons::resolve_icon_src(&icon_val) {
         props.insert("icon_src".to_string(), PreviewValue::Str(resolved.clone()));
         props.insert("svg_src".to_string(), PreviewValue::Str(resolved));
         props.insert("has_icon_svg".to_string(), PreviewValue::Bool(true));

@@ -8,10 +8,10 @@ use crate::workspace_index::{
     SeedLiteral, SiblingRsMeta, VirtualBufferMap, find_enclosing_crate_root, normalize_path_key,
     read_with_virtual,
 };
-use krui_controls::icons::BUILTIN_ICON_NAMES;
 use krui_htmlx_parser::{
     BinOp, Expr, TemplateNode, TextPart, kebab_to_pascal, parse_htmlx_standalone,
 };
+use krui_widgets::icons::BUILTIN_ICON_NAMES;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -83,7 +83,7 @@ pub(crate) struct ContractBuildInput<'a> {
     pub(crate) workspace_root: &'a Path,
 }
 
-/// Returns the built-in semantic icon names registered by `krui-controls`.
+/// Returns the built-in semantic icon names registered by `krui-widgets`.
 #[must_use]
 pub(crate) fn builtin_icon_names() -> &'static [&'static str] {
     BUILTIN_ICON_NAMES
@@ -313,16 +313,16 @@ pub(crate) fn strip_literal_quotes(lit: &str) -> Option<&str> {
 #[must_use]
 pub(crate) fn derive_group_label(htmlx_path: &Path, workspace_root: &Path) -> String {
     let norm = normalize_path_key(htmlx_path);
-    if norm.contains("/controls/src/standard/") {
+    if norm.contains("/crates/widgets/src/standard/") {
         return "Standard".to_string();
     }
-    if norm.contains("/controls/src/material3/") {
+    if norm.contains("/crates/widgets/src/material3/") {
         return "Material 3".to_string();
     }
-    if norm.contains("/controls/src/tailwind/") {
+    if norm.contains("/crates/widgets/src/tailwind/") {
         return "Tailwind".to_string();
     }
-    if norm.contains("/controls/src/liquid_glass/") {
+    if norm.contains("/crates/widgets/src/liquid_glass/") {
         return "Liquid Glass".to_string();
     }
     if norm.contains("/crates/charts/") {
@@ -347,11 +347,11 @@ pub(crate) fn derive_rust_import(
 ) -> Option<String> {
     let rs = rs_path?;
     let norm = normalize_path_key(rs);
-    if let Some(pos) = norm.find("/crates/controls/src/") {
-        let rel = norm.get(pos + "/crates/controls/src/".len()..)?;
+    if let Some(pos) = norm.find("/crates/widgets/src/") {
+        let rel = norm.get(pos + "/crates/widgets/src/".len()..)?;
         let no_ext = rel.strip_suffix(".rs")?;
         let mod_path = no_ext.replace('/', "::");
-        return Some(format!("krui_controls::{mod_path}::{struct_name}"));
+        return Some(format!("krui_widgets::{mod_path}::{struct_name}"));
     }
     let crate_root = rs
         .parent()
@@ -364,22 +364,22 @@ pub(crate) fn derive_rust_import(
     Some(format!("crate::{mod_path}::{struct_name}"))
 }
 
-/// Adapts `krui_controls::...` imports to `krui::controls::...` when the caller crate depends on `krui`.
+/// Adapts `krui_widgets::...` imports to `krui::widgets::...` when the caller crate depends on `krui`.
 pub(crate) fn adapt_rust_import_for_caller(
     import_path: &str,
     caller_rs: &Path,
     workspace_root: &Path,
     vbufs: &VirtualBufferMap,
 ) -> String {
-    if let Some(tail) = import_path.strip_prefix("krui_controls::")
+    if let Some(tail) = import_path.strip_prefix("krui_widgets::")
         && let Some(cr) = caller_rs
             .parent()
             .and_then(|d| find_enclosing_crate_root(d, workspace_root))
         && let Ok(toml) = read_with_virtual(&cr.join("Cargo.toml"), vbufs)
         && toml.contains("krui =")
-        && !toml.contains("krui-controls")
+        && !toml.contains("krui-widgets")
     {
-        return format!("krui::controls::{tail}");
+        return format!("krui::widgets::{tail}");
     }
     import_path.to_string()
 }

@@ -1,14 +1,14 @@
 #![cfg(test)]
 
-use krui_controls::themes::BuiltInTheme;
+use krui_widgets::themes::BuiltInTheme;
 #[cfg(feature = "theme-material3")]
-use krui_controls::themes::{
+use krui_widgets::themes::{
     CommonDefaultTheme, Material3Theme, SLOT_COMMON_THEME, SLOT_M3_DEDICATED,
 };
 #[cfg(feature = "theme-liquid-glass")]
-use krui_controls::themes::{LiquidGlassTheme, SLOT_LIQUID_GLASS_DEDICATED};
+use krui_widgets::themes::{LiquidGlassTheme, SLOT_LIQUID_GLASS_DEDICATED};
 #[cfg(feature = "theme-tailwind")]
-use krui_controls::themes::{SLOT_TAILWIND_DEDICATED, TailwindTheme};
+use krui_widgets::themes::{SLOT_TAILWIND_DEDICATED, TailwindTheme};
 #[cfg(any(
     feature = "theme-material3",
     feature = "theme-tailwind",

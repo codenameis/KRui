@@ -3,11 +3,11 @@
 
 #[cfg(feature = "web-dom")]
 mod web_dom_e2e {
-    use krui::controls::themes::{
+    use krui::web::{DomNodeId, MockDomBackend, WebDomTree, WebDomTreeBridge};
+    use krui::widgets::themes::{
         BuiltInTheme, SLOT_COMMON_THEME, SLOT_LIQUID_GLASS_DEDICATED, SLOT_M3_DEDICATED,
         SLOT_TAILWIND_DEDICATED,
     };
-    use krui::web::{DomNodeId, MockDomBackend, WebDomTree, WebDomTreeBridge};
     use krui_showcase::ShowcaseApp;
     use krui_showcase::ui::pages::main_page::MainPage;
     use std::sync::Arc;

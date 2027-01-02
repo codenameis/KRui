@@ -24,7 +24,7 @@ fn real_showcase_pages_mount_expand_controls_and_produce_paint_primitives() {
     for rel in [
         "apps/showcase/src/ui/pages/main_page.htmlx",
         "apps/showcase/src/ui/pages/common_page.htmlx",
-        "crates/controls/src/standard/button.htmlx",
+        "crates/widgets/src/standard/button.htmlx",
     ] {
         let path = root.join(rel);
         let mut session = StudioSession::start(
@@ -146,7 +146,7 @@ fn auto_theme_icon_svg_dark_mode_and_smart_seeding_work_for_controls_and_pages()
     let root = repo_root();
     let vbufs = VirtualBufferMap::new();
 
-    let digit_path = root.join("crates/controls/src/liquid_glass/digit_entry.htmlx");
+    let digit_path = root.join("crates/widgets/src/liquid_glass/digit_entry.htmlx");
     let mut digit = StudioSession::start(
         &digit_path,
         ArtboardPreset::Desktop1280x800,
@@ -176,7 +176,7 @@ fn auto_theme_icon_svg_dark_mode_and_smart_seeding_work_for_controls_and_pages()
         "synthetic stage wrapper must stay hidden from visual tree"
     );
 
-    let split_path = root.join("crates/controls/src/material3/split_button.htmlx");
+    let split_path = root.join("crates/widgets/src/material3/split_button.htmlx");
     let mut split = StudioSession::start(
         &split_path,
         ArtboardPreset::Desktop1280x800,
@@ -192,7 +192,7 @@ fn auto_theme_icon_svg_dark_mode_and_smart_seeding_work_for_controls_and_pages()
     split.set_color_scheme(krui_style::ColorSchemePreference::Dark);
     assert!(split.stage_root().is_some());
 
-    let snack_path = root.join("crates/controls/src/material3/snackbar.htmlx");
+    let snack_path = root.join("crates/widgets/src/material3/snackbar.htmlx");
     let mut snack = StudioSession::start(
         &snack_path,
         ArtboardPreset::Desktop1280x800,
@@ -215,7 +215,7 @@ fn auto_theme_icon_svg_dark_mode_and_smart_seeding_work_for_controls_and_pages()
     );
     assert!(!snack_scene.primitives.is_empty());
 
-    let stat_path = root.join("crates/controls/src/tailwind/stat_card.htmlx");
+    let stat_path = root.join("crates/widgets/src/tailwind/stat_card.htmlx");
     let mut stat = StudioSession::start(
         &stat_path,
         ArtboardPreset::Desktop1280x800,
@@ -248,7 +248,7 @@ fn auto_theme_icon_svg_dark_mode_and_smart_seeding_work_for_controls_and_pages()
         "main_page should inherit Material3Expressive from child common_page"
     );
 
-    let icon_path = root.join("crates/controls/src/standard/icon.htmlx");
+    let icon_path = root.join("crates/widgets/src/standard/icon.htmlx");
     let mut icon = StudioSession::start(
         &icon_path,
         ArtboardPreset::Desktop1280x800,
@@ -679,7 +679,7 @@ fn select_node_rect(
 fn component_workbench_fit_matrix_context_and_usage_snippet() -> Result<(), String> {
     let root = repo_root();
     let vbufs = VirtualBufferMap::new();
-    let btn_path = root.join("crates/controls/src/standard/button.htmlx");
+    let btn_path = root.join("crates/widgets/src/standard/button.htmlx");
     let mut session = StudioSession::start(
         &btn_path,
         ArtboardPreset::Desktop1280x800,

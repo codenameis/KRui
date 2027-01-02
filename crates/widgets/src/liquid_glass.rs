@@ -1,4 +1,4 @@
-//! Liquid Glass dedicated controls (`feature = "theme-liquid-glass"`).
+//! Liquid Glass dedicated widgets (`feature = "theme-liquid-glass"`).
 
 pub mod color_well;
 pub mod digit_entry;

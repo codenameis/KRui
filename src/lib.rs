@@ -73,8 +73,6 @@ pub use tokio_spawner::TokioTaskSpawner;
 
 #[cfg(feature = "charts")]
 pub use krui_charts as charts;
-#[cfg(feature = "controls")]
-pub use krui_controls as controls;
 pub use krui_style::LayoutRect;
 #[cfg(feature = "native")]
 pub use krui_ui_reactive::{
@@ -96,6 +94,8 @@ pub use krui_ui_types::{
     UiWaker, WheelEvent, WheelHandler, apply_color_alpha, prevent_default_key,
     prevent_default_wheel,
 };
+#[cfg(feature = "widgets")]
+pub use krui_widgets as widgets;
 
 #[cfg(feature = "native")]
 pub use krui_scene::{

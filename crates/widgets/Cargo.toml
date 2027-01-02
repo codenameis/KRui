@@ -1,10 +1,10 @@
 [package]
-name = "krui-controls"
+name = "krui-widgets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Reusable Sans-IO .htmlx standard controls and 3 normalized pure-CSS built-in themes for KRui"
+description = "Reusable Sans-IO .htmlx standard widgets and 3 normalized pure-CSS built-in themes for KRui"
 
 [features]
 default = ["theme-material3", "theme-tailwind", "theme-liquid-glass"]

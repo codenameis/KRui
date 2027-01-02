@@ -460,7 +460,7 @@ fn state_dot_chain_fixes_contract_union_and_catalog_work() {
 }
 
 #[test]
-fn multiline_use_import_quick_fix_and_krui_controls_rewrite_work() {
+fn multiline_use_import_quick_fix_and_krui_widgets_rewrite_work() {
     let dir = temp_fixture_dir("multiline_use_fix");
     let src_dir = dir.join("src");
     fs::create_dir_all(&src_dir).expect("mkdir src");
@@ -469,15 +469,15 @@ fn multiline_use_import_quick_fix_and_krui_controls_rewrite_work() {
         "[package]\nname = \"demo\"\n[dependencies]\nkrui = { path = \"..\" }\n",
     )
     .expect("write Cargo.toml");
-    let controls_dir = dir.join("crates/controls/src/standard");
-    fs::create_dir_all(&controls_dir).expect("mkdir controls");
+    let widgets_dir = dir.join("crates/widgets/src/standard");
+    fs::create_dir_all(&widgets_dir).expect("mkdir widgets");
     fs::write(
-        controls_dir.join("button.rs"),
+        widgets_dir.join("button.rs"),
         "use ui::{Prop, Widget};\n#[derive(Widget)]\npub struct UiButton {\n    label: Prop<&'static str>,\n}\n",
     )
     .expect("write button.rs");
     fs::write(
-        controls_dir.join("button.htmlx"),
+        widgets_dir.join("button.htmlx"),
         "<button type=\"button\">{label}</button>",
     )
     .expect("write button.htmlx");
@@ -508,8 +508,63 @@ fn multiline_use_import_quick_fix_and_krui_controls_rewrite_work() {
     );
     assert!(
         edit.new_text
-            .contains("krui::controls::standard::button::UiButton"),
-        "expected krui::controls:: rewrite for crate depending on krui, got {:?}",
+            .contains("krui::widgets::standard::button::UiButton"),
+        "expected krui::widgets:: rewrite for crate depending on krui, got {:?}",
         edit.new_text
     );
+}
+
+#[test]
+fn use_path_resolution_anchors_krui_widgets_and_preserves_crate_widgets() {
+    let dir = temp_fixture_dir("widgets_use_anchor");
+    let local_btn = dir.join("src/widgets/standard/button.htmlx");
+    let builtin_btn = dir.join("crates/widgets/src/standard/button.htmlx");
+    fs::create_dir_all(local_btn.parent().expect("local parent")).expect("mkdir local");
+    fs::create_dir_all(builtin_btn.parent().expect("builtin parent")).expect("mkdir builtin");
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").expect("write Cargo.toml");
+    fs::write(&local_btn, "<button>local</button>").expect("write local");
+    fs::write(&builtin_btn, "<button>builtin</button>").expect("write builtin");
+    let page_rs = dir.join("src/page.rs");
+    let page_htmlx = dir.join("src/page.htmlx");
+    let vbufs = VirtualBufferMap::new();
+
+    let cases = [
+        (
+            "use crate::widgets::standard::button::CustomButton;\n",
+            "<div><custom-button /></div>",
+            "custom-button",
+            &local_btn,
+        ),
+        (
+            "use krui_widgets::standard::button::UiButton;\n",
+            "<div><ui-button /></div>",
+            "ui-button",
+            &builtin_btn,
+        ),
+        (
+            "use krui::widgets::standard::button::UiButton;\n",
+            "<div><ui-button /></div>",
+            "ui-button",
+            &builtin_btn,
+        ),
+    ];
+    for (rs_src, htmlx_src, tag, expected) in cases {
+        fs::write(&page_rs, rs_src).expect("write page.rs");
+        fs::write(&page_htmlx, htmlx_src).expect("write page.htmlx");
+        let mut cache = WorkspaceIntelCache::new();
+        let def = definition_at(
+            &page_htmlx,
+            htmlx_src,
+            find_pos(htmlx_src, tag),
+            &dir,
+            &vbufs,
+            &mut cache,
+        )
+        .unwrap_or_else(|| panic!("expected definition for `{tag}` with `{rs_src}`"));
+        assert_eq!(
+            normalize_path_key(&def.file_path),
+            normalize_path_key(expected),
+            "wrong target for `{rs_src}`"
+        );
+    }
 }

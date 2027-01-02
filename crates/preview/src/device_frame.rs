@@ -1,6 +1,6 @@
 //! Device bezel presets, theme choices, and debug overlay flags for live preview.
 
-use krui_controls::themes::BuiltInTheme;
+use krui_widgets::themes::BuiltInTheme;
 
 /// Device frame bezel preset for mobile and embedded layout preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

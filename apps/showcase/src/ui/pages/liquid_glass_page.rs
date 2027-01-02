@@ -1,8 +1,8 @@
-use krui::controls::liquid_glass::{
+use krui::widgets::liquid_glass::{
     LgColorWell, LgDigitEntry, LgDisclosure, LgGauge, LgOutlineTree, LgPageControl, LgPopover,
     LgRating, LgSearchField, LgSlider, LgStepper,
 };
-use krui::controls::themes::LiquidGlassTheme;
+use krui::widgets::themes::LiquidGlassTheme;
 use ui::{StylesheetSlot, View};
 
 #[derive(Clone, Debug)]

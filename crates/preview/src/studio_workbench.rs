@@ -11,9 +11,9 @@ use crate::panel_wire::PreviewDiagnostic;
 use crate::workspace_index::{
     VirtualBufferMap, find_enclosing_crate_root, normalize_path_key, read_with_virtual,
 };
-use krui_controls::themes::BuiltInTheme;
 use krui_core::ViewTree;
 use krui_ui_types::NodeId;
+use krui_widgets::themes::BuiltInTheme;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;

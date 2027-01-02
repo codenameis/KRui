@@ -1,7 +1,7 @@
 #![cfg(feature = "desktop")]
 //! End-to-end desktop tests for unified Page 5 (2D/Pivot/3D Charts), theme sync, and Page 6 City Viewer.
 
-use krui::controls::themes::BuiltInTheme;
+use krui::widgets::themes::BuiltInTheme;
 use krui::{
     ColorScheme, DrawPrimitive, FrameCommit, HostInputEvent, HostedApp, LayoutRect, Mods,
     NativeApp, PointerButton, Size, Timestamp,

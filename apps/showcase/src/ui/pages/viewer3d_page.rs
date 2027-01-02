@@ -8,7 +8,7 @@ use crate::city_mesh::{
 use crate::city_shader::rasterize_city_cpu;
 use crate::{ActiveShowcaseTheme, ShowcaseRuntimeFlags, showcase_theme_to_index};
 use krui::charts::ChartCanvasWidget;
-use krui::controls::themes::{BuiltInTheme, SLOT_COMMON_THEME};
+use krui::widgets::themes::{BuiltInTheme, SLOT_COMMON_THEME};
 use krui::{
     CanvasDraw, CanvasRedrawMode, ColorScheme, DecodedImage, ExternalTextureId, PointerEvent,
     Scope, Signal, WheelEvent,

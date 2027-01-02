@@ -1,4 +1,4 @@
-//! Pluggable, Sans-IO SVG icon pack registry shared uniformly across all KRui controls and themes.
+//! Pluggable, Sans-IO SVG icon pack registry shared uniformly across all KRui widgets and themes.
 //!
 //! Default icons embed Apache-2.0 Google Material Symbols outlined paths (`viewBox="0 -960 960 960"`).
 //! Applications can switch globally to [`StrokeIconPack`], an in-memory [`CustomSvgIconPack`], or a

@@ -22,10 +22,10 @@ use crate::eval_state::{
 };
 use crate::panel_wire::PreviewDiagnostic;
 use crate::workspace_index::{SiblingRsMeta, VirtualBufferMap, normalize_path_key};
-use krui_controls::themes::BuiltInTheme;
 use krui_core::ViewTree;
 use krui_htmlx_parser::{ComponentIr, ElementIr, Expr, SourceSpan, TemplateNode};
 use krui_ui_types::NodeId;
+use krui_widgets::themes::BuiltInTheme;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};

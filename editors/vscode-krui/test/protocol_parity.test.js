@@ -556,7 +556,7 @@ test("definition_provider resolves kebab-case .htmlx components and @event handl
 
   const btnDef = resolveCustomTagDefinition(commonPage, "ui-button", repoRoot);
   assert.ok(btnDef);
-  assert.ok(btnDef.file.endsWith(path.join("crates", "controls", "src", "standard", "button.htmlx")));
+  assert.ok(btnDef.file.endsWith(path.join("crates", "widgets", "src", "standard", "button.htmlx")));
 
   const pageDef = resolveCustomTagDefinition(mainPage, "common-page", repoRoot);
   assert.ok(pageDef);
@@ -568,6 +568,30 @@ test("definition_provider resolves kebab-case .htmlx components and @event handl
   assert.ok(handlerDef);
   assert.ok(handlerDef.file.endsWith("common_page.rs"));
   assert.ok(handlerDef.line > 10);
+
+  const localBtn = path.join(repoRoot, "apps", "demo", "src", "widgets", "standard", "button.htmlx");
+  const builtinBtn = path.join(repoRoot, "crates", "widgets", "src", "standard", "button.htmlx");
+  const mkReader = (rsContent) => (p) => {
+    const n = p.replace(/\\/g, "/");
+    if (n.endsWith("/apps/demo/Cargo.toml")) return '[package]\nname = "demo"\n';
+    if (n.endsWith("/apps/demo/src/page.rs")) return rsContent;
+    if (n.endsWith("/apps/demo/src/widgets/standard/button.htmlx")) return "<button>local</button>";
+    if (n.endsWith("/crates/widgets/src/standard/button.htmlx")) return "<button>builtin</button>";
+    return null;
+  };
+  const demoPage = path.join(repoRoot, "apps", "demo", "src", "page.htmlx");
+  assert.strictEqual(
+    resolveCustomTagDefinition(demoPage, "custom-button", repoRoot, mkReader("use crate::widgets::standard::button::CustomButton;\n")).file,
+    localBtn
+  );
+  assert.strictEqual(
+    resolveCustomTagDefinition(demoPage, "ui-button", repoRoot, mkReader("use krui_widgets::standard::button::UiButton;\n")).file,
+    builtinBtn
+  );
+  assert.strictEqual(
+    resolveCustomTagDefinition(demoPage, "ui-button", repoRoot, mkReader("use krui::widgets::standard::button::UiButton;\n")).file,
+    builtinBtn
+  );
 });
 
 test("createSourceHighlighter skips setDecorations on closed editors and studio JSON exposes callSite fields", async () => {

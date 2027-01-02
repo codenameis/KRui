@@ -12,11 +12,11 @@ workspace = true
 [features]
 default = ["desktop", "gpu-vulkan"]
 charts = ["dep:krui-charts", "dep:krui-signals"]
-controls = ["dep:krui-controls"]
-theme-material3 = ["controls", "krui-controls/theme-material3"]
-theme-tailwind = ["controls", "krui-controls/theme-tailwind"]
-theme-liquid-glass = ["controls", "krui-controls/theme-liquid-glass"]
-controls-all-themes = ["theme-material3", "theme-tailwind", "theme-liquid-glass"]
+widgets = ["dep:krui-widgets"]
+theme-material3 = ["widgets", "krui-widgets/theme-material3"]
+theme-tailwind = ["widgets", "krui-widgets/theme-tailwind"]
+theme-liquid-glass = ["widgets", "krui-widgets/theme-liquid-glass"]
+widgets-all-themes = ["theme-material3", "theme-tailwind", "theme-liquid-glass"]
 image-decode = ["krui-ui-types/image-decode", "krui-native?/image-decode", "krui-winit?/image-decode"]
 gpu-dx12 = ["krui-winit?/gpu-dx12"]
 gpu-vulkan = ["krui-winit?/gpu-vulkan"]
@@ -38,7 +38,7 @@ krui-ui-reactive = { workspace = true, optional = true }
 krui-ui-types = { workspace = true }
 krui-assets = { workspace = true, optional = true }
 krui-charts = { workspace = true, optional = true }
-krui-controls = { workspace = true, optional = true }
+krui-widgets = { workspace = true, optional = true }
 krui-web = { workspace = true, optional = true }
 krui-winit = { workspace = true, optional = true }
 krui-signals = { workspace = true, optional = true }
@@ -66,7 +66,7 @@ members = [
     "crates/ui",
     "crates/ui-macros",
     "crates/charts",
-    "crates/controls",
+    "crates/widgets",
     "crates/css-engine",
     "crates/text",
     "crates/a11y",
@@ -115,7 +115,7 @@ ui-macros = { path = "crates/ui-macros" }
 krui-htmlx-parser = { path = "crates/htmlx-parser" }
 krui-preview = { path = "crates/preview" }
 krui-charts = { path = "crates/charts" }
-krui-controls = { path = "crates/controls", default-features = false }
+krui-widgets = { path = "crates/widgets", default-features = false }
 krui = { path = ".", default-features = false }
 
 # External pinned dependencies (Section 6: minimal, auditable, pure-Rust preferred)

@@ -13,7 +13,7 @@
     <span class="ui-callout-text">{callout_text}</span>
     <div class="ui-inline-tokens">
       <span>Run </span>
-      <code class="ui-code">krui::controls::themes</code>
+      <code class="ui-code">krui::widgets::themes</code>
       <span> or press </span>
       <kbd class="ui-kbd">⌘K</kbd>
       <kbd class="ui-kbd">Esc</kbd>

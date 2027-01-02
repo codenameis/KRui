@@ -9,8 +9,8 @@ use crate::workspace_index::{
     find_enclosing_crate_root, normalize_path_key, parse_sibling_rs_meta, read_with_virtual,
     resolve_component_files, resolve_component_template,
 };
-use krui_controls::themes::BuiltInTheme;
 use krui_htmlx_parser::{is_valid_custom_tag, kebab_to_snake, parse_htmlx_standalone};
+use krui_widgets::themes::BuiltInTheme;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -251,10 +251,10 @@ fn scan_workspace_components(
     vbufs: &VirtualBufferMap,
     out: &mut BTreeMap<String, ComponentCatalogEntry>,
 ) {
-    let controls_root = workspace_root.join("crates/controls/src");
+    let widgets_root = workspace_root.join("crates/widgets/src");
     let mut files = Vec::new();
     for group in CONTROL_GROUPS {
-        collect_htmlx_files(&controls_root.join(group), 0, &mut files);
+        collect_htmlx_files(&widgets_root.join(group), 0, &mut files);
     }
     if let Some(cr) = crate_root {
         collect_htmlx_files(&cr.join("src"), 0, &mut files);
@@ -375,7 +375,7 @@ fn build_css_symbol_index(
     if let Some(theme) = active_theme {
         index.has_sources = true;
         extract_css_symbols(theme.css(), &mut index);
-    } else if workspace_root.join("crates/controls/Cargo.toml").is_file() {
+    } else if workspace_root.join("crates/widgets/Cargo.toml").is_file() {
         let union = theme_union_cache.get_or_insert_with(|| {
             let mut u = CssSymbolIndex {
                 has_sources: true,

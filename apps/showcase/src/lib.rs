@@ -29,7 +29,7 @@ pub mod gpu3d_hook;
 pub mod ui;
 
 use ::ui::{DefaultStylesheet, Provide, Use};
-use krui::controls::themes::{BuiltInTheme, SLOT_COMMON_THEME};
+use krui::widgets::themes::{BuiltInTheme, SLOT_COMMON_THEME};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};

@@ -68,7 +68,7 @@ mod tests {
         });
         assert_eq!(
             mounted_slots,
-            vec![krui::controls::SLOT_COMMON_THEME],
+            vec![krui::widgets::SLOT_COMMON_THEME],
             "initial mount must activate only the common theme slot"
         );
 

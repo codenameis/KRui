@@ -127,12 +127,13 @@ function resolveFromUsePath(importPath, docPath, workspaceRoot, readFileFn) {
   if (segs.length < 2) return null;
   const modName = segs[segs.length - 2];
   const structName = segs[segs.length - 1];
-  const ctrlIdx = segs.indexOf("controls");
-  if (ctrlIdx >= 0 && segs[ctrlIdx + 1] && workspaceRoot) {
-    const group = segs[ctrlIdx + 1];
+  const group = segs[0] === "krui_widgets" && segs.length >= 3 ? segs[1]
+    : segs[0] === "krui" && segs[1] === "widgets" && segs.length >= 4 ? segs[2]
+    : null;
+  if (group && workspaceRoot) {
     const stripped = stripControlPrefix(kebabToSnake(structName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()));
     for (const stem of [modName, stripped]) {
-      const cand = path.join(workspaceRoot, "crates", "controls", "src", group, `${stem}.htmlx`);
+      const cand = path.join(workspaceRoot, "crates", "widgets", "src", group, `${stem}.htmlx`);
       if (typeof readFileFn(cand) === "string") return { file: cand, line: 0, character: 0 };
     }
   }
@@ -184,7 +185,7 @@ function resolveCustomTagDefinition(docPath, tagName, workspaceRoot, readFileFn 
     const stripped = stripControlPrefix(snake);
     for (const group of ["standard", "material3", "tailwind", "liquid_glass"]) {
       for (const stem of [stripped, snake]) {
-        const cand = path.join(workspaceRoot, "crates", "controls", "src", group, `${stem}.htmlx`);
+        const cand = path.join(workspaceRoot, "crates", "widgets", "src", group, `${stem}.htmlx`);
         if (typeof readFileFn(cand) === "string") return { file: cand, line: 0, character: 0 };
       }
     }

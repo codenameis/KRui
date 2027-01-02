@@ -1,8 +1,8 @@
-use krui::controls::material3::{
+use krui::widgets::material3::{
     M3Carousel, M3ChipGroup, M3FabMenu, M3MorphLoader, M3NavRail, M3Snackbar, M3SplitButton,
     M3Toolbar,
 };
-use krui::controls::themes::Material3Theme;
+use krui::widgets::themes::Material3Theme;
 use ui::{StylesheetSlot, View};
 
 #[derive(Clone, Debug, Default)]

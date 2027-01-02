@@ -320,7 +320,7 @@ fn check_component(comp: &ComponentIr, ctx: &mut CheckCtx<'_>) {
                 comp.kebab_tag
             ),
             None => format!(
-                "custom component `<{}>` could not be resolved in this crate or `krui-controls`",
+                "custom component `<{}>` could not be resolved in this crate or `krui-widgets`",
                 comp.kebab_tag
             ),
         };

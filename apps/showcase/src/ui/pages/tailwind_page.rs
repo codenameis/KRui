@@ -1,8 +1,8 @@
-use krui::controls::tailwind::{
+use krui::widgets::tailwind::{
     CommandEntry, TableRow, TwActivityFeed, TwAvatarStack, TwBreadcrumbs, TwCommandPalette,
     TwDataTable, TwEmptyState, TwPagination, TwStatCard, TwWizardSteps,
 };
-use krui::controls::themes::TailwindTheme;
+use krui::widgets::themes::TailwindTheme;
 use ui::{StylesheetSlot, View};
 
 #[derive(View)]
@@ -151,7 +151,7 @@ fn default_rows() -> Vec<TableRow> {
         },
         TableRow {
             id: 3,
-            name: "krui-controls".into(),
+            name: "krui-widgets".into(),
             role: "Widgets".into(),
             status: "Ready".into(),
             latency: "0.3 ms".into(),

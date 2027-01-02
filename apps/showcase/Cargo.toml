@@ -24,10 +24,10 @@ required-features = ["web-dom"]
 [features]
 default = ["desktop"]
 charts = ["krui/charts"]
-desktop-runtime = ["krui/desktop-gpu", "krui/controls-all-themes", "charts"]
+desktop-runtime = ["krui/desktop-gpu", "krui/widgets-all-themes", "charts"]
 desktop = ["desktop-runtime", "krui/desktop", "krui/gpu-vulkan"]
 desktop-slim = ["desktop-runtime", "krui/gpu-dx12"]
-web-dom = ["krui/web-dom", "krui/controls-all-themes"]
+web-dom = ["krui/web-dom", "krui/widgets-all-themes"]
 
 [dependencies]
 ui = { workspace = true, default-features = false }

@@ -13,7 +13,7 @@ use krui::charts::{
     AggFn, CameraPreset3d, Chart3dController, ChartCanvasWidget, ChartController, ColorMap3d,
     MinimapMode, NormalizeMode, PivotChartController, PivotChartView,
 };
-use krui::controls::themes::{BuiltInTheme, SLOT_COMMON_THEME};
+use krui::widgets::themes::{BuiltInTheme, SLOT_COMMON_THEME};
 use krui::{
     CanvasDraw, CanvasRedrawMode, ColorScheme, ExternalTextureId, PointerEvent, Scope, WheelEvent,
 };

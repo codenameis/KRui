@@ -283,7 +283,7 @@ fn showcase_and_ui_forbid_hardcoded_color_rgb_theme_overrides() {
     let mut files = Vec::new();
     collect_rs_files(&root.join("apps/showcase/src"), &mut files);
     collect_rs_files(&root.join("crates/ui/src"), &mut files);
-    collect_rs_files(&root.join("crates/controls/src"), &mut files);
+    collect_rs_files(&root.join("crates/widgets/src"), &mut files);
     assert!(!files.is_empty(), "expected source files to inspect");
 
     let mut violations = Vec::new();
@@ -456,7 +456,7 @@ impl BranchSniffScan<'_> {
 #[test]
 fn tier_a_runtime_crates_forbid_hardcoded_theme_or_test_sniffing_branches() {
     let root = krui_integration_tests::workspace_root();
-    let excluded = ["integration-tests", "bench", "controls", "preview", "cli"];
+    let excluded = ["integration-tests", "bench", "widgets", "preview", "cli"];
     let mut dirs = Vec::new();
     for entry in fs::read_dir(root.join("crates"))
         .expect("read crates dir")

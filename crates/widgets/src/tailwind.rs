@@ -1,4 +1,4 @@
-//! Tailwind CSS dedicated controls (`feature = "theme-tailwind"`).
+//! Tailwind CSS dedicated widgets (`feature = "theme-tailwind"`).
 
 pub mod activity_feed;
 pub mod avatar_stack;

@@ -142,7 +142,7 @@
         <div class="ui-tab-panel">
           <template if={tab_idx == 0}><span>Overview panel — shared semantic DOM tree across all 3 themes.</span></template>
           <template else-if={tab_idx == 1}><span>Specs panel — zero diagnostic declarations in krui-css-engine.</span></template>
-          <template else><span>Usage panel — import krui::controls::standard directly.</span></template>
+          <template else><span>Usage panel — import krui::widgets::standard directly.</span></template>
         </div>
         <div class="ui-sidebar-demo">
           <ui-nav-sidebar expanded={chrome.sidebar_expanded} active={sidebar_idx} @toggle={on_toggle_sidebar} />

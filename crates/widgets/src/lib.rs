@@ -1,4 +1,4 @@
-//! Reusable Sans-IO `.htmlx` standard controls and 3 normalized pure-CSS built-in themes.
+//! Reusable Sans-IO `.htmlx` standard widgets and 3 normalized pure-CSS built-in themes.
 //!
 //! All widgets ship zero sibling `.css` files and emit semantic classes (`.ui-*`, `.m3e-*`,
 //! `.tw-*`, `.lg-*`) styled exclusively by the active managed stylesheet slot from [`themes`].
