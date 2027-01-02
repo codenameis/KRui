@@ -50,8 +50,8 @@
   --tw-surface: #18181b;
   --tw-muted: #27272a;
   --tw-subtle: #1e293b;
-  --tw-border: #27272a;
-  --tw-border-strong: #3f3f46;
+  --tw-border: #3f3f46;
+  --tw-border-strong: #52525b;
   --tw-ink: #fafafa;
   --tw-ink-2: #d4d4d8;
   --tw-ink-3: #a1a1aa;
@@ -594,7 +594,7 @@
   width: 18px;
   height: 18px;
   border-radius: 999px;
-  background-color: #ffffff;
+  background-color: var(--tw-surface);
   box-shadow: var(--tw-shadow-xs);
 }
 
@@ -629,7 +629,7 @@
   border-radius: 4px;
   border: 1px solid var(--tw-border-strong);
   background-color: var(--tw-surface);
-  color: #ffffff;
+  color: var(--tw-accent-fg);
   font-size: 11px;
   font-weight: 700;
 }
@@ -1432,8 +1432,8 @@
   font-size: 11px;
   font-weight: 700;
 }
-.tw-step.is-done .tw-step-num { background-color: var(--tw-emerald); border-color: var(--tw-emerald); color: #ffffff; }
-.tw-step.is-current .tw-step-num { background-color: var(--tw-accent); border-color: var(--tw-accent); color: #ffffff; }
+.tw-step.is-done .tw-step-num { background-color: var(--tw-emerald); border-color: var(--tw-emerald); color: var(--tw-accent-fg); }
+.tw-step.is-current .tw-step-num { background-color: var(--tw-accent); border-color: var(--tw-accent); color: var(--tw-accent-fg); }
 .tw-step.is-current { color: var(--tw-ink); font-weight: 700; }
 .tw-step-label { font-size: 12px; }
 .tw-step-line { flex-grow: 1; height: 2px; background-color: var(--tw-border); }
@@ -1525,7 +1525,7 @@
   width: 40px;
   height: 40px;
   border-radius: 999px;
-  color: #ffffff;
+  color: var(--tw-accent-fg);
   font-size: 12px;
   font-weight: 700;
   border: 2px solid var(--tw-avatar-ring);

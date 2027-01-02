@@ -23,6 +23,11 @@ archgate-scan:
 arch-gate:
     cargo test -p krui-integration-tests --test architecture_dependency_gate --test change_locality_gate --test wasm_footprint_gate
 
+# Rebuild krui-cli and sync editors/vscode-krui into installed local VS Code extensions
+vscode-sync:
+    cargo build -p krui-cli
+    node editors/vscode-krui/scripts/sync_installed_extension.js
+
 # Run on feature completion (nextest skips doctests, so run --doc explicitly)
 [unix]
 verify: fast arch-gate

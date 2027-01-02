@@ -275,6 +275,67 @@ fn material3_button_press_morphs_smoothly_without_stray_borders_and_themes_suppo
 }
 
 #[test]
+fn liquid_glass_light_and_dark_flip_stage_text_and_border_colors() {
+    let mut tree = ViewTree::new();
+    let shell = tree.create_element_node(None, "div", None, None, ElementRoleFlags::NONE);
+    tree.set_element_classes(shell, &["krui-shell"]);
+    let stage = tree.create_element_node(Some(shell), "div", None, None, ElementRoleFlags::NONE);
+    tree.set_element_classes(stage, &["lg-stage-bg"]);
+    let btn = tree.create_element_node(Some(stage), "button", None, None, ElementRoleFlags::BUTTON);
+    tree.set_element_classes(btn, &["ui-btn"]);
+    let input = tree.create_element_node(Some(stage), "input", None, None, ElementRoleFlags::INPUT);
+    tree.set_element_classes(input, &["ui-input"]);
+
+    assert!(tree.set_managed_stylesheet(SLOT_COMMON_THEME, BuiltInTheme::LiquidGlass.css()));
+    drop(tree.build_paint_scene(800, 400));
+    let lg_light_input = tree.node_computed_style(input).expect("lg input light");
+    let lg_light_btn = tree.node_computed_style(btn).expect("lg btn light");
+    let lg_light_stage = tree.node_computed_style(stage).expect("lg stage light");
+    assert!(
+        lg_light_input.paint.text_color.r < 64 && lg_light_input.paint.text_color.b < 64,
+        "Liquid Glass light input text must be dark, got {:?}",
+        lg_light_input.paint.text_color
+    );
+    assert!(
+        lg_light_input.paint.border_color.r < 64 && lg_light_input.paint.border_color.a >= 40,
+        "Liquid Glass light input border must be crisp dark edge, got {:?}",
+        lg_light_input.paint.border_color
+    );
+
+    tree.set_element_classes(shell, &["krui-shell", "krui-theme-dark"]);
+    drop(tree.build_paint_scene(800, 400));
+    let lg_dark_input = tree.node_computed_style(input).expect("lg input dark");
+    let lg_dark_btn = tree.node_computed_style(btn).expect("lg btn dark");
+    let lg_dark_stage = tree.node_computed_style(stage).expect("lg stage dark");
+    assert!(
+        lg_dark_input.paint.text_color.r > 200 && lg_dark_input.paint.text_color.b > 200,
+        "Liquid Glass dark input text must be light, got {:?}",
+        lg_dark_input.paint.text_color
+    );
+    assert!(
+        lg_dark_input.paint.border_color.r > 200 && lg_dark_input.paint.border_color.a >= 80,
+        "Liquid Glass dark input border must be luminous light edge, got {:?}",
+        lg_dark_input.paint.border_color
+    );
+    assert_ne!(
+        lg_light_input.paint.text_color, lg_dark_input.paint.text_color,
+        "Liquid Glass dark mode must flip input text color"
+    );
+    assert_ne!(
+        lg_light_input.paint.border_color, lg_dark_input.paint.border_color,
+        "Liquid Glass dark mode must flip input border color"
+    );
+    assert_ne!(
+        lg_light_btn.paint.border_color, lg_dark_btn.paint.border_color,
+        "Liquid Glass dark mode must flip button border color"
+    );
+    assert_ne!(
+        lg_light_stage.paint.text_color, lg_dark_stage.paint.text_color,
+        "Liquid Glass dark mode must flip stage foreground color"
+    );
+}
+
+#[test]
 fn unstyled_document_renders_dark_text_on_white_background() {
     let mut tree = ViewTree::new();
     let main = tree.create_element_node(None, "main", None, None, ElementRoleFlags::NONE);

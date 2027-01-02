@@ -5,14 +5,15 @@ mod loader;
 mod styles;
 use loader::{CachedTemplate, ComponentLoadCtx, load_cached_component, seed_missing_defaults};
 pub(crate) use loader::{RootMountInputs, load_root_inputs, markup_is_unchanged};
+pub use styles::preview_stage_base_css;
 pub(crate) use styles::{
-    StyleCollectCtx, collect_stylesheets_only, discover_crate_styles,
-    preview_stage_classes as styles_classes_for_wb,
+    SchemeState, StyleCollectCtx, apply_effective_scheme_to_tree, collect_stylesheets_only,
+    discover_crate_styles, preview_stage_classes as styles_classes_for_wb,
+    sync_stage_background_classes,
 };
 use styles::{
     build_stage_wrapper, finalize_markup_hash, finalize_stage_root, finalize_stylesheets,
-    needs_standalone_stage, preview_stage_classes_fit, record_markup_hash, resolve_auto_theme,
-    static_html_tag,
+    needs_standalone_stage, record_markup_hash, resolve_auto_theme, static_html_tag,
 };
 
 use crate::component_contract::ComponentContract;
@@ -222,17 +223,11 @@ pub fn compile_and_mount(
     let stage_root = finalize_stage_root(
         &mut stage_tree,
         stage_wrapper,
+        standalone_stage.then_some(mount_parent).flatten(),
         root_node_id,
         resolved_theme,
         opts.dark_mode,
     );
-    if standalone_stage
-        && let Some(sid) = mount_parent
-        && resolved_theme != Some(BuiltInTheme::LiquidGlass)
-    {
-        let cls = preview_stage_classes_fit(resolved_theme, opts.dark_mode);
-        stage_tree.set_element_classes(sid, &cls);
-    }
 
     let style_ctx = StyleCollectCtx {
         target_htmlx: &root_htmlx_path,

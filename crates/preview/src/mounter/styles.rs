@@ -1,6 +1,7 @@
 //! Stylesheet discovery, 5-stage theme detection, cascade assembly, standalone stage CSS,
 //! markup hashing, and static HTML5 tag table helpers for `mounter`.
 
+use crate::device_frame::CanvasBackground;
 use crate::panel_wire::PreviewDiagnostic;
 use crate::workspace_index::{
     VirtualBufferMap, discover_shell_css_paths, extract_include_str_css_paths,
@@ -9,6 +10,7 @@ use crate::workspace_index::{
 use krui_core::ViewTree;
 use krui_css_engine::css_scope::scope_component_css;
 use krui_htmlx_parser::{ElementIr, TemplateNode};
+use krui_style::{ColorScheme, ColorSchemePreference};
 use krui_ui_types::NodeId;
 use krui_widgets::themes::BuiltInTheme;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -23,142 +25,13 @@ const FULL_PAGE_SHELL_CLASSES: &[&str] = &[
     "lg-stage-bg",
 ];
 
-const PREVIEW_STAGE_BASE_CSS: &str = r#"
-.krui-preview-stage {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-  width: 100%;
-  min-height: 100%;
-  padding: 32px;
-  box-sizing: border-box;
-  font-family: "Roboto", "Inter", "Segoe UI", "Noto Sans KR", "Malgun Gothic", sans-serif;
+const PREVIEW_STAGE_BASE_CSS: &str = include_str!("preview_stage.css");
+
+/// Returns the standalone preview stage stylesheet for diagnostics/testing.
+#[must_use]
+pub fn preview_stage_base_css() -> &'static str {
+    PREVIEW_STAGE_BASE_CSS
 }
-.krui-preview-stage-m3 {
-  background-color: var(--surface, #fdf8fd);
-  color: var(--on-surface, #1d1b20);
-}
-.krui-preview-stage-tw {
-  background-color: var(--tw-bg, #fafafa);
-  color: var(--tw-ink, #09090b);
-}
-.krui-preview-stage-none {
-  background-color: #ffffff;
-  color: #111827;
-}
-.krui-preview-stage-none.krui-theme-dark {
-  background-color: #0f172a;
-  color: #f8fafc;
-}
-.krui-preview-stage-lg-inner {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-  width: 100%;
-  min-height: 100%;
-  padding: 32px;
-  box-sizing: border-box;
-}
-.krui-preview-slot-placeholder {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px dashed rgba(128, 128, 128, 0.5);
-  color: rgba(128, 128, 128, 0.85);
-  font-size: 11px;
-}
-.krui-preview-stage-fit {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 100%;
-  padding: 32px;
-  box-sizing: border-box;
-}
-.krui-preview-stage-fit > * {
-  flex-shrink: 0;
-}
-.krui-wb-split {
-  display: flex;
-  flex-direction: row;
-  width: 100%;
-  min-height: 100%;
-}
-.krui-wb-split > .krui-wb-matrix {
-  flex: 1 1 0;
-  min-width: 0;
-  width: auto;
-}
-.krui-wb-matrix {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  align-content: flex-start;
-  gap: 12px;
-  width: 100%;
-  padding: 20px;
-  box-sizing: border-box;
-}
-.krui-wb-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(128, 128, 128, 0.25);
-}
-.krui-wb-cell-label {
-  font-size: 11px;
-  color: #475569;
-}
-.krui-theme-dark .krui-wb-cell-label {
-  color: #cbd5e1;
-}
-.krui-wb-context-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: 360px;
-  padding: 20px;
-  border-radius: 12px;
-  border: 1px solid rgba(128, 128, 128, 0.25);
-}
-.krui-wb-context-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 420px;
-  padding: 20px;
-  border-radius: 10px;
-  border: 1px solid rgba(128, 128, 128, 0.25);
-}
-.krui-wb-context-toolbar {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-  width: 640px;
-  padding: 10px 16px;
-  border-radius: 10px;
-  border: 1px solid rgba(128, 128, 128, 0.25);
-}
-.krui-wb-heading {
-  font-size: 14px;
-  font-weight: 600;
-}
-.krui-wb-caption {
-  font-size: 12px;
-  opacity: 0.72;
-}
-"#;
 
 /// Theme hint and user CSS files discovered by scanning enclosing crate entrypoints.
 #[derive(Clone, Debug, Default)]
@@ -384,13 +257,24 @@ pub(super) fn build_stage_wrapper(
 pub(super) fn finalize_stage_root(
     tree: &mut ViewTree,
     stage_wrapper: Option<NodeId>,
+    mount_parent: Option<NodeId>,
     root_node_id: NodeId,
     resolved_theme: Option<BuiltInTheme>,
     dark_mode: bool,
 ) -> Option<NodeId> {
     if let Some(stage_id) = stage_wrapper {
-        let classes = preview_stage_classes(resolved_theme, dark_mode);
-        tree.set_element_classes(stage_id, &classes);
+        if let Some(sid) = mount_parent
+            && sid != stage_id
+        {
+            tree.set_element_classes(stage_id, &preview_stage_classes(resolved_theme, dark_mode));
+            tree.set_element_classes(
+                sid,
+                &["krui-preview-stage-lg-inner", "krui-preview-stage-fit"],
+            );
+        } else {
+            let classes = preview_stage_classes_fit(resolved_theme, dark_mode);
+            tree.set_element_classes(stage_id, &classes);
+        }
         return Some(stage_id);
     }
     if dark_mode {
@@ -432,6 +316,133 @@ pub(crate) fn preview_stage_classes_fit(
     let mut classes = preview_stage_classes(resolved_theme, dark_mode);
     classes.push("krui-preview-stage-fit");
     classes
+}
+
+/// Tracks user scheme preference alongside live IDE/OS scheme polarity.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SchemeState {
+    pub pref: ColorSchemePreference,
+    pub system: ColorScheme,
+}
+
+impl Default for SchemeState {
+    fn default() -> Self {
+        Self {
+            pref: ColorSchemePreference::System,
+            system: ColorScheme::Light,
+        }
+    }
+}
+
+impl SchemeState {
+    pub(crate) fn resolve(self, uses_bg_override: bool, bg: &CanvasBackground) -> ColorScheme {
+        match self.pref {
+            ColorSchemePreference::Light => ColorScheme::Light,
+            ColorSchemePreference::Dark => ColorScheme::Dark,
+            ColorSchemePreference::System => {
+                if uses_bg_override {
+                    bg.recommended_color_scheme().unwrap_or(self.system)
+                } else {
+                    self.system
+                }
+            }
+        }
+    }
+}
+
+/// Applies the resolved scheme preference, effective OS polarity, and stage dark class atomically.
+pub(crate) fn apply_effective_scheme_to_tree(
+    tree: &mut ViewTree,
+    scheme_pref: ColorSchemePreference,
+    effective: ColorScheme,
+    stage_root: Option<NodeId>,
+    is_split_matrix: bool,
+) {
+    tree.set_system_color_scheme(effective);
+    tree.set_color_scheme_preference(scheme_pref);
+    if !is_split_matrix {
+        sync_dark_mode_class(tree, stage_root);
+    }
+}
+
+fn sync_dark_mode_class(tree: &mut ViewTree, stage_root: Option<NodeId>) {
+    let Some(root_id) = stage_root else { return };
+    let is_dark = tree.effective_color_scheme() == ColorScheme::Dark;
+    let Some(snap) = tree.inspect_node(root_id) else {
+        return;
+    };
+    let mut classes = snap.classes;
+    if is_dark == classes.iter().any(|c| c == "krui-theme-dark") {
+        return;
+    }
+    if is_dark {
+        classes.push("krui-theme-dark".to_string());
+    } else {
+        classes.retain(|c| c != "krui-theme-dark");
+    }
+    let refs: Vec<&str> = classes.iter().map(String::as_str).collect();
+    tree.set_element_classes(root_id, &refs);
+}
+
+/// Applies user-selected canvas background override classes and optional inner container width
+/// onto a standalone preview stage while preserving theme tokens and dark-mode classes.
+pub(crate) fn sync_stage_background_classes(
+    tree: &mut ViewTree,
+    stage_root: Option<NodeId>,
+    widget_root: Option<NodeId>,
+    bg: &crate::device_frame::CanvasBackground,
+    container_width: Option<u32>,
+    is_standalone: bool,
+) {
+    if !is_standalone {
+        return;
+    }
+    let Some(root_id) = stage_root else {
+        return;
+    };
+    let constrain_id = widget_root
+        .and_then(|wid| tree.inspect_node(wid))
+        .and_then(|snap| snap.parent)
+        .unwrap_or(root_id);
+
+    if let Some(snap) = tree.inspect_node(root_id) {
+        let mut classes: Vec<String> = snap
+            .classes
+            .into_iter()
+            .filter(|c| !c.starts_with("krui-preview-bg-") && c != "krui-preview-constrain-w")
+            .collect();
+        if let Some(bg_cls) = bg.css_class() {
+            classes.push("krui-preview-bg-override".to_string());
+            classes.push(bg_cls.to_string());
+        }
+        if constrain_id == root_id && container_width.is_some() {
+            classes.push("krui-preview-constrain-w".to_string());
+        }
+        let refs: Vec<&str> = classes.iter().map(String::as_str).collect();
+        tree.set_element_classes(root_id, &refs);
+    }
+    if let Some(hex) = bg.custom_hex() {
+        tree.set_css_var(root_id, "--krui-stage-bg", hex);
+    }
+
+    if constrain_id != root_id
+        && let Some(snap) = tree.inspect_node(constrain_id)
+    {
+        let mut classes: Vec<String> = snap
+            .classes
+            .into_iter()
+            .filter(|c| c != "krui-preview-constrain-w")
+            .collect();
+        if container_width.is_some() {
+            classes.push("krui-preview-constrain-w".to_string());
+        }
+        let refs: Vec<&str> = classes.iter().map(String::as_str).collect();
+        tree.set_element_classes(constrain_id, &refs);
+    }
+    if let Some(cw) = container_width {
+        let px = format!("{cw}px");
+        tree.set_css_var(constrain_id, "--krui-preview-container-w", &px);
+    }
 }
 
 /// Assembles final author stylesheets in canonical cascade order:
@@ -613,5 +624,50 @@ pub(super) fn static_html_tag(tag: &str) -> &'static str {
         "tr" => "tr",
         "ul" => "ul",
         _ => "div",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finalize_stage_root_keeps_lg_stage_bg_when_mount_parent_equals_stage_wrapper() {
+        let mut tree = ViewTree::new();
+        let stage_id = tree.create_html_element(None, "div");
+        let root_node = tree.create_html_element(Some(stage_id), "div");
+        let got = finalize_stage_root(
+            &mut tree,
+            Some(stage_id),
+            Some(stage_id),
+            root_node,
+            Some(BuiltInTheme::LiquidGlass),
+            true,
+        );
+        assert_eq!(got, Some(stage_id));
+        let snap = tree.inspect_node(stage_id).expect("inspect stage_id");
+        assert!(
+            snap.classes.iter().any(|c| c == "lg-stage-bg"),
+            "must preserve lg-stage-bg when mount_parent == stage_wrapper: {:?}",
+            snap.classes
+        );
+        assert!(
+            snap.classes.iter().any(|c| c == "krui-preview-stage-fit"),
+            "must also apply fit class: {:?}",
+            snap.classes
+        );
+        assert!(
+            snap.classes.iter().any(|c| c == "krui-theme-dark"),
+            "must preserve dark mode class: {:?}",
+            snap.classes
+        );
+        assert!(
+            !snap
+                .classes
+                .iter()
+                .any(|c| c == "krui-preview-stage-lg-inner"),
+            "must not overwrite outer stage_id with inner class: {:?}",
+            snap.classes
+        );
     }
 }

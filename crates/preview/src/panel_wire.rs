@@ -1,7 +1,8 @@
 //! Wire state models, Studio commands, and key translation between IDE panels and `StudioSession`.
 
 use crate::device_frame::PreviewOverlayFlags;
-use krui_ui_types::{KeyInfo, Mods};
+use krui_core::ViewTree;
+use krui_ui_types::{KeyAction, KeyInfo, Mods};
 
 /// Frame metadata streamed to the VS Code webview (`stateSync`).
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +95,15 @@ pub enum StudioCommand {
     SetHostPreview {
         file: Option<String>,
     },
+    SetCanvasBackground {
+        bg: String,
+    },
+    SetExternalHud {
+        enabled: bool,
+    },
+    SetSystemColorScheme {
+        dark: bool,
+    },
     RequestSync,
 }
 
@@ -126,4 +136,43 @@ pub fn panel_key_to_key_info(key: &str, mod_bits: u8) -> (KeyInfo, Mods) {
         other => KeyInfo::Other(other.to_string()),
     };
     (info, mods)
+}
+
+/// Dispatches a routed keyboard action onto `tree`.
+pub(crate) fn apply_studio_key_action(tree: &mut ViewTree, action: KeyAction) {
+    let _handled = match action {
+        KeyAction::None | KeyAction::Copy | KeyAction::Cut | KeyAction::Paste => false,
+        KeyAction::ClearFocus => tree.clear_focus(),
+        KeyAction::FocusTab { shift } => tree.dispatch_key_tab(shift).is_some(),
+        KeyAction::Backspace => tree.dispatch_backspace(),
+        KeyAction::Delete => tree.dispatch_delete(),
+        KeyAction::DeleteWordBackward => tree.dispatch_delete_word_backward(),
+        KeyAction::DeleteWordForward => tree.dispatch_delete_word_forward(),
+        KeyAction::CursorLeft => tree.dispatch_cursor_left(),
+        KeyAction::CursorRight => tree.dispatch_cursor_right(),
+        KeyAction::CursorUp => tree.dispatch_cursor_up(),
+        KeyAction::CursorDown => tree.dispatch_cursor_down(),
+        KeyAction::CursorHome => tree.dispatch_cursor_home(),
+        KeyAction::CursorEnd => tree.dispatch_cursor_end(),
+        KeyAction::SelectLeft => tree.dispatch_select_left(),
+        KeyAction::SelectRight => tree.dispatch_select_right(),
+        KeyAction::SelectUp => tree.dispatch_select_up(),
+        KeyAction::SelectDown => tree.dispatch_select_down(),
+        KeyAction::SelectHome => tree.dispatch_select_home(),
+        KeyAction::SelectEnd => tree.dispatch_select_end(),
+        KeyAction::WordLeft => tree.dispatch_word_left(),
+        KeyAction::WordRight => tree.dispatch_word_right(),
+        KeyAction::SelectWordLeft => tree.dispatch_select_word_left(),
+        KeyAction::SelectWordRight => tree.dispatch_select_word_right(),
+        KeyAction::Enter => tree.dispatch_key_enter(),
+        KeyAction::Space => tree.dispatch_key_space(),
+        KeyAction::InsertText(txt) => tree.dispatch_text_input(&txt),
+        KeyAction::SelectAll => tree.select_all(),
+        KeyAction::Undo => tree.dispatch_undo(),
+        KeyAction::Redo => tree.dispatch_redo(),
+        KeyAction::PageUp => tree.dispatch_page_up(),
+        KeyAction::PageDown => tree.dispatch_page_down(),
+        KeyAction::ScrollUp => tree.dispatch_scroll_up(),
+        KeyAction::ScrollDown => tree.dispatch_scroll_down(),
+    };
 }

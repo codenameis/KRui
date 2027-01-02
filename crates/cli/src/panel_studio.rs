@@ -31,12 +31,32 @@ struct ReloadWatchState {
     pending_reload_since: Option<Instant>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmitPending {
+    None,
+    SyncOnly,
+    SyncAndKrfr,
+}
+
+impl EmitPending {
+    fn request_sync(&mut self) {
+        if *self == Self::None {
+            *self = Self::SyncOnly;
+        }
+    }
+
+    fn request_krfr(&mut self) {
+        *self = Self::SyncAndKrfr;
+    }
+}
+
 struct FrameEmitState {
     frame_seq: u32,
-    last_pixel_hash: u64,
+    last_pixel_hash: Option<u64>,
     last_frame_us: u128,
+    last_accepted_total: u64,
     shutdown: bool,
-    force_emit: bool,
+    pending: EmitPending,
 }
 
 /// Owns the live preview `StudioSession`, `AdaptiveRenderer`, virtual buffers, and disk mtimes.
@@ -50,13 +70,12 @@ pub struct StandalonePanelStudioHost {
 impl StandalonePanelStudioHost {
     pub fn start(args: &ServeArgs) -> Result<Self, String> {
         let vbufs = VirtualBufferMap::new();
-        let mut session = StudioSession::start(
+        let mut session = StudioSession::start_or_diagnostic(
             &args.watch_path,
             ArtboardPreset::Desktop1280x800,
             args.theme,
             &vbufs,
-        )
-        .map_err(|d| format!("{}:{}:{} — {}", d.file, d.line, d.column, d.message))?;
+        );
         session.set_device_frame(args.device_frame);
         if !args.extra_stylesheets.is_empty() {
             session.set_extra_stylesheets(args.extra_stylesheets.clone(), &vbufs);
@@ -80,10 +99,11 @@ impl StandalonePanelStudioHost {
             },
             emit: FrameEmitState {
                 frame_seq: 0,
-                last_pixel_hash: 0,
+                last_pixel_hash: None,
                 last_frame_us: 0,
+                last_accepted_total: 0,
                 shutdown: false,
-                force_emit: true,
+                pending: EmitPending::SyncAndKrfr,
             },
         })
     }
@@ -101,7 +121,7 @@ impl StandalonePanelStudioHost {
         }
 
         if self.session.flush_pending_binds(&self.watch.vbufs) {
-            self.emit.force_emit = true;
+            self.emit.pending.request_sync();
         }
 
         if let Some(since) = self.watch.pending_reload_since
@@ -127,18 +147,32 @@ impl StandalonePanelStudioHost {
             }
         }
 
-        if bridge.has_clients() && (self.emit.force_emit || self.session.is_dirty()) {
+        let accepted_total = bridge.accepted_total();
+        if accepted_total > self.emit.last_accepted_total {
+            self.emit.pending.request_krfr();
+            if let Some(diag) = self.session.active_diagnostic() {
+                bridge.broadcast_compile_error(diag);
+            }
+        }
+        self.emit.last_accepted_total = accepted_total;
+
+        if bridge.client_count() > 0
+            && (self.emit.pending != EmitPending::None || self.session.is_dirty())
+        {
             self.emit_frame_and_sync(bridge);
         }
     }
 
     fn handle_cmd(&mut self, cmd: PanelEditorCmd, bridge: &mut PanelBridgeServer) {
         match cmd {
-            PanelEditorCmd::Refresh => self.emit.force_emit = true,
+            PanelEditorCmd::Refresh => self.emit.pending.request_krfr(),
             PanelEditorCmd::Resize { width, height } => {
-                self.session
-                    .resize_logical(u32::from(width), u32::from(height));
-                self.emit.force_emit = true;
+                if self
+                    .session
+                    .resize_logical(u32::from(width), u32::from(height))
+                {
+                    self.emit.pending.request_sync();
+                }
             }
             PanelEditorCmd::PointerDown {
                 x,
@@ -148,22 +182,22 @@ impl StandalonePanelStudioHost {
                 time_ms,
             } => {
                 self.session.handle_pointer_down(x, y, mods, time_ms);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::PointerMove { x, y } => self.session.handle_pointer_move(x, y),
             PanelEditorCmd::PointerUp { x, y } => {
                 self.session.handle_pointer_up(x, y);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::PointerLeave => self.session.handle_pointer_leave(),
             PanelEditorCmd::Wheel { x, y, delta_y } => {
                 self.session.handle_wheel(x, y, delta_y);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::KeyDown { key, mods } => {
                 self.session
                     .handle_key_down(&key, mods & 0x07, (mods & 0x08) != 0);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::ImePreedit {
                 text,
@@ -172,25 +206,25 @@ impl StandalonePanelStudioHost {
             } => {
                 self.session
                     .handle_ime_preedit(&text, cursor_start, cursor_end);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::ImeCommit { text } => {
                 self.session.handle_ime_commit(&text);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::SetColorScheme(slug) => {
                 self.session.set_color_scheme(parse_color_scheme(&slug));
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::SetDeviceFrame(slug) => {
                 self.session
                     .set_device_frame(DeviceFramePreset::parse(&slug));
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::SetOverlay { slug, enabled } => {
                 if let Some(kind) = PreviewOverlayKind::parse(&slug) {
                     self.session.set_overlay(kind, enabled);
-                    self.emit.force_emit = true;
+                    self.emit.pending.request_sync();
                 }
             }
             PanelEditorCmd::Restart => {
@@ -213,31 +247,19 @@ impl StandalonePanelStudioHost {
                         sel.end_column,
                     );
                 }
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             PanelEditorCmd::BufferUpdate { file_path, content } => {
                 self.store_virtual_buffer(&file_path, content, bridge);
             }
             PanelEditorCmd::BufferSaved { file_path } => {
-                let p = PathBuf::from(&file_path);
-                self.watch.vbufs.remove(&normalize_path_key(&p));
-                let outcome = if p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("rs"))
-                {
-                    self.session.restart(&self.watch.vbufs)
-                } else {
-                    self.session.reload(&self.watch.vbufs)
-                };
-                self.watch.disk_meta = snapshot_session_disk_meta(&self.session);
-                self.handle_reload_outcome(outcome, bridge);
+                self.handle_buffer_saved(&file_path, bridge);
             }
             PanelEditorCmd::StudioJson(raw) => {
                 if let Some(sc) = parse_studio_cmd_json(&raw)
                     && self.session.apply_command(sc, &self.watch.vbufs)
                 {
-                    self.emit.force_emit = true;
+                    self.emit.pending.request_sync();
                 }
             }
             PanelEditorCmd::SwitchTarget(target) => {
@@ -248,6 +270,38 @@ impl StandalonePanelStudioHost {
             }
             PanelEditorCmd::Shutdown => self.emit.shutdown = true,
         }
+    }
+
+    fn handle_buffer_saved(&mut self, file_path: &str, bridge: &mut PanelBridgeServer) {
+        let p = PathBuf::from(file_path);
+        let saved_key = normalize_path_key(&p);
+        self.watch.vbufs.remove(&saved_key);
+        let is_rs = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("rs"));
+        let outcome = if is_rs {
+            if self.is_relevant_rs_path(&saved_key) {
+                self.session.restart(&self.watch.vbufs)
+            } else {
+                ReloadOutcome::Unchanged
+            }
+        } else {
+            self.session.reload(&self.watch.vbufs)
+        };
+        self.watch.disk_meta = snapshot_session_disk_meta(&self.session);
+        self.handle_reload_outcome(outcome, bridge);
+    }
+
+    fn is_relevant_rs_path(&self, saved_key: &str) -> bool {
+        let sibling_rs = self.session.target_path().with_extension("rs");
+        if normalize_path_key(&sibling_rs) == saved_key {
+            return true;
+        }
+        self.session
+            .tracked_files()
+            .iter()
+            .any(|p| normalize_path_key(p) == saved_key)
     }
 
     fn store_virtual_buffer(
@@ -300,12 +354,12 @@ impl StandalonePanelStudioHost {
                     .map(|m| m.len() as usize)
                     .unwrap_or(0);
                 bridge.broadcast_compile_ok(&file, bytes);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
             ReloadOutcome::Failed(diag) => {
                 self.watch.disk_meta = snapshot_session_disk_meta(&self.session);
                 bridge.broadcast_compile_error(&diag);
-                self.emit.force_emit = true;
+                self.emit.pending.request_sync();
             }
         }
     }
@@ -316,8 +370,8 @@ impl StandalonePanelStudioHost {
         let _stats = self.renderer.render_scene(&scene);
         self.emit.last_frame_us = t0.elapsed().as_micros();
         self.emit.frame_seq = self.emit.frame_seq.saturating_add(1);
-        let force_was_set = self.emit.force_emit;
-        self.emit.force_emit = false;
+        let force_krfr_now = self.emit.pending == EmitPending::SyncAndKrfr;
+        self.emit.pending = EmitPending::None;
 
         let (pw, ph) = self
             .renderer
@@ -326,28 +380,18 @@ impl StandalonePanelStudioHost {
         let w_u16 = u16::try_from(pw.min(u16::MAX as u32)).unwrap_or(u16::MAX);
         let h_u16 = u16::try_from(ph.min(u16::MAX as u32)).unwrap_or(u16::MAX);
 
-        if let Some(rgba) = self.renderer.framebuffer_rgba() {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            w_u16.hash(&mut h);
-            h_u16.hash(&mut h);
-            rgba.hash(&mut h);
-            let px_hash = h.finish();
-            if force_was_set || px_hash != self.emit.last_pixel_hash {
-                self.emit.last_pixel_hash = px_hash;
-                let krfr = encode_rle_rgba_frame(self.emit.frame_seq, w_u16, h_u16, rgba);
-                bridge.broadcast_krfr(&krfr);
-            }
-        }
-
         let ime = self.session.ime_state();
         let backend_name = match self.renderer.backend_kind() {
             ActiveBackendKind::Wgpu => "Wgpu",
             ActiveBackendKind::TinySkiaCpuFallback => "TinySkia",
         };
+        let (lw, lh) = self.session.logical_size();
+        let lw_u16 = u16::try_from(lw.min(u16::MAX as u32)).unwrap_or(u16::MAX);
+        let lh_u16 = u16::try_from(lh.min(u16::MAX as u32)).unwrap_or(u16::MAX);
         let state_msg = PanelFrameState {
             seq: self.emit.frame_seq,
-            width: w_u16,
-            height: h_u16,
+            width: lw_u16,
+            height: lh_u16,
             backend_name: backend_name.to_string(),
             theme_code: match self.session.scheme_pref() {
                 ColorSchemePreference::System => "system",
@@ -366,8 +410,22 @@ impl StandalonePanelStudioHost {
             is_password: ime.is_password,
             caret_rect: ime.caret_rect.map(|r| (r.x, r.y, r.width, r.height)),
         };
-        bridge.broadcast_state_sync(&state_msg);
+        // [Protocol Order]: Send metadata before pixel frame so webview commits both atomically.
         bridge.broadcast_studio_sync(&self.session.snapshot());
+        bridge.broadcast_state_sync(&state_msg);
+
+        if let Some(rgba) = self.renderer.framebuffer_rgba() {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            w_u16.hash(&mut h);
+            h_u16.hash(&mut h);
+            rgba.hash(&mut h);
+            let px_hash = h.finish();
+            if force_krfr_now || self.emit.last_pixel_hash != Some(px_hash) {
+                self.emit.last_pixel_hash = Some(px_hash);
+                let krfr = encode_rle_rgba_frame(self.emit.frame_seq, w_u16, h_u16, rgba);
+                bridge.broadcast_krfr(&krfr);
+            }
+        }
     }
 }
 
@@ -437,6 +495,7 @@ fn snapshot_disk_meta(
     let mut map = HashMap::with_capacity(paths.len().saturating_mul(2).saturating_add(4));
     record_disk_stat(&mut map, target_path);
     record_disk_stat(&mut map, &target_path.with_extension("css"));
+    record_disk_stat(&mut map, &target_path.with_extension("rs"));
     if let Some(diag_path) = diagnostic_file {
         record_disk_stat(&mut map, diag_path);
     }

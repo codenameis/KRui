@@ -45,7 +45,7 @@ pub fn format_state_sync_json(state: &PanelFrameState) -> String {
     format!(
         concat!(
             r#"{{"kind":"stateSync","seq":{},"width":{},"height":{},"backend":"{}","#,
-            r#""theme":"{}","deviceFrame":{},"overlays":{{"relayout":{},"fps":{},"hit":{}}},"#,
+            r#""theme":"{}","deviceFrame":{},"overlays":{{"relayout":{},"fps":{},"hit":{},"guides":{}}},"#,
             r#""nodeCount":{},"relayoutPasses":{},"reloadCount":{},"frameUs":{},"#,
             r#""cursor":"{}","imeFocused":{},"isPassword":{},"caretRect":{}}}"#
         ),
@@ -58,6 +58,7 @@ pub fn format_state_sync_json(state: &PanelFrameState) -> String {
         state.overlays.relayout(),
         state.overlays.fps(),
         state.overlays.hit(),
+        state.overlays.guides(),
         state.node_count,
         state.relayout_passes,
         state.reload_count,

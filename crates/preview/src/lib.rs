@@ -35,7 +35,8 @@ mod workspace_index;
 
 pub use component_contract::{ComponentContract, EmitContract, PropContract, PropValueKind};
 pub use device_frame::{
-    DeviceFramePreset, PreviewOverlayFlags, PreviewOverlayKind, PreviewThemeChoice,
+    BackdropCache, CanvasBackground, CheckerPalette, DeviceFramePreset, PreviewOverlayFlags,
+    PreviewOverlayKind, PreviewThemeChoice,
 };
 pub use eval_state::{PreviewStateStore, PreviewValue, StudioFieldSnapshot};
 pub use frame_rle::{
@@ -47,6 +48,7 @@ pub use language_intel::{
     analyze_document, build_component_scaffold_snippet, code_actions_at, complete_at,
     definition_at, hover_at, list_widget_catalog,
 };
+pub use mounter::preview_stage_base_css;
 pub use panel_wire::{PanelFrameState, PreviewDiagnostic, StudioCommand, panel_key_to_key_info};
 pub use studio_artboard::{
     ArtboardPreset, ArtboardViewport, DiagnosticBannerState, clamp_studio_render_scale,

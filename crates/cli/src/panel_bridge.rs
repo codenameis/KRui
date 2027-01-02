@@ -17,6 +17,7 @@ pub struct PanelBridgeServer {
     listener: TcpListener,
     addr: SocketAddr,
     clients: Vec<PanelSocketConn>,
+    accepted_total: u64,
 }
 
 impl PanelBridgeServer {
@@ -28,6 +29,7 @@ impl PanelBridgeServer {
             listener,
             addr,
             clients: Vec::new(),
+            accepted_total: 0,
         })
     }
 
@@ -41,6 +43,16 @@ impl PanelBridgeServer {
         !self.clients.is_empty()
     }
 
+    #[must_use]
+    pub fn client_count(&self) -> usize {
+        self.clients.len()
+    }
+
+    #[must_use]
+    pub const fn accepted_total(&self) -> u64 {
+        self.accepted_total
+    }
+
     /// Accepts new clients and drains all decoded editor commands across connected sockets.
     pub fn poll_commands(&mut self) -> Vec<PanelEditorCmd> {
         while self.clients.len() < MAX_PANEL_CLIENTS {
@@ -48,6 +60,7 @@ impl PanelBridgeServer {
                 Ok((stream, _)) => {
                     if let Ok(conn) = PanelSocketConn::new(stream) {
                         self.clients.push(conn);
+                        self.accepted_total = self.accepted_total.saturating_add(1);
                     }
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => break,

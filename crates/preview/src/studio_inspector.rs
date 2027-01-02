@@ -100,6 +100,8 @@ pub struct StudioSnapshot {
     pub render_scale: f32,
     pub theme: String,
     pub resolved_theme: Option<String>,
+    pub canvas_background: String,
+    pub effective_color_scheme: String,
     pub pick_mode: bool,
     pub reload_count: u64,
     pub style_patch_count: u64,

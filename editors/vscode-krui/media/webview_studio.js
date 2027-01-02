@@ -278,41 +278,64 @@
     });
   }
 
-  function attachResizeHandle(handle, axisX, axisY, state, send) {
-    if (!handle) return;
-    handle.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const startW = state.width;
-      const startH = state.height;
-      handle.setPointerCapture(e.pointerId);
-      const onMove = (ev) => {
-        const now = performance.now();
-        if (now - state.lastResizeAt < 32) return;
-        state.lastResizeAt = now;
-        const scale = Math.max(0.1, state.cam ? state.cam.zoom : state.zoom);
-        const w = axisX ? Math.round(clampNum(startW + (ev.clientX - startX) / scale, 240, 3840)) : startW;
-        const h = axisY ? Math.round(clampNum(startH + (ev.clientY - startY) / scale, 200, 2160)) : startH;
-        state.panelFitPinned = false;
-        send({ cmd: "setCustomSize", width: w, height: h });
-      };
-      const onUp = (ev) => {
-        handle.removeEventListener("pointermove", onMove);
-        handle.removeEventListener("pointerup", onUp);
-        const scale = Math.max(0.1, state.cam ? state.cam.zoom : state.zoom);
-        const w = axisX ? Math.round(clampNum(startW + (ev.clientX - startX) / scale, 240, 3840)) : startW;
-        const h = axisY ? Math.round(clampNum(startH + (ev.clientY - startY) / scale, 200, 2160)) : startH;
-        state.panelFitPinned = false;
-        send({ cmd: "setCustomSize", width: w, height: h });
-      };
-      handle.addEventListener("pointermove", onMove);
-      handle.addEventListener("pointerup", onUp);
-    });
+  const RENDER_SCALE_DEBOUNCE_MS = 180;
+  const VISUAL_COMMIT_FALLBACK_MS = 120;
+  const HEX_COLOR_RE = /^#[0-9a-f]{6}$/;
+
+  function isPanelFit(state) {
+    return (state.preset === "panel-fit" || Boolean(state.panelFitPinned)) && state.deviceFrame === "none";
   }
 
-  const RENDER_SCALE_DEBOUNCE_MS = 140;
+  function syncCanvasBgControls(els, state) {
+    const raw = String(state.canvasBg || "checker").trim().toLowerCase() || "checker";
+    const isHex = HEX_COLOR_RE.test(raw);
+    if (els.canvasBgSelect) {
+      els.canvasBgSelect.value = isHex ? "custom" : raw;
+    }
+    if (els.canvasBgColor && isHex) {
+      els.canvasBgColor.value = raw;
+    }
+    if (els.canvas && els.canvas.classList) {
+      els.canvas.classList.toggle("bg-checker", raw === "checker");
+      els.canvas.classList.toggle("scheme-dark", Boolean(state.schemeDark));
+      els.canvas.classList.toggle("bg-theme-m3", state.resolvedTheme === "material3-expressive");
+      els.canvas.classList.toggle("bg-theme-tw", state.resolvedTheme === "tailwind");
+      els.canvas.classList.toggle("bg-theme-lg", state.resolvedTheme === "liquid-glass");
+    }
+  }
+
+  function syncInspectorBadge(els, state) {
+    const badge = els.inspectorBadge;
+    if (!badge) return;
+    const sel = state.lastSelected;
+    const border = sel && sel.boxModel && Array.isArray(sel.boxModel.border) ? sel.boxModel.border : null;
+    if (state.interactionMode !== "design" || !state.guidesOn || !border) {
+      badge.hidden = true;
+      return;
+    }
+    const cam = state.cam || { zoom: 1.0, panX: 0, panY: 0 };
+    const rootComp = state.workbench && state.workbench.componentTag ? state.workbench.componentTag : null;
+    const compSuffix = sel.component && sel.component !== rootComp ? " · [" + sel.component + "]" : "";
+    const label = "<" + (sel.tag || "el") + ">" + compSuffix + " " + Math.round(border[2]) + "×" + Math.round(border[3]);
+    badge.textContent = label;
+    const tx = cam.panX + border[0] * cam.zoom;
+    const ty = cam.panY + border[1] * cam.zoom;
+    const th = border[3] * cam.zoom;
+    const stageW = (els.stage && Number(els.stage.clientWidth) > 0) ? Number(els.stage.clientWidth) : state.width;
+    const stageH = (els.stage && Number(els.stage.clientHeight) > 0) ? Number(els.stage.clientHeight) : state.height;
+    const estW = Math.min(Math.max(64, label.length * 6.8 + 16), Math.max(64, stageW - 8));
+    const badgeH = 22;
+    const bx = Math.round(clampNum(tx, 4, Math.max(4, stageW - estW - 4)));
+    let by = ty - badgeH - 3;
+    if (by < 4) {
+      by = ty + th + 4;
+    }
+    if (by + badgeH > stageH - 4) {
+      by = Math.max(4, stageH - badgeH - 4);
+    }
+    badge.style.transform = "translate3d(" + bx + "px, " + Math.round(by) + "px, 0)";
+    badge.hidden = false;
+  }
 
   function getArtboardDims(els, state) {
     const aw = Math.max(1, Number(state.width || 900));
@@ -338,6 +361,7 @@
   }
 
   function scheduleRenderScaleSync(state, send, camLib, immediate) {
+    if (!state.hasSyncedOnce) return;
     if (!camLib || typeof camLib.computeDesiredRenderScale !== "function") return;
     const dpr = typeof window !== "undefined" && Number(window.devicePixelRatio) > 0 ? Number(window.devicePixelRatio) : 1.0;
     const desired = camLib.computeDesiredRenderScale(
@@ -375,17 +399,47 @@
       els.btnZoomFit.classList.toggle("active", Boolean(cam.fitMode));
     }
     updatePixelInspectClass(els, state);
+    syncInspectorBadge(els, state);
     if (state.onRenderScaleNeeded) state.onRenderScaleNeeded(Boolean(immediateScale));
+  }
+
+  function maxFitZoomFor(_workbench) {
+    return 1.0;
   }
 
   function fitCameraToStage(els, state, camLib) {
     if (!camLib) return;
+    const panelFit = isPanelFit(state);
+    if (els.stage && els.stage.classList) {
+      els.stage.classList.toggle("panel-fit-mode", panelFit);
+    }
     const sw = els.stage ? els.stage.clientWidth : state.width;
     const sh = els.stage ? els.stage.clientHeight : state.height;
     const { aw, ah } = getArtboardDims(els, state);
-    const maxZoom = state.workbench && state.workbench.isStandalone && state.workbench.mode === "fit" ? 2.0 : 1.0;
-    state.cam = camLib.computeFitCamera(sw, sh, aw, ah, undefined, maxZoom);
+    state.cam = camLib.computeFitCamera(sw, sh, aw, ah, panelFit ? 0 : undefined, maxFitZoomFor(state.workbench));
     applyCameraTransform(els, state, true);
+  }
+
+  function commitVisualState(els, state, camLib) {
+    if (state.pendingCommitTimer) {
+      clearTimeout(state.pendingCommitTimer);
+      state.pendingCommitTimer = null;
+    }
+    const pending = state.pendingVisualCommit;
+    if (!pending) return;
+    state.pendingVisualCommit = null;
+    state.width = pending.width;
+    state.height = pending.height;
+    if (Number.isFinite(pending.renderScale) && pending.renderScale >= 1.0) {
+      state.renderScale = pending.renderScale;
+    }
+    syncCanvasLogicalSize(els, state);
+    updatePixelInspectClass(els, state);
+    if (pending.fitNeeded && state.cam.fitMode) {
+      fitCameraToStage(els, state, camLib);
+    } else {
+      syncInspectorBadge(els, state);
+    }
   }
 
   function resetCameraActualSize(els, state, camLib) {
@@ -412,6 +466,9 @@
       canvas: byId("krui-canvas"),
       presetSelect: byId("preset-select"),
       uiThemeSelect: byId("ui-theme-select"),
+      canvasBgSelect: byId("canvas-bg-select"),
+      canvasBgColor: byId("canvas-bg-color"),
+      inspectorBadge: byId("inspector-badge"),
       btnZoomOut: byId("btn-zoom-out"),
       btnZoomReset: byId("btn-zoom-reset"),
       btnZoomIn: byId("btn-zoom-in"),
@@ -442,12 +499,17 @@
       widgetSearch: byId("widget-search"),
       widgetGroups: byId("widget-groups"),
       widgetList: byId("widget-catalog-list"),
-      handles: [byId("resize-right"), byId("resize-bottom"), byId("resize-corner")],
     };
+    const initCfg = typeof window !== "undefined" && window.__KRUI_INIT__ ? window.__KRUI_INIT__ : {};
     const state = {
       preset: "panel-fit",
-      panelFitPinned: false,
+      panelFitPinned: true,
       deviceFrame: "none",
+      canvasBg: String(initCfg.canvasBg || "checker").trim().toLowerCase() || "checker",
+      resolvedTheme: null,
+      schemeDark: false,
+      interactionMode: "design",
+      guidesOn: true,
       width: 900,
       height: 600,
       zoom: 1.0,
@@ -459,23 +521,57 @@
       isSynthetic: false,
       pickMode: false,
       pendingCanvasPickSync: false,
+      hasSyncedOnce: false,
+      hasPaintedFirstFrame: false,
+      pendingVisualCommit: null,
+      pendingCommitTimer: null,
+      bgInputTimer: null,
       lastSelected: null,
-      lastResizeAt: 0,
       workbench: null,
       widgetCatalog: [],
       widgetGroupFilter: "All",
+      drawerUserToggled: false,
     };
     function send(payload) {
       post("studioCmd", { payload });
     }
+    function syncResponsiveDrawer() {
+      if (state.drawerUserToggled || !els.drawer) return;
+      const vw = typeof window !== "undefined" ? Number(window.innerWidth) : 0;
+      if (!Number.isFinite(vw) || vw <= 0) return;
+      const shouldCollapse = vw < 780;
+      els.drawer.classList.toggle("collapsed", shouldCollapse);
+      if (els.btnStudio) els.btnStudio.classList.toggle("active", !shouldCollapse);
+    }
     state.onRenderScaleNeeded = (immediate) => scheduleRenderScaleSync(state, send, camLib, immediate);
     bindToolbarControls(els, state, send, onRequestPanelFit, camLib, post);
-    attachResizeHandle(els.handles[0], true, false, state, send);
-    attachResizeHandle(els.handles[1], false, true, state, send);
-    attachResizeHandle(els.handles[2], true, true, state, send);
+    syncResponsiveDrawer();
+    syncCanvasBgControls(els, state);
+    syncCanvasLogicalSize(els, state);
     fitCameraToStage(els, state, camLib);
     return {
       send,
+      hasSyncedOnce: () => state.hasSyncedOnce,
+      flushVisualCommitForFrame: (physW, physH) => {
+        if (!state.pendingVisualCommit) return;
+        const p = state.pendingVisualCommit;
+        if (!state.hasPaintedFirstFrame || (Math.abs(physW - p.expectedPhysW) <= 2 && Math.abs(physH - p.expectedPhysH) <= 2)) {
+          commitVisualState(els, state, camLib);
+        }
+      },
+      matchesPendingScale: (physW, physH) => {
+        const expW = Math.round(state.width * state.renderScale);
+        const expH = Math.round(state.height * state.renderScale);
+        return Math.abs(physW - expW) <= 2 && Math.abs(physH - expH) <= 2;
+      },
+      onFirstFramePainted: () => {
+        state.hasPaintedFirstFrame = true;
+      },
+      setInteractionOverlay: (mode, guidesOn) => {
+        state.interactionMode = mode === "run" ? "run" : "design";
+        state.guidesOn = Boolean(guidesOn);
+        syncInspectorBadge(els, state);
+      },
       markCanvasPickPending: () => {
         state.pendingCanvasPickSync = true;
       },
@@ -487,7 +583,7 @@
         return false;
       },
       isCustomPreset: () => state.preset !== "panel-fit" && !state.panelFitPinned,
-      isWorkbenchFixed: () => Boolean(state.workbench && state.workbench.isStandalone && state.workbench.mode !== "full-page"),
+      isPanelFit: () => isPanelFit(state),
       setWidgetCatalog: (items) => {
         state.widgetCatalog = Array.isArray(items) ? items : [];
         renderWidgetCatalog(els, state, post);
@@ -509,18 +605,18 @@
         if (w > 0) state.width = w;
         if (h > 0) state.height = h;
         syncCanvasLogicalSize(els, state);
-        if (state.cam.fitMode) fitCameraToStage(els, state, camLib);
+        if (changed && state.cam.fitMode) fitCameraToStage(els, state, camLib);
         else if (changed) scheduleRenderScaleSync(state, send, camLib, false);
       },
       onStageResized: () => {
+        syncResponsiveDrawer();
         if (state.cam.fitMode) fitCameraToStage(els, state, camLib);
       },
       setDeviceFrame: (slug) => {
         state.deviceFrame = slug || "none";
-        const show = state.deviceFrame === "none" ? "block" : "none";
-        els.handles.forEach((h) => {
-          if (h) h.style.display = show;
-        });
+        if (els.stage && els.stage.classList) {
+          els.stage.classList.toggle("panel-fit-mode", isPanelFit(state));
+        }
       },
       sync: (msg) => applyStudioSync(els, state, msg, post, send, camLib),
     };
@@ -534,8 +630,8 @@
           state.panelFitPinned = true;
           state.preset = "panel-fit";
           if (onRequestPanelFit) onRequestPanelFit();
-          const w = Math.max(240, Math.min(1920, Math.floor((els.stage ? els.stage.clientWidth : 900) - 24)));
-          const h = Math.max(200, Math.min(1200, Math.floor((els.stage ? els.stage.clientHeight : 600) - 24)));
+          const w = Math.max(240, Math.min(1920, Math.floor(els.stage ? els.stage.clientWidth : 900)));
+          const h = Math.max(200, Math.min(1200, Math.floor(els.stage ? els.stage.clientHeight : 600)));
           send({ cmd: "setCustomSize", width: w, height: h });
         } else {
           state.panelFitPinned = false;
@@ -548,6 +644,36 @@
       els.uiThemeSelect.addEventListener("change", () => {
         send({ cmd: "setTheme", slug: els.uiThemeSelect.value || "auto" });
       });
+    }
+    if (els.canvasBgSelect) {
+      els.canvasBgSelect.addEventListener("change", () => {
+        const val = els.canvasBgSelect.value || "checker";
+        const bg = val === "custom" ? ((els.canvasBgColor && els.canvasBgColor.value) || "#242936") : val;
+        state.canvasBg = String(bg).toLowerCase();
+        syncCanvasBgControls(els, state);
+        send({ cmd: "setCanvasBg", bg: state.canvasBg });
+      });
+    }
+    if (els.canvasBgColor) {
+      const sendCustomBg = (immediate) => {
+        const bg = String(els.canvasBgColor.value || "#242936").toLowerCase();
+        state.canvasBg = bg;
+        syncCanvasBgControls(els, state);
+        if (state.bgInputTimer) {
+          clearTimeout(state.bgInputTimer);
+          state.bgInputTimer = null;
+        }
+        if (immediate) {
+          send({ cmd: "setCanvasBg", bg });
+        } else {
+          state.bgInputTimer = setTimeout(() => {
+            state.bgInputTimer = null;
+            send({ cmd: "setCanvasBg", bg });
+          }, 40);
+        }
+      };
+      els.canvasBgColor.addEventListener("input", () => sendCustomBg(false));
+      els.canvasBgColor.addEventListener("change", () => sendCustomBg(true));
     }
     const step = camLib ? camLib.ZOOM_STEP_FACTOR : 1.25;
     if (els.btnZoomOut) {
@@ -572,6 +698,7 @@
     }
     if (els.btnStudio && els.drawer) {
       els.btnStudio.addEventListener("click", () => {
+        state.drawerUserToggled = true;
         const collapsed = els.drawer.classList.toggle("collapsed");
         els.btnStudio.classList.toggle("active", !collapsed);
       });
@@ -732,19 +859,26 @@
     const nextW = Number(art.width || state.width);
     const nextH = Number(art.height || state.height);
     const dimsChanged = nextW !== state.width || nextH !== state.height;
-    state.width = nextW;
-    state.height = nextH;
     const rawScale = Number(art.renderScale);
-    if (Number.isFinite(rawScale) && rawScale >= 1.0) {
-      state.renderScale = rawScale;
-    }
+    const nextScale = Number.isFinite(rawScale) && rawScale >= 1.0 ? rawScale : state.renderScale;
+    const scaleChanged = Math.abs(nextScale - state.renderScale) > 0.01;
+    const prevMaxZoom = maxFitZoomFor(state.workbench);
     state.isSynthetic = Boolean(msg.isSynthetic);
     state.pickMode = Boolean(msg.pickMode);
     state.lastSelected = msg.selected || null;
     state.workbench = msg.workbench || null;
+    if (typeof msg.canvasBackground === "string" && msg.canvasBackground.length > 0) {
+      state.canvasBg = msg.canvasBackground.toLowerCase();
+    }
+    state.resolvedTheme = typeof msg.resolvedTheme === "string" ? msg.resolvedTheme : null;
+    if (typeof msg.effectiveColorScheme === "string") {
+      state.schemeDark = msg.effectiveColorScheme === "dark";
+    }
+    syncCanvasBgControls(els, state);
+    const fitCapChanged = maxFitZoomFor(state.workbench) !== prevMaxZoom;
+    const wasFirstSync = !state.hasSyncedOnce;
+    state.hasSyncedOnce = true;
     syncWorkbenchBar(els, state);
-    syncCanvasLogicalSize(els, state);
-    updatePixelInspectClass(els, state);
     if (els.presetSelect) syncPresetOptions(els.presetSelect, art, state);
     if (els.uiThemeSelect && typeof msg.theme === "string") {
       els.uiThemeSelect.value = msg.theme;
@@ -753,7 +887,7 @@
         const labels = {
           "material3-expressive": "Material 3",
           tailwind: "Tailwind",
-          "liquid-glass": "Liquid Glass",
+          "liquid-glass": "Glassmorphism",
         };
         const resolvedLabel =
           typeof msg.resolvedTheme === "string" && labels[msg.resolvedTheme]
@@ -762,9 +896,23 @@
         autoOpt.textContent = "Auto (" + resolvedLabel + ")";
       }
     }
-    if (dimsChanged && state.cam.fitMode) {
-      fitCameraToStage(els, state, camLib);
-    } else if (dimsChanged) {
+    if (dimsChanged || scaleChanged || fitCapChanged || wasFirstSync) {
+      state.pendingVisualCommit = {
+        width: nextW,
+        height: nextH,
+        renderScale: nextScale,
+        fitNeeded: Boolean((dimsChanged || fitCapChanged || wasFirstSync) && state.cam.fitMode),
+        expectedPhysW: Math.round(nextW * nextScale),
+        expectedPhysH: Math.round(nextH * nextScale),
+      };
+      if (state.pendingCommitTimer) clearTimeout(state.pendingCommitTimer);
+      state.pendingCommitTimer = setTimeout(() => commitVisualState(els, state, camLib), VISUAL_COMMIT_FALLBACK_MS);
+    } else {
+      syncInspectorBadge(els, state);
+    }
+    if (wasFirstSync) {
+      state.sentRenderScale = nextScale;
+    } else if (dimsChanged && !state.cam.fitMode) {
       scheduleRenderScaleSync(state, send, camLib, false);
     }
     if (els.meta) {

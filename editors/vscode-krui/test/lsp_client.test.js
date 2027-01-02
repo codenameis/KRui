@@ -189,6 +189,73 @@ test("package.json and sync script wire snippets and krui.enableLanguageServer",
   assert.ok(pkg.contributes.commands.some((c) => c.command === "krui.restartLanguageServer"));
   const snippets = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../snippets/htmlx.json"), "utf8"));
   assert.ok(snippets["KRui template each"]);
-  const syncSrc = fs.readFileSync(path.resolve(__dirname, "../scripts/sync_installed_extension.js"), "utf8");
-  assert.ok(syncSrc.includes('"snippets"'));
+  const syncMod = require("../scripts/sync_installed_extension");
+  const os = require("os");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "krui-sync-test-"));
+  try {
+    const extRoot = path.join(tmp, "ext-root");
+    fs.mkdirSync(path.join(extRoot, "krui.vscode-krui-0.2.0"), { recursive: true });
+    fs.mkdirSync(path.join(extRoot, "krui.vscode-krui-0.1.0.bak"), { recursive: true });
+    fs.mkdirSync(path.join(extRoot, "krui.vscode-krui-extra"), { recursive: true });
+    const found = syncMod.discoverInstalledExtensionDirs(path.join(tmp, "no-home"), {
+      VSCODE_EXTENSIONS: extRoot,
+    });
+    assert.deepStrictEqual(found, [path.join(extRoot, "krui.vscode-krui-0.2.0")]);
+
+    const srcDir = path.join(tmp, "src-ext");
+    fs.mkdirSync(path.join(srcDir, "snippets"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "package.json"), JSON.stringify({ version: "0.2.0" }));
+    fs.writeFileSync(path.join(srcDir, "snippets", "htmlx.json"), "{}");
+    const dstDir = path.join(extRoot, "krui.vscode-krui-0.2.0");
+    const selfRes = syncMod.syncExtensionDir(srcDir, srcDir);
+    assert.strictEqual(selfRes.skippedSelf, true);
+    const copyRes = syncMod.syncExtensionDir(srcDir, dstDir);
+    assert.strictEqual(copyRes.skippedSelf, false);
+    assert.strictEqual(copyRes.versionMismatch, null);
+    assert.ok(fs.existsSync(path.join(dstDir, "snippets", "htmlx.json")));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("buildCliCommand prefers newer binary and honors CARGO_TARGET_DIR", () => {
+  const Module = require("module");
+  const os = require("os");
+  const origLoad = Module._load;
+  const mockVscode = {
+    workspace: { getConfiguration: () => ({ get: () => "" }) },
+  };
+  Module._load = function (request, parent, isMain) {
+    if (request === "vscode") return mockVscode;
+    return origLoad.call(this, request, parent, isMain);
+  };
+  const extPath = require.resolve("../src/extension.js");
+  delete require.cache[extPath];
+  const { buildCliCommand } = require("../src/extension.js");
+  Module._load = origLoad;
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "krui-cli-pick-"));
+  const prevTargetDir = process.env.CARGO_TARGET_DIR;
+  try {
+    const binName = process.platform === "win32" ? "krui.exe" : "krui";
+    const customTarget = path.join(tmp, "custom-target");
+    const dbg = path.join(customTarget, "debug", binName);
+    const rel = path.join(customTarget, "release", binName);
+    fs.mkdirSync(path.dirname(dbg), { recursive: true });
+    fs.mkdirSync(path.dirname(rel), { recursive: true });
+    fs.writeFileSync(rel, "old-rel");
+    fs.writeFileSync(dbg, "new-dbg");
+    const past = new Date(Date.now() - 60_000);
+    const now = new Date();
+    fs.utimesSync(rel, past, past);
+    fs.utimesSync(dbg, now, now);
+    process.env.CARGO_TARGET_DIR = customTarget;
+    assert.strictEqual(buildCliCommand(tmp, ["lsp"]).cmd, dbg);
+    fs.utimesSync(rel, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+    assert.strictEqual(buildCliCommand(tmp, ["lsp"]).cmd, rel);
+  } finally {
+    if (prevTargetDir === undefined) delete process.env.CARGO_TARGET_DIR;
+    else process.env.CARGO_TARGET_DIR = prevTargetDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

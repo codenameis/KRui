@@ -11,7 +11,7 @@ pub fn format_studio_sync_json(snap: &StudioSnapshot) -> String {
     out.push_str(&format!(
         concat!(
             r#"{{"kind":"studioSync","artboard":{{"preset":"{}","width":{},"height":{},"renderScale":{:.2}}},"#,
-            r#""theme":"{}","resolvedTheme":{},"isSynthetic":true,"pickMode":{},"reloadCount":{},"stylePatchCount":{},"#,
+            r#""theme":"{}","resolvedTheme":{},"canvasBackground":"{}","effectiveColorScheme":"{}","isSynthetic":true,"pickMode":{},"reloadCount":{},"stylePatchCount":{},"#,
             r#""selected":"#
         ),
         json_escape(&snap.preset),
@@ -20,6 +20,8 @@ pub fn format_studio_sync_json(snap: &StudioSnapshot) -> String {
         finite_f32(snap.render_scale),
         json_escape(&snap.theme),
         opt_str_json(snap.resolved_theme.as_deref()),
+        json_escape(&snap.canvas_background),
+        json_escape(&snap.effective_color_scheme),
         snap.pick_mode,
         snap.reload_count,
         snap.style_patch_count
@@ -357,6 +359,15 @@ fn parse_workbench_cmd(cmd: &str, map: &HashMap<String, JsonVal>) -> Option<Stud
             };
             Some(StudioCommand::SetHostPreview { file })
         }
+        "setCanvasBg" => Some(StudioCommand::SetCanvasBackground {
+            bg: map.get("bg")?.as_str()?.to_string(),
+        }),
+        "setExternalHud" => Some(StudioCommand::SetExternalHud {
+            enabled: map.get("enabled")?.as_bool()?,
+        }),
+        "setSystemColorScheme" => Some(StudioCommand::SetSystemColorScheme {
+            dark: map.get("dark")?.as_bool()?,
+        }),
         _ => None,
     }
 }
@@ -515,5 +526,50 @@ mod tests {
             parse_studio_cmd_json(r#"{"cmd":"setRenderScale","scale":1.75}"#),
             Some(StudioCommand::SetRenderScale { scale: 1.75 })
         );
+        assert_eq!(
+            parse_studio_cmd_json(r##"{"cmd":"setCanvasBg","bg":"#1a2b3c"}"##),
+            Some(StudioCommand::SetCanvasBackground {
+                bg: "#1a2b3c".to_string()
+            })
+        );
+        assert_eq!(
+            parse_studio_cmd_json(r#"{"cmd":"setExternalHud","enabled":true}"#),
+            Some(StudioCommand::SetExternalHud { enabled: true })
+        );
+        assert_eq!(
+            parse_studio_cmd_json(r#"{"cmd":"setSystemColorScheme","dark":true}"#),
+            Some(StudioCommand::SetSystemColorScheme { dark: true })
+        );
+        let snap = StudioSnapshot {
+            preset: "desktop-1280x800".to_string(),
+            width: 1280,
+            height: 800,
+            render_scale: 1.0,
+            theme: "auto".to_string(),
+            resolved_theme: Some("liquid-glass".to_string()),
+            canvas_background: "checker".to_string(),
+            effective_color_scheme: "dark".to_string(),
+            pick_mode: true,
+            reload_count: 1,
+            style_patch_count: 0,
+            selected: None,
+            visual_tree: Vec::new(),
+            fields: Vec::new(),
+            actions: Vec::new(),
+            workbench: krui_preview::WorkbenchSnapshot {
+                mode: "fit".to_string(),
+                is_standalone: true,
+                component_tag: None,
+                measured_width: 0,
+                measured_height: 0,
+                container_width: None,
+                theme_split: false,
+                hosts: Vec::new(),
+                active_host: None,
+                usage_snippet: String::new(),
+            },
+        };
+        let json = format_studio_sync_json(&snap);
+        assert!(json.contains(r#""effectiveColorScheme":"dark""#), "{json}");
     }
 }

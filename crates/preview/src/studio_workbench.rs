@@ -466,18 +466,17 @@ pub(crate) fn mount_host_page_view(args: &HostPageMountArgs<'_>) -> Option<HostP
     })
 }
 
-/// Re-measures snug standalone fit size after a CSS-only hot patch.
+/// Re-measures standalone component natural size metadata after a CSS-only hot patch
+/// without shrinking or resizing the outer artboard viewport.
 pub(crate) fn remeasure_fit_if_needed(
     workbench: &mut WorkbenchState,
-    artboard: &mut crate::studio_artboard::ArtboardViewport,
     tree: &mut ViewTree,
     widget_root: Option<NodeId>,
 ) {
     if workbench.is_standalone && workbench.mode == WorkbenchMode::ComponentFit {
         let tag = workbench.component_tag.as_deref().unwrap_or("");
-        let measured = measure_component_fit(tree, widget_root, tag, workbench.container_width);
-        workbench.measured_size = measured;
-        artboard.set_custom_size(measured.0, measured.1);
+        workbench.measured_size =
+            measure_component_fit(tree, widget_root, tag, workbench.container_width);
     }
 }
 
@@ -509,8 +508,12 @@ pub(crate) fn build_variant_matrix_tree(
     if split == MatrixThemeSplit::LightDark {
         tree.set_element_classes(root, &["krui-wb-split"]);
     }
+    let mut single_col = None;
     for (col_idx, &is_dark) in themes.iter().enumerate() {
         let col = tree.create_html_element(Some(root), "div");
+        if split == MatrixThemeSplit::Single {
+            single_col = Some(col);
+        }
         let mut cls = crate::mounter::styles_classes_for_wb(ctx.resolved_theme, is_dark);
         cls.push("krui-wb-matrix");
         tree.set_element_classes(col, &cls);
@@ -541,7 +544,7 @@ pub(crate) fn build_variant_matrix_tree(
     } else {
         (720, 480)
     };
-    Ok((root, size))
+    Ok((single_col.unwrap_or(root), size))
 }
 
 /// Replaces `tree` contents with a `ContextShell` wrapper hosting the standalone component.
@@ -604,10 +607,9 @@ pub(crate) struct MountSyncArgs<'a> {
     pub(crate) reset_target: bool,
 }
 
-/// Updates workbench metadata, caller list, and snug fit size after mounting `target_htmlx`.
+/// Updates workbench metadata, caller list, and natural size measurement without shrinking the artboard.
 pub(crate) fn sync_workbench_on_mount(
     workbench: &mut WorkbenchState,
-    artboard: &mut crate::studio_artboard::ArtboardViewport,
     tree: &mut ViewTree,
     args: &MountSyncArgs<'_>,
 ) {
@@ -619,6 +621,8 @@ pub(crate) fn sync_workbench_on_mount(
         .unwrap_or_default();
     if args.reset_target {
         workbench.active_host = None;
+        workbench.container_width = None;
+        workbench.theme_split = MatrixThemeSplit::Single;
         if args.mounted.standalone_stage {
             let ws_root = crate::workspace_index::find_workspace_root(args.target_htmlx);
             workbench.hosts = find_component_callers(args.target_htmlx, &tag, &ws_root, args.vbufs);
@@ -631,14 +635,12 @@ pub(crate) fn sync_workbench_on_mount(
     workbench.component_tag = (!tag.is_empty()).then_some(tag.clone());
     workbench.contract = args.mounted.root_contract.clone();
     if args.mounted.standalone_stage && workbench.mode == WorkbenchMode::ComponentFit {
-        let measured = measure_component_fit(
+        workbench.measured_size = measure_component_fit(
             tree,
             args.mounted.widget_root,
             &tag,
             workbench.container_width,
         );
-        workbench.measured_size = measured;
-        artboard.set_custom_size(measured.0, measured.1);
     }
 }
 

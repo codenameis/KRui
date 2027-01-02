@@ -1,5 +1,7 @@
 "use strict";
 
+const { resolveTargetCodeViewColumn } = require("./panel_layout");
+
 function normalizeFsPath(rawPath) {
   if (!rawPath) return "";
   let clean = String(rawPath).trim().replaceAll("\\", "/");
@@ -141,7 +143,7 @@ function createEchoGuard(windowMs = 180) {
   return { markFromCanvas, shouldIgnoreEditorEvent, clear };
 }
 
-function createSourceHighlighter(vscodeApi, echoGuard, output) {
+function createSourceHighlighter(vscodeApi, echoGuard, output, getColumnContext) {
   const decoration = vscodeApi.window.createTextEditorDecorationType({
     backgroundColor: "rgba(56, 189, 248, 0.10)",
     border: "1px solid rgba(56, 189, 248, 0.55)",
@@ -170,10 +172,15 @@ function createSourceHighlighter(vscodeApi, echoGuard, output) {
       const targetFs = toEditorFsPath(filePath);
       const uri = vscodeApi.Uri.file(targetFs);
       const doc = await vscodeApi.workspace.openTextDocument(uri);
-      const existing = vscodeApi.window.visibleTextEditors.find(
-        (ed) => normalizeFsPath(ed.document.fileName) === normalizeFsPath(targetFs)
+      const colCtx = typeof getColumnContext === "function" ? getColumnContext() || {} : {};
+      const viewColumn = resolveTargetCodeViewColumn(
+        vscodeApi.window.visibleTextEditors,
+        targetFs,
+        normalizeFsPath,
+        colCtx.previewViewColumn,
+        colCtx.lastCodeViewColumn,
+        vscodeApi.ViewColumn
       );
-      const viewColumn = existing ? existing.viewColumn : vscodeApi.ViewColumn.One;
       const editor = await vscodeApi.window.showTextDocument(doc, {
         viewColumn,
         preserveFocus: Boolean(preserveFocus),

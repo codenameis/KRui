@@ -690,11 +690,15 @@ fn component_workbench_fit_matrix_context_and_usage_snippet() -> Result<(), Stri
     let snap = session.snapshot();
     assert!(snap.workbench.is_standalone);
     assert_eq!(snap.workbench.mode, "fit");
+    assert_eq!(
+        (snap.width, snap.height),
+        (1280, 800),
+        "standalone widget must keep full artboard viewport without auto-shrinking"
+    );
     assert!(
-        snap.width < 1280 && snap.height < 800,
-        "expected snug Fit, got {}x{}",
-        snap.width,
-        snap.height
+        snap.workbench.measured_width > 0 && snap.workbench.measured_height > 0,
+        "measured metadata should still be populated: {:?}",
+        snap.workbench
     );
     assert!(snap.workbench.usage_snippet.starts_with("<ui-button"));
     let u = &snap.workbench.usage_snippet;

@@ -8,6 +8,7 @@
   const targetFilePill = document.getElementById("target-file-pill");
   const themeSelect = document.getElementById("theme-select");
   const frameSelect = document.getElementById("frame-select");
+  const ovGuides = document.getElementById("ov-guides");
   const ovRelayout = document.getElementById("ov-relayout");
   const ovFps = document.getElementById("ov-fps");
   const ovHit = document.getElementById("ov-hit");
@@ -18,6 +19,7 @@
   const btnRestart = document.getElementById("btn-restart");
   const errorBanner = document.getElementById("banner-error");
   const stage = document.getElementById("stage");
+  const artboardFrame = document.getElementById("artboard-frame");
   const canvas = document.getElementById("krui-canvas");
   const loadingOverlay = document.getElementById("loading-overlay");
   const loadingText = document.getElementById("loading-text");
@@ -41,14 +43,57 @@
     imeFocused: false,
     isPassword: false,
     isComposing: false,
-    overlays: { relayout: false, fps: false, hit: false },
+    overlays: { guides: true, relayout: false, fps: false, hit: false },
     lastSentSize: { w: 0, h: 0 },
     resizeTimer: null,
     lastMoveAt: 0,
     lastError: null,
     imageData: null,
+    decodeBuf: null,
     userInteractedCanvas: false,
+    bootRevealed: false,
+    bootTimer: null,
+    bootTargetSize: null,
+    rafResizeId: null,
+    lastStageSize: { w: 0, h: 0 },
   };
+
+  function detectIdeDark() {
+    if (
+      typeof document === "undefined" ||
+      !document.body ||
+      !document.body.classList ||
+      typeof document.body.classList.contains !== "function"
+    ) {
+      return false;
+    }
+    return (
+      document.body.classList.contains("vscode-dark") ||
+      document.body.classList.contains("vscode-high-contrast")
+    );
+  }
+
+  let lastIdeDark = null;
+  function syncIdeColorScheme() {
+    const dark = detectIdeDark();
+    if (lastIdeDark === dark) return;
+    lastIdeDark = dark;
+    post("studioCmd", { payload: { cmd: "setSystemColorScheme", dark } });
+  }
+
+  function revealBootFrame() {
+    if (state.bootRevealed) return;
+    state.bootRevealed = true;
+    state.bootTargetSize = null;
+    if (state.bootTimer) {
+      clearTimeout(state.bootTimer);
+      state.bootTimer = null;
+    }
+    if (artboardFrame && artboardFrame.classList) {
+      artboardFrame.classList.remove("boot-hidden");
+    }
+    loadingOverlay.classList.remove("visible");
+  }
 
   themeSelect.value = state.colorSchemePref;
   frameSelect.value = state.deviceFrame || "none";
@@ -89,21 +134,26 @@
     const height = view.getUint16(10, true);
     if (!width || !height) return;
 
-    const resized = canvas.width !== width || canvas.height !== height || !state.imageData;
-    if (resized) {
-      canvas.width = width;
-      canvas.height = height;
-      state.imageData = ctx.createImageData(width, height);
+    const pixelBytes = width * height * 4;
+    if (!state.decodeBuf || state.decodeBuf.length !== pixelBytes) {
+      state.decodeBuf = new Uint8ClampedArray(pixelBytes);
     }
-    const out = state.imageData.data;
+    const out = state.decodeBuf;
     const outLen = out.length;
     let dst = 0;
     for (let off = 12; off + 4 < bytes.length && dst < outLen; off += 5) {
       const count = bytes[off] + 1;
-      const r = bytes[off + 1];
-      const g = bytes[off + 2];
-      const b = bytes[off + 3];
+      let r = bytes[off + 1];
+      let g = bytes[off + 2];
+      let b = bytes[off + 3];
       const a = bytes[off + 4];
+      // [Alpha Why]: Renderer outputs premultiplied RGBA; unpremultiply per run for straight-alpha putImageData.
+      if (a > 0 && a < 255) {
+        const half = a >> 1;
+        r = Math.min(255, ((r * 255 + half) / a) | 0);
+        g = Math.min(255, ((g * 255 + half) / a) | 0);
+        b = Math.min(255, ((b * 255 + half) / a) | 0);
+      }
       const end = Math.min(outLen, dst + count * 4);
       while (dst < end) {
         out[dst] = r;
@@ -113,12 +163,48 @@
         dst += 4;
       }
     }
+    if (dst < outLen) {
+      return;
+    }
+    // [Perf Why]: Finish RLE decode and commit pending studio size/camera in the same JS turn as resize + blit.
+    if (studio && typeof studio.flushVisualCommitForFrame === "function") {
+      studio.flushVisualCommitForFrame(width, height);
+    }
+    const resized = canvas.width !== width || canvas.height !== height || !state.imageData;
+    if (resized) {
+      canvas.width = width;
+      canvas.height = height;
+      state.imageData = ctx.createImageData(width, height);
+    }
+    state.imageData.data.set(out);
     ctx.putImageData(state.imageData, 0, 0);
-    if (resized && !canvas.style.width) {
+    if (resized && !studio && !canvas.style.width) {
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
     }
-    loadingOverlay.classList.remove("visible");
+    if (!studio) {
+      loadingOverlay.classList.remove("visible");
+    } else {
+      if (typeof studio.onFirstFramePainted === "function") {
+        studio.onFirstFramePainted();
+      }
+      if (!state.bootRevealed) {
+        const scaleNow = typeof studio.getRenderScale === "function" ? studio.getRenderScale() : 1.0;
+        const bootTargetOk =
+          !state.bootTargetSize ||
+          (Math.abs(width - Math.round(state.bootTargetSize.w * scaleNow)) <= 2 &&
+            Math.abs(height - Math.round(state.bootTargetSize.h * scaleNow)) <= 2);
+        if (
+          studio.hasSyncedOnce() &&
+          bootTargetOk &&
+          (!studio.matchesPendingScale || studio.matchesPendingScale(width, height))
+        ) {
+          revealBootFrame();
+        }
+      } else {
+        loadingOverlay.classList.remove("visible");
+      }
+    }
   }
 
   function canvasCoordsFromEvent(e) {
@@ -188,6 +274,13 @@
     );
   }
 
+  function syncGuidesClass() {
+    stage.classList.toggle("guides-on", Boolean(state.overlays.guides) && state.mode === "design");
+    if (studio && typeof studio.setInteractionOverlay === "function") {
+      studio.setInteractionOverlay(state.mode, Boolean(state.overlays.guides));
+    }
+  }
+
   function updateToolbarFromState(msg) {
     if (
       state.colorSchemePref !== "system" &&
@@ -202,10 +295,12 @@
       frameSelect.value = frameSlug;
     }
     if (msg.overlays) {
-      state.overlays = Object.assign({}, msg.overlays);
+      state.overlays = Object.assign({ guides: true }, msg.overlays);
+      if (ovGuides) ovGuides.classList.toggle("active", Boolean(state.overlays.guides));
       ovRelayout.classList.toggle("active", Boolean(state.overlays.relayout));
       ovFps.classList.toggle("active", Boolean(state.overlays.fps));
       ovHit.classList.toggle("active", Boolean(state.overlays.hit));
+      syncGuidesClass();
     }
   }
 
@@ -221,7 +316,7 @@
   function handleStateSync(msg) {
     const ms = (Number(msg.frameUs || 0) / 1000).toFixed(2);
     toolbarPill.textContent = `${msg.backend || "Renderer"} Live`;
-    if (studio && msg.width > 0 && msg.height > 0) {
+    if (studio && msg.width > 0 && msg.height > 0 && (!studio.hasSyncedOnce || !studio.hasSyncedOnce())) {
       studio.onArtboardSizeChanged(msg.width, msg.height);
     }
     refreshStatSize(msg.width, msg.height);
@@ -235,7 +330,9 @@
 
     updateToolbarFromState(msg);
     positionAndSyncIme(msg);
-    loadingOverlay.classList.remove("visible");
+    if (!studio || state.bootRevealed) {
+      loadingOverlay.classList.remove("visible");
+    }
   }
 
   function showCompileError(msg) {
@@ -318,6 +415,11 @@
       }
       return;
     }
+    if (state.mode === "design" && e.code === "KeyO" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      toggleOverlaySlug("guides");
+      return;
+    }
     const viaBridge = document.activeElement === imeBridge;
     const hasMod = e.ctrlKey || e.metaKey || e.altKey;
     if (viaBridge && !hasMod && e.key.length === 1) {
@@ -391,7 +493,7 @@
   }
 
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target && e.target.closest && e.target.closest("#banner-error, #loading-overlay, .artboard-handle")) {
+    if (e.target && e.target.closest && e.target.closest("#banner-error, #loading-overlay")) {
       return;
     }
     const isMiddlePan = e.button === 1;
@@ -486,8 +588,9 @@
       return;
     }
     if (e.target !== canvas && state.mode === "design") return;
+    if (state.mode === "design" && !state.overlays.guides) return;
     const now = performance.now();
-    if (now - state.lastMoveAt < 8 && (e.buttons || 0) === 0) return;
+    if (now - state.lastMoveAt < (state.mode === "design" ? 33 : 8) && (e.buttons || 0) === 0) return;
     state.lastMoveAt = now;
     const pt = canvasCoordsFromEvent(e);
     if (state.mode === "design") {
@@ -562,15 +665,33 @@
     }
   });
 
-  function bindOverlayButton(btn, slug) {
-    btn.addEventListener("click", () => {
-      const enabled = !state.overlays[slug];
-      state.overlays[slug] = enabled;
-      btn.classList.toggle("active", enabled);
-      post("setOverlay", { slug, enabled });
-    });
+  function overlayBtnFor(slug) {
+    if (slug === "guides") return ovGuides;
+    if (slug === "relayout") return ovRelayout;
+    if (slug === "fps") return ovFps;
+    if (slug === "hit") return ovHit;
+    return null;
   }
 
+  function applyOverlayState(slug, enabled) {
+    state.overlays[slug] = Boolean(enabled);
+    const btn = overlayBtnFor(slug);
+    if (btn) btn.classList.toggle("active", Boolean(enabled));
+    if (slug === "guides") syncGuidesClass();
+  }
+
+  function toggleOverlaySlug(slug) {
+    const enabled = !state.overlays[slug];
+    applyOverlayState(slug, enabled);
+    post("setOverlay", { slug, enabled });
+  }
+
+  function bindOverlayButton(btn, slug) {
+    if (!btn) return;
+    btn.addEventListener("click", () => toggleOverlaySlug(slug));
+  }
+
+  bindOverlayButton(ovGuides, "guides");
   bindOverlayButton(ovRelayout, "relayout");
   bindOverlayButton(ovFps, "fps");
   bindOverlayButton(ovHit, "hit");
@@ -581,6 +702,7 @@
     if (btnModeDesign) btnModeDesign.classList.toggle("active", isDesign);
     if (btnModeRun) btnModeRun.classList.toggle("active", !isDesign);
     stage.classList.toggle("inspecting", isDesign);
+    syncGuidesClass();
     canvas.style.cursor = isDesign ? "crosshair" : "default";
     if (studio) studio.send({ cmd: "setPickMode", enabled: isDesign });
   }
@@ -615,27 +737,55 @@
   });
 
   const studio = window.__KRUI_STUDIO__ ? window.__KRUI_STUDIO__.create(post, scheduleResize) : null;
-  if (studio) studio.setDeviceFrame(state.deviceFrame);
+  if (studio) {
+    studio.setDeviceFrame(state.deviceFrame);
+  }
+  syncIdeColorScheme();
+  if (
+    typeof MutationObserver === "function" &&
+    typeof document !== "undefined" &&
+    document.body
+  ) {
+    const themeObserver = new MutationObserver(syncIdeColorScheme);
+    themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  }
   setInteractionMode("design");
 
   function scheduleResize() {
     if (state.deviceFrame !== "none") return;
-    if (studio && (studio.isCustomPreset() || studio.isWorkbenchFixed())) return;
+    if (studio && studio.isCustomPreset()) return;
+    if (studio && typeof studio.hasSyncedOnce === "function" && !studio.hasSyncedOnce()) return;
     clearTimeout(state.resizeTimer);
     state.resizeTimer = setTimeout(() => {
       if (state.deviceFrame !== "none") return;
-      if (studio && (studio.isCustomPreset() || studio.isWorkbenchFixed())) return;
-      const w = Math.max(240, Math.min(1920, Math.floor(stage.clientWidth - 24)));
-      const h = Math.max(200, Math.min(1200, Math.floor(stage.clientHeight - 24)));
+      if (studio && studio.isCustomPreset()) return;
+      const w = Math.max(240, Math.min(1920, Math.floor(stage.clientWidth)));
+      const h = Math.max(200, Math.min(1200, Math.floor(stage.clientHeight)));
       if (w === state.lastSentSize.w && h === state.lastSentSize.h) return;
       state.lastSentSize = { w, h };
       post("resize", { width: w, height: h });
     }, 120);
   }
 
-  const observer = new ResizeObserver(() => {
+  function handleStageResizeTick() {
+    state.rafResizeId = null;
+    const sw = Math.floor(stage.clientWidth || 0);
+    const sh = Math.floor(stage.clientHeight || 0);
+    if (Math.abs(sw - state.lastStageSize.w) < 2 && Math.abs(sh - state.lastStageSize.h) < 2) {
+      return;
+    }
+    state.lastStageSize = { w: sw, h: sh };
     if (studio) studio.onStageResized();
     scheduleResize();
+  }
+
+  const observer = new ResizeObserver(() => {
+    if (typeof requestAnimationFrame === "function") {
+      if (state.rafResizeId !== null) return;
+      state.rafResizeId = requestAnimationFrame(handleStageResizeTick);
+    } else {
+      handleStageResizeTick();
+    }
   });
   observer.observe(stage);
 
@@ -651,12 +801,22 @@
         targetFilePill.textContent = msg.fileName || "--";
         targetFilePill.title = msg.path || "";
       }
+      if (typeof vscode.setState === "function" && msg.path) {
+        vscode.setState({ targetPath: msg.path });
+      }
       if (typeof msg.autoOpen === "boolean") {
         state.autoOpen = msg.autoOpen;
         if (btnAuto) btnAuto.classList.toggle("active", state.autoOpen);
       }
+      if (typeof msg.guides === "boolean") {
+        applyOverlayState("guides", msg.guides);
+      }
       state.pinned = Boolean(msg.pinned);
       if (btnPin) btnPin.classList.toggle("active", state.pinned);
+      return;
+    }
+    if (msg.type === "overlayToggled" && typeof msg.slug === "string") {
+      applyOverlayState(msg.slug, msg.enabled);
       return;
     }
     if (msg.type === "widgetCatalog") {
@@ -676,9 +836,32 @@
         break;
       case "studioSync":
         if (studio) {
+          const hadSynced = typeof studio.hasSyncedOnce === "function" ? studio.hasSyncedOnce() : true;
           studio.sync(msg);
+          if (!hadSynced) {
+            if (
+              state.deviceFrame === "none" &&
+              typeof studio.isPanelFit === "function" &&
+              studio.isPanelFit()
+            ) {
+              const sw = Math.max(240, Math.min(1920, Math.floor(stage.clientWidth || 0)));
+              const sh = Math.max(200, Math.min(1200, Math.floor(stage.clientHeight || 0)));
+              if (sw !== state.lastSentSize.w || sh !== state.lastSentSize.h) {
+                state.lastSentSize = { w: sw, h: sh };
+                state.lastStageSize = { w: sw, h: sh };
+                state.bootTargetSize = { w: sw, h: sh };
+                post("resize", { width: sw, height: sh });
+              }
+            }
+            if (typeof studio.syncRenderScaleNow === "function") {
+              studio.syncRenderScaleNow();
+            }
+          }
           if (msg.artboard) {
             refreshStatSize(Number(msg.artboard.width || 0), Number(msg.artboard.height || 0));
+          }
+          if (!state.bootRevealed && !state.bootTimer) {
+            state.bootTimer = setTimeout(revealBootFrame, 400);
           }
         }
         break;
@@ -687,15 +870,15 @@
         break;
       case "compileError":
         showCompileError(msg);
-        loadingOverlay.classList.remove("visible");
+        revealBootFrame();
         break;
     }
   });
 
-  post("webviewReady");
-  if (studio) {
-    studio.send({ cmd: "setPickMode", enabled: state.mode === "design" });
-    studio.syncRenderScaleNow();
-  }
-  scheduleResize();
+  const initW = Math.max(240, Math.min(1920, Math.floor(stage.clientWidth || 0)));
+  const initH = Math.max(200, Math.min(1200, Math.floor(stage.clientHeight || 0)));
+  state.lastStageSize = { w: initW, h: initH };
+  state.lastSentSize = { w: initW, h: initH };
+  const initDpr = typeof window !== "undefined" && Number(window.devicePixelRatio) > 0 ? Number(window.devicePixelRatio) : 1.0;
+  post("webviewReady", { dpr: initDpr, stageWidth: initW, stageHeight: initH });
 })();

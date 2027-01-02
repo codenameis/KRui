@@ -120,8 +120,18 @@ button.tool-btn.active {
   overflow: hidden;
   outline: none;
   background-color: var(--vscode-editor-background, #111317);
-  background-image: radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
   background-size: 16px 16px;
+}
+
+#canvas-bg-color {
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-dropdown-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-dropdown-background, #252932);
+  cursor: pointer;
 }
 
 #artboard-frame {
@@ -135,11 +145,117 @@ button.tool-btn.active {
   will-change: transform;
 }
 
+#artboard-frame.boot-hidden {
+  visibility: hidden;
+  opacity: 0;
+}
+
 #krui-canvas {
   display: block;
   border-radius: 6px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
-  background: #0d1016;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 14px 36px rgba(0, 0, 0, 0.48);
+  background: transparent;
+}
+
+#stage.panel-fit-mode #krui-canvas {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#krui-canvas.bg-checker {
+  background-color: #f1f5f9;
+  background-image:
+    linear-gradient(45deg, #e2e8f0 25%, transparent 25%),
+    linear-gradient(-45deg, #e2e8f0 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e2e8f0 75%),
+    linear-gradient(-45deg, transparent 75%, #e2e8f0 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+#krui-canvas.bg-checker.scheme-dark {
+  background-color: #1e2430;
+  background-image:
+    linear-gradient(45deg, #2a3242 25%, transparent 25%),
+    linear-gradient(-45deg, #2a3242 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2a3242 75%),
+    linear-gradient(-45deg, transparent 75%, #2a3242 75%);
+}
+
+#krui-canvas.bg-checker.bg-theme-m3 {
+  background-color: #f3eef8;
+  background-image:
+    linear-gradient(45deg, #e6dff0 25%, transparent 25%),
+    linear-gradient(-45deg, #e6dff0 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e6dff0 75%),
+    linear-gradient(-45deg, transparent 75%, #e6dff0 75%);
+}
+
+#krui-canvas.bg-checker.bg-theme-m3.scheme-dark {
+  background-color: #1c1923;
+  background-image:
+    linear-gradient(45deg, #272331 25%, transparent 25%),
+    linear-gradient(-45deg, #272331 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #272331 75%),
+    linear-gradient(-45deg, transparent 75%, #272331 75%);
+}
+
+#krui-canvas.bg-checker.bg-theme-tw {
+  background-color: #f4f4f5;
+  background-image:
+    linear-gradient(45deg, #e4e4e7 25%, transparent 25%),
+    linear-gradient(-45deg, #e4e4e7 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e4e4e7 75%),
+    linear-gradient(-45deg, transparent 75%, #e4e4e7 75%);
+}
+
+#krui-canvas.bg-checker.bg-theme-tw.scheme-dark {
+  background-color: #18181b;
+  background-image:
+    linear-gradient(45deg, #27272a 25%, transparent 25%),
+    linear-gradient(-45deg, #27272a 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #27272a 75%),
+    linear-gradient(-45deg, transparent 75%, #27272a 75%);
+}
+
+#krui-canvas.bg-checker.bg-theme-lg {
+  background-color: #e6eefc;
+  background-image:
+    linear-gradient(45deg, #d5e2f8 25%, transparent 25%),
+    linear-gradient(-45deg, #d5e2f8 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #d5e2f8 75%),
+    linear-gradient(-45deg, transparent 75%, #d5e2f8 75%);
+}
+
+#krui-canvas.bg-checker.bg-theme-lg.scheme-dark {
+  background-color: #15203a;
+  background-image:
+    linear-gradient(45deg, #213154 25%, transparent 25%),
+    linear-gradient(-45deg, #213154 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #213154 75%),
+    linear-gradient(-45deg, transparent 75%, #213154 75%);
+}
+
+#inspector-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 12;
+  pointer-events: none;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f1f5f9;
+  border: 1px solid #3b82f6;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+#inspector-badge[hidden] {
+  display: none;
 }
 
 #krui-canvas.pixel-inspect {
@@ -148,8 +264,12 @@ button.tool-btn.active {
 }
 
 #stage.inspecting #krui-canvas {
-  outline: 2px dashed #38bdf8;
   cursor: crosshair;
+}
+
+#stage.inspecting.guides-on:not(.panel-fit-mode) #krui-canvas {
+  outline: 1px solid rgba(56, 189, 248, 0.5);
+  outline-offset: 1px;
 }
 
 #stage.pan-ready,
@@ -162,44 +282,9 @@ button.tool-btn.active {
   cursor: grabbing !important;
 }
 
-.artboard-handle {
-  position: absolute;
-  background: rgba(56, 189, 248, 0.45);
-  border-radius: 2px;
-  z-index: 6;
-}
-
-.artboard-handle:hover {
-  background: #38bdf8;
-}
-
-.handle-r {
-  right: -5px;
-  top: 25%;
-  width: 5px;
-  height: 50%;
-  cursor: ew-resize;
-}
-
-.handle-b {
-  bottom: -5px;
-  left: 25%;
-  height: 5px;
-  width: 50%;
-  cursor: ns-resize;
-}
-
-.handle-rb {
-  right: -6px;
-  bottom: -6px;
-  width: 10px;
-  height: 10px;
-  cursor: nwse-resize;
-}
-
 #studio-drawer {
-  width: 310px;
-  min-width: 260px;
+  width: 270px;
+  min-width: 230px;
   max-width: 40%;
   display: flex;
   flex-direction: column;
@@ -437,12 +522,19 @@ button.tool-btn.active {
 
 .wb-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
   align-items: center;
   gap: 8px;
   padding: 5px 10px;
   border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
   background: var(--vscode-editorGroupHeader-tabsBackground, #1d2027);
+}
+
+.wb-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .wb-bar[hidden] {
